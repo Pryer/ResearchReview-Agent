@@ -91,6 +91,11 @@ def publication_identity(state):
     from app.agent.delegation_memory import task_identity
     return task_identity(state)
 
+
+def _published_artifact_ref(version):
+    return f"state://published-draft/{version}"
+
+
 def published_delivery(state):
     # WHY: 同会话可以有不同研究任务；旧任务草稿不能冒充当前任务产物。
     reviews=state.get("publication_reviews") or {}
@@ -180,7 +185,7 @@ def publish_draft(state):
             if k in {"paper_details","paper_cards","claim_plans","parsed_papers","check_report"}})}
     versions.append(record)
     state.update(delivery_status=grade,published_draft_version=version,
-        published_artifact_ref=f"state://published-draft/{version}",verification_status=record["verification_status"],
+        published_artifact_ref=_published_artifact_ref(version),verification_status=record["verification_status"],
         requirements_satisfied=final)
     metrics=state.setdefault("delivery_metrics",{})
     metrics.setdefault("first_draft_at",record["published_at"])
@@ -199,7 +204,8 @@ def delivery_output(state, output):
         verification_status=record["verification_status"] if record else "not_started",
         requirements_satisfied=record["requirements_satisfied"] if record else False,
         published_draft_version=record["version"] if record else None,
-        published_artifact_ref=state.get("published_artifact_ref") if record else None)
+        # WHY: 撤回后可能回退到较早发布版本，产物引用须与交付正文使用同一版本。
+        published_artifact_ref=_published_artifact_ref(record["version"]) if record else None)
     if record:
         output.update(answer=record["answer"],body=record["body"],references=record["references"],
             draft_available=True,draft_released=True,draft_disposition="approved" if record["grade"]=="final" else "released_best_effort")

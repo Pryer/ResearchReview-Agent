@@ -49,7 +49,9 @@ def claim_plan_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentStat
         if validated:
             from app.agent.route_validator import merge_weak_routes_for_writing
 
-            validated = merge_weak_routes_for_writing(validated)
+            validated = merge_weak_routes_for_writing(
+                validated, require_overlap="candidate_routes" in state,
+            )
         # 如果 validated_routes 为空，从 dynamic_taxonomy 回退
         if not validated:
             taxonomy = state.get("dynamic_taxonomy") or {}
@@ -156,32 +158,40 @@ def claim_plan_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentStat
 @node(name="claim_evidence_gate", category="generation", description="写作前核验 Claim-Evidence 绑定并降低过强主张")
 @requires("claim_plans", "paper_cards")
 @provides("claim_plans", "claim_evidence_gate")
-def claim_evidence_gate_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentState":
+def claim_evidence_gate_node(state: "ResearchAgentState", llm=None, *, refill_only=False) -> "ResearchAgentState":
     """优先修改 Claim，不让证据无限追逐模型生成的主张。"""
     t0 = time.time()
     try:
         from app.agent.claim_plan import enforce_claim_evidence_gate
 
-        plans, report = enforce_claim_evidence_gate(
-            state.get("claim_plans") or [],
-            state.get("paper_cards") or [],
-            llm=llm,
-        )
+        if refill_only:
+            # WHY: 保存同一证据快照上已通过的主张，只核验未覆盖论文的候选主张。
+            plans = list(state.get("claim_plans") or [])
+            report = dict(state.get("claim_evidence_gate") or {})
+        else:
+            plans, report = enforce_claim_evidence_gate(
+                state.get("claim_plans") or [], state.get("paper_cards") or [], llm=llm,
+            )
         if state.get("max_papers_explicit", False):
             from app.agent.deliverable_router import unconfirmed_reference_ids
-            from app.agent.claim_plan import build_reference_coverage_plan
+            from app.agent.claim_plan import build_reference_coverage_plan, claim_authorized_paper_ids
 
             # 单篇主张上限可能在门禁中删除旧计划的若干论文；门禁之后再
             # 补一次覆盖计划，确保引用分配不会看到“写作池有、授权池无”的
             # 假数量。新增主张仍只来自卡片证据，并随本报告持久化。
+            attempted_ids = set(report.get("coverage_attempted_paper_ids") or [])
             coverage_plan = build_reference_coverage_plan(
                 state.get("paper_cards") or [],
                 state.get("research_semantic_frame") or {},
                 plans,
                 int(state.get("required_reference_count") or 0),
                 unconfirmed_ids=unconfirmed_reference_ids(state),
+                attempted_ids=attempted_ids,
             )
             if coverage_plan:
+                report["coverage_attempted_paper_ids"] = sorted(
+                    attempted_ids | claim_authorized_paper_ids([coverage_plan])
+                )
                 # WHY: 覆盖补建的新增主张必须经过与路线主张同一门禁（证据绑定、
                 # 单篇限额与真实蕴含核验）才能进入授权池；不能因 coverage_added
                 # 数量回填就放行，否则门禁刚删除的未核验主张会借覆盖计划复活。

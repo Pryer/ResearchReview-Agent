@@ -62,6 +62,7 @@ def _progress_fingerprint(state: dict[str, Any]) -> str:
         "routes": stable_items("validated_routes"),
         "taxonomy": state.get("dynamic_taxonomy") or {},
         "claims": stable_items("claim_plans"),
+        "prewriting_recovery": state.get("prewriting_recovery") or {},
         "gaps": state.get("evidence_gap_report") or {},
         "review": state.get("review") or "",
         "published_version": state.get("published_draft_version"),

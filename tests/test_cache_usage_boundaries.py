@@ -60,6 +60,32 @@ def test_retry_failure_does_not_erase_first_paid_response():
     assert get_metrics_collector().get_token_report()["total_tokens"] == 120
 
 
+@pytest.mark.parametrize(
+    ("cache_fields", "expected_hit", "expected_miss", "expected_rate"),
+    [
+        ({"prompt_tokens_details": NS(cached_tokens=256)}, 256, 768, 0.25),
+        ({"prompt_tokens_details": NS(cached_tokens=0)}, 0, 1024, 0.0),
+        ({"prompt_tokens_details": NS(cached_tokens=None)}, 0, 0, None),
+        ({"prompt_tokens_details": NS(cached_tokens=2048)}, 0, 0, None),
+        ({"prompt_cache_hit_tokens": 0, "prompt_cache_miss_tokens": 1024,
+          "prompt_tokens_details": NS(cached_tokens=256)}, 0, 1024, 0.0),
+        ({"prompt_cache_hit_tokens": 1024, "prompt_cache_miss_tokens": 0}, 1024, 0, 1.0),
+    ],
+)
+def test_cache_breakdown_uses_complete_provider_usage(cache_fields, expected_hit, expected_miss, expected_rate):
+    provider_response = response()
+    provider_response.usage = NS(prompt_tokens=1024, completion_tokens=100, **cache_fields)
+    service = service_with(provider_response)
+
+    assert service.complete("test", retry_empty=False) == "ok"
+
+    report = get_metrics_collector().get_token_report()
+    assert report["total_tokens"] == 1124
+    assert report["total_cache_hit_tokens"] == expected_hit
+    assert report["total_cache_miss_tokens"] == expected_miss
+    assert report["cache_hit_rate"] == expected_rate
+
+
 def test_native_prefix_has_no_duplicate_catalog_but_json_keeps_catalog():
     service = service_with()
     captured = []

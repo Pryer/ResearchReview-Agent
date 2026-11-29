@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1500" viewBox="0 0 1120 1500" role="img" aria-labelledby="diagram-title diagram-description">
+  <title id="diagram-title">ResearchReview-Agent 文献综述流程图</title>
+  <desc id="diagram-description">用户提交研究任务，由 Main 发起委派，服务端签发 Grant。专业动作经 Controller 校验并原子提交，委派结束后由 DelegationRunner 汇总并返回 Main。Analysis 可提取证据、聚类候选路线、验证路线和规划主张。Main 根据回报决定补证、修订并复核，或以 request_finish、publish_draft 申请交付，由 Controller 检查发布门禁。</desc>
+  <defs>
+    <style>
+      text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; fill: #13263c; }
+      .page { fill: #f1f5f9; }
+      .brand { fill: #264968; font-size: 21px; font-weight: 700; letter-spacing: .5px; }
+      .title { font-size: 45px; font-weight: 700; }
+      .version { fill: #436078; font-size: 19px; }
+      .panel { fill: #fff; stroke: #cfdae6; stroke-width: 1.5px; }
+      .input-label { font-size: 21px; font-weight: 700; }
+      .input-desc { fill: #486277; font-size: 20px; }
+      .input-code { fill: #254966; font-size: 18px; }
+      .code, .input-code, .action-code { font-family: Consolas, "SFMono-Regular", "Courier New", monospace; }
+      .main-panel { fill: #16344f; }
+      .main-title { fill: #fff; font-size: 29px; font-weight: 700; }
+      .main-sub { fill: #e2edf7; font-size: 21px; }
+      .main-code { fill: #cedeed; font-size: 17px; }
+      .grant-panel { fill: #dfeaf5; stroke: #c5d6e7; stroke-width: 1.3px; }
+      .grant-title { fill: #153b5b; font-size: 22px; font-weight: 700; }
+      .grant-sub { fill: #375871; font-size: 19px; }
+      .role-header { fill: #e8eff7; }
+      .icon-tile { fill: #d6e4f0; }
+      .icon { fill: none; stroke: #215a82; stroke-width: 1.8px; stroke-linecap: round; stroke-linejoin: round; }
+      .role-title { font-size: 25px; font-weight: 700; }
+      .role-sub { fill: #3d596f; font-size: 18px; }
+      .action-row { fill: #f3f6fa; }
+      .action-label { font-size: 18px; }
+      .action-code { fill: #45627b; font-size: 16px; }
+      .role-note { fill: #45627b; font-size: 17px; }
+      .line { stroke: #356b94; stroke-width: 2.6px; }
+      .return-line { stroke: #17796d; stroke-width: 2.4px; stroke-dasharray: 5 5; }
+      .line, .return-line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .arrow { fill: #356b94; }
+      .return-arrow { fill: #17796d; }
+      .step-label { fill: #285477; font-size: 17px; font-weight: 700; }
+      .return-label { fill: #146458; font-size: 17px; font-weight: 700; }
+      .repair-pill { fill: #fbefe0; stroke: #efd5b6; }
+      .repair-label { fill: #81480e; font-size: 17px; font-weight: 700; }
+      .commit-panel { fill: #e4f2ed; stroke: #b5d6ca; stroke-width: 1.5px; }
+      .commit-title { fill: #11584e; font-size: 24px; font-weight: 700; }
+      .commit-sub { fill: #315c56; font-size: 18px; }
+      .delivery-title { font-size: 25px; font-weight: 700; }
+      .delivery-action { fill: #254966; font-size: 17px; }
+      .delivery-sub { fill: #425e75; font-size: 18px; }
+      .final-fill { fill: #e4f2ea; }
+      .partial-fill { fill: #fbefdf; }
+      .blocked-fill { fill: #f4e8e8; }
+      .outcome-title { font-size: 20px; font-weight: 700; }
+      .outcome-sub { fill: #3c556a; font-size: 17px; }
+      .base-line { stroke: #cbd8e5; stroke-width: 1.5px; }
+      .base-title { fill: #264968; font-size: 20px; font-weight: 700; }
+      .base-code { fill: #264968; font-size: 19px; }
+      .base-sub { fill: #435f76; font-size: 17px; }
+    </style>
+  </defs>
+
+  <rect width="1120" height="1500" class="page"/>
+  <text x="64" y="63" class="brand">ResearchReview-Agent</text>
+  <text x="1056" y="63" class="version" text-anchor="end">架构 v2</text>
+  <text x="64" y="119" class="title">文献综述流程图</text>
+
+  <g aria-hidden="true">
+    <g id="delegation-edges" class="line">
+      <path d="M560 214V241"/>
+      <path d="M560 355V383"/>
+      <path d="M560 446V862"/>
+      <path d="M560 600H528"/>
+      <path d="M560 600H592"/>
+      <path d="M560 862H528"/>
+      <path d="M560 862H592"/>
+    </g>
+    <path d="M554 229H566L560 241Z M554 371H566L560 383Z M540 594V606L528 600Z M580 594V606L592 600Z M540 856V868L528 862Z M580 856V868L592 862Z" class="arrow"/>
+    <g id="action-commit-edges" class="return-line">
+      <path d="M64 609H36V1009H296V1024"/>
+      <path d="M64 878H36"/>
+      <path d="M1056 609H1084V1009H824V1024"/>
+      <path d="M1056 878H1084"/>
+    </g>
+    <path d="M290 1012H302L296 1024Z M818 1012H830L824 1024Z" class="return-arrow"/>
+    <path id="delegation-result-return" d="M64 1064H16V306H64" class="return-line"/>
+    <path d="M52 300V312L64 306Z" class="return-arrow"/>
+    <path id="main-publication-request" d="M1056 306H1104V1201H1056" class="line"/>
+    <path d="M1068 1195V1207L1056 1201Z" class="arrow"/>
+  </g>
+
+  <g id="request">
+    <rect x="64" y="153" width="992" height="61" rx="13" class="panel"/>
+    <text x="87" y="191" class="input-label">用户提交综述任务</text>
+    <text x="300" y="191" class="input-desc">主题、年份范围、引用篇数</text>
+    <text x="1031" y="190" class="input-code" text-anchor="end">POST /api/reviews/jobs</text>
+  </g>
+  <g id="main">
+    <rect x="64" y="241" width="992" height="114" rx="18" class="main-panel"/>
+    <text x="560" y="289" class="main-title" text-anchor="middle">Main Agent · 任务调度</text>
+    <text x="560" y="325" class="main-sub" text-anchor="middle">明确研究范围，发起委派，接收结果并决定下一步</text>
+    <text x="1031" y="280" class="main-code code" text-anchor="end">TaskMainLoop</text>
+  </g>
+  <g id="grant">
+    <rect x="137" y="383" width="846" height="63" rx="12" class="grant-panel"/>
+    <text x="166" y="422" class="grant-title">服务端发放 Delegation Grant</text>
+    <text x="952" y="421" class="grant-sub" text-anchor="end">目标 · 范围 · 允许动作 · 步数上限</text>
+  </g>
+
+  <g>
+    <text x="64" y="477" class="step-label">典型顺序　检索 → 分析 → 写作 → 核验</text>
+    <path d="M734 471h32" class="return-line" aria-hidden="true"/>
+    <text x="778" y="477" class="return-label">动作提交与委派结果回传</text>
+  </g>
+
+  <g id="search">
+    <rect x="64" y="493" width="464" height="247" rx="18" class="panel"/>
+    <rect x="65" y="494" width="462" height="71" rx="17" class="role-header"/>
+    <rect x="82" y="510" width="40" height="40" rx="10" class="icon-tile"/>
+    <g transform="translate(90 518)" class="icon"><circle cx="10" cy="10" r="5.5"/><path d="m14 14 5 5"/></g>
+    <text x="135" y="527" class="role-title">Search Agent</text>
+    <text x="135" y="551" class="role-sub">找论文并核验来源信息</text>
+    <rect x="80" y="575" width="432" height="34" rx="7" class="action-row"/>
+    <text x="93" y="598" class="action-label">检索与排序</text>
+    <text x="495" y="597" class="action-code" text-anchor="end">search_and_rank</text>
+    <rect x="80" y="613" width="432" height="34" rx="7" class="action-row"/>
+    <text x="93" y="636" class="action-label">核验元数据</text>
+    <text x="495" y="635" class="action-code" text-anchor="end">fetch_metadata</text>
+    <rect x="80" y="651" width="432" height="34" rx="7" class="action-row"/>
+    <text x="93" y="674" class="action-label">有缺口时补搜</text>
+    <text x="495" y="673" class="action-code" text-anchor="end">targeted_search</text>
+    <text x="93" y="713" class="role-note">补检索提交候选与恢复进度</text>
+  </g>
+  <g id="analysis">
+    <rect x="592" y="493" width="464" height="247" rx="18" class="panel"/>
+    <rect x="593" y="494" width="462" height="71" rx="17" class="role-header"/>
+    <rect x="610" y="510" width="40" height="40" rx="10" class="icon-tile"/>
+    <g transform="translate(618 518)" class="icon"><path d="M5 19V5m0 14h15M9 15l4-4 3 2 4-5"/></g>
+    <text x="663" y="527" class="role-title">Analysis Agent</text>
+    <text x="663" y="551" class="role-sub">把文献变成可追溯证据</text>
+    <rect x="608" y="575" width="432" height="34" rx="7" class="action-row"/>
+    <text x="621" y="598" class="action-label">提取证据卡</text>
+    <text x="1023" y="597" class="action-code" text-anchor="end">extract_paper_cards</text>
+    <rect x="608" y="613" width="432" height="34" rx="7" class="action-row"/>
+    <text x="621" y="636" class="action-label">聚类与候选路线</text>
+    <text x="1023" y="635" class="action-code" text-anchor="end">cluster_papers</text>
+    <rect x="608" y="651" width="432" height="34" rx="7" class="action-row"/>
+    <text x="621" y="674" class="action-label">验证研究路线</text>
+    <text x="1023" y="673" class="action-code" text-anchor="end">validate_routes</text>
+    <rect x="608" y="689" width="432" height="34" rx="7" class="action-row"/>
+    <text x="621" y="712" class="action-label">匹配主张与证据</text>
+    <text x="1023" y="711" class="action-code" text-anchor="end">plan_claims</text>
+  </g>
+  <g id="writing">
+    <rect x="64" y="773" width="464" height="180" rx="18" class="panel"/>
+    <rect x="65" y="774" width="462" height="71" rx="17" class="role-header"/>
+    <rect x="82" y="790" width="40" height="40" rx="10" class="icon-tile"/>
+    <g transform="translate(90 798)" class="icon"><path d="M8 19H5V5h12v3m-8 7 7.5-7.5 3 3L12 18l-3 1z"/></g>
+    <text x="135" y="807" class="role-title">Writing Agent</text>
+    <text x="135" y="831" class="role-sub">按计划生成候选综述</text>
+    <rect x="80" y="855" width="432" height="34" rx="7" class="action-row"/>
+    <text x="93" y="878" class="action-label">生成候选稿</text>
+    <text x="495" y="877" class="action-code" text-anchor="end">generate_deliverables</text>
+    <rect x="80" y="893" width="432" height="34" rx="7" class="action-row"/>
+    <text x="93" y="916" class="action-label">重写指定章节</text>
+    <text x="495" y="915" class="action-code" text-anchor="end">rewrite_sections</text>
+  </g>
+  <g id="check">
+    <rect x="592" y="773" width="464" height="180" rx="18" class="panel"/>
+    <rect x="593" y="774" width="462" height="71" rx="17" class="role-header"/>
+    <rect x="610" y="790" width="40" height="40" rx="10" class="icon-tile"/>
+    <g transform="translate(618 798)" class="icon"><path d="M12 3.5 19 6v5.5c0 4.5-3 7.3-7 9-4-1.7-7-4.5-7-9V6z"/><path d="m9 12 2 2 4-4"/></g>
+    <text x="663" y="807" class="role-title">Check Agent</text>
+    <text x="663" y="831" class="role-sub">独立核验候选稿</text>
+    <rect x="608" y="855" width="432" height="34" rx="7" class="action-row"/>
+    <text x="621" y="878" class="action-label">核验主张、引用和要求</text>
+    <text x="1023" y="877" class="action-code" text-anchor="end">validate_result</text>
+    <text x="621" y="923" class="role-note">报告绑定当前稿件与证据版本</text>
+  </g>
+  <g>
+    <rect x="279" y="966" width="562" height="32" rx="16" class="repair-pill"/>
+    <text x="560" y="988" class="repair-label" text-anchor="middle">需要修订时，Main 委派章节重写，再交给 Check 复核</text>
+  </g>
+
+  <g id="controller">
+    <rect x="64" y="1024" width="992" height="80" rx="16" class="commit-panel"/>
+    <text x="87" y="1057" class="commit-title">Controller · 动作校验与原子提交</text>
+    <text x="87" y="1085" class="commit-sub">逐动作校验权限、版本及输出字段。委派结束后由 DelegationRunner 汇总并回传 Main。</text>
+  </g>
+
+  <g id="delivery">
+    <rect x="64" y="1166" width="992" height="187" rx="18" class="panel"/>
+    <text x="87" y="1202" class="delivery-title">Controller · 发布门禁</text>
+    <text x="1031" y="1201" class="delivery-action" text-anchor="end">Main 发起　<tspan class="code">request_finish / publish_draft</tspan></text>
+    <text x="87" y="1233" class="delivery-sub">正式版须通过当前版本核验。草稿优先模式下，预检通过即可先发草稿，再继续核验。</text>
+    <g>
+      <rect x="84" y="1258" width="306" height="75" rx="10" class="final-fill"/>
+      <text x="99" y="1286" class="outcome-title">正式交付</text>
+      <text x="99" y="1313" class="outcome-sub">通过门禁并满足原始要求</text>
+    </g>
+    <g>
+      <rect x="407" y="1258" width="306" height="75" rx="10" class="partial-fill"/>
+      <text x="422" y="1286" class="outcome-title">草稿交付</text>
+      <text x="422" y="1313" class="outcome-sub">草稿预检通过，标明缺口</text>
+    </g>
+    <g>
+      <rect x="730" y="1258" width="306" height="75" rx="10" class="blocked-fill"/>
+      <text x="745" y="1286" class="outcome-title">阻断并说明原因</text>
+      <text x="745" y="1313" class="outcome-sub">恢复耗尽，且无法发布</text>
+    </g>
+  </g>
+
+  <g id="runtime">
+    <path d="M64 1386H1056" class="base-line"/>
+    <text x="64" y="1424" class="base-title">共用执行层</text>
+    <text x="234" y="1424" class="base-code code">ActionExecutor / ToolExecutor / Tool Registry</text>
+    <text x="64" y="1464" class="base-sub">管理动作与工具回执 · 记录预算和执行状态 · 调用检索、PDF 解析、向量检索和 LLM 等工具</text>
+  </g>
+</svg>

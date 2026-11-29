@@ -131,6 +131,8 @@ def validate_routes_against_evidence(
     llm=None,
     topic: str = "",
     semantic_frame: dict[str, Any] | None = None,
+    *,
+    preserve_definitions: bool = False,
 ) -> dict[str, Any]:
     """用 v2 特征矩阵分别评估路线有效性与证据充分性。"""
     # Route Validator v2 owns matching and decision policy.  The implementation
@@ -144,6 +146,7 @@ def validate_routes_against_evidence(
         llm=llm,
         topic=topic,
         semantic_frame=semantic_frame,
+        preserve_definitions=preserve_definitions,
     )
 
 

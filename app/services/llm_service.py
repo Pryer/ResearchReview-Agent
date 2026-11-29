@@ -27,6 +27,7 @@ from app.agent.execution_budget import (
     AgentExecutionStale,
 )
 from app.core.logger import get_logger
+from app.core.metrics import prompt_cache_usage
 
 logger = get_logger(__name__)
 
@@ -618,16 +619,13 @@ class LLMService:
         tokens = {
             "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
             "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
-            "prompt_cache_hit_tokens": int(
-                getattr(usage, "prompt_cache_hit_tokens", 0)
-                or getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0
-            ),
-            "prompt_cache_miss_tokens": int(
-                getattr(usage, "prompt_cache_miss_tokens", 0) or 0
-            ),
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 0,
+            **prompt_cache_usage(usage),
         }
         if usage:
             from app.core.metrics import get_metrics_collector
+
             extra_body = (request_kwargs or {}).get("extra_body") or {}
             sent_type = (extra_body.get("thinking") or {}).get("type")
             reasoning_sent = (
@@ -814,6 +812,11 @@ class _RoleBoundLLM:
         return ([{"role": "user", "content": EXECUTION_TASK_BRIEF_PREFIX + json.dumps(brief, ensure_ascii=False)}]
                 if brief else [])
 
+    def request_prefix(self, *, native: bool) -> list[dict[str, Any]]:
+        # WHY: 原生 tools 已携带完整契约；JSON 通道仍保留文本目录。
+        prompt = self._role_prompt if native else self._system_prompt
+        return [{"role": "system", "content": prompt}, *self._task_messages()]
+
     def complete(self, prompt: str, **kwargs: Any) -> str:
         messages = kwargs.pop("messages", None)
         if messages is None:
@@ -821,9 +824,8 @@ class _RoleBoundLLM:
         return self.complete_messages(messages, **kwargs)
 
     def complete_messages(self, messages: list[dict[str, Any]], **kwargs: Any) -> str:
-        messages = [{"role": "system", "content": self._system_prompt}, *self._task_messages(), *messages]
         return self._service.complete_messages(
-            messages,
+            [*self.request_prefix(native=False), *messages],
             **kwargs,
         )
 
@@ -838,10 +840,8 @@ class _RoleBoundLLM:
         tools: list[dict[str, Any]],
         operation: str = "tool_decision",
     ) -> dict[str, Any]:
-        # WHY: 原生 tools 已携带完整契约；JSON 通道仍保留文本目录。
-        messages = [{"role": "system", "content": self._role_prompt}, *self._task_messages(), *messages]
         return self._service.complete_tool_call(
-            messages,
+            [*self.request_prefix(native=True), *messages],
             tools=tools,
             operation=operation,
         )

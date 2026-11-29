@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.agent.context_builder import build_main_agent_context
 from tests.reference_v1.main_loop import MainAgentLoop
 from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
-from app.agent.react_context import ContextBudgetExceeded, ReActContext, encode
+from app.agent.react_context import ContextBudgetExceeded, ReActContext, encode, estimate_tokens
 from app.core.config import get_settings
 from app.database.models import Base
 from app.schemas.agent_decision_schema import AgentDecision
@@ -202,6 +202,79 @@ def test_threshold_compaction_archives_history_and_keeps_constraints_refs_and_pa
     trajectory.request(
         build_main_agent_context(current), system="fixed", tools=[], allowed_actions=[]
     )
+    assert trajectory.data["epoch"] == 1
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_task_main_compacts_with_bound_role_budget_before_sending(store, monkeypatch, native):
+    from app.agent.task_main import TaskMainPolicy
+    from tests.test_llm_service import _fake_client, _resp, _tool_resp
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agent_context_window_tokens", 200_000)
+    monkeypatch.setattr(settings, "agent_role_model_profiles", encode({
+        "main": {
+            "context_window_tokens": 20_000,
+            "control_plane_max_tokens": 1536,
+            "native_tools_enabled": native,
+            "fallback": "disabled",
+        },
+    }))
+    current, trajectory = populated_trajectory()
+    current["required_reference_count"] = 10
+    current["max_papers_explicit"] = True
+    llm = LLMService()
+    llm.api_key = "test"
+    llm.provider = "test"
+    requests = []
+    arguments = {"reason": "insufficient evidence"}
+    response = (_tool_resp("report_blocked", arguments) if native
+                else _resp(encode({"action": "report_blocked", "arguments": arguments})))
+    llm._client = _fake_client(lambda **kwargs: requests.append(kwargs) or response)
+
+    decision = TaskMainPolicy(llm).decide(
+        build_main_agent_context(current), ["report_blocked"], trajectory,
+    )
+
+    assert decision.action == "report_blocked"
+    assert len(requests) == 1
+    request = requests[0]
+    usage = current["agent_context_usage"]
+    assert trajectory.data["epoch"] == 1
+    assert usage["window_tokens"] == 20_000
+    assert usage["output_reserve_tokens"] == request["max_tokens"] == 1536
+    assert usage["input_budget_tokens"] == 18_464
+    assert usage["before_compaction_tokens"] > usage["input_budget_tokens"]
+    assert usage["estimated_input_tokens"] == estimate_tokens(request["messages"], request.get("tools", []))
+    assert usage["estimated_input_tokens"] <= usage["input_budget_tokens"]
+    sent = encode(request["messages"])
+    assert "禁止扩大时间范围" in sent
+    assert "只使用有出处的证据" in sent
+    assert "artifact://evidence-5" in sent
+    goal = json.loads(request["messages"][-1]["content"])["goal"]
+    hard_constraints = {entry["name"]: entry["value"] for entry in goal["explicit_constraints"] if entry["hard"]}
+    assert hard_constraints["required_reference_count"] == 10
+    assert hard_constraints["time_range"] == {"start_year": 2022, "end_year": 2025}
+
+
+def test_threshold_uses_available_input_instead_of_reserved_output(store, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agent_context_window_tokens", 40_000)
+    monkeypatch.setattr(settings, "llm_control_plane_max_tokens", 20_000)
+    monkeypatch.setattr(settings, "agent_context_compact_ratio", 0.75)
+    current, trajectory = populated_trajectory()
+    old_statuses = [message for message in trajectory.data["messages"]
+                    if message["content"] and message["content"].startswith("old status ")]
+    for message in old_statuses:
+        message["content"] = "x" * 1200
+    context = build_main_agent_context(current)
+    trajectory.request(context, system="fixed", tools=[], allowed_actions=[])
+    assert 10_000 <= current["agent_context_usage"]["before_compaction_tokens"] < 15_000
+    assert trajectory.data["epoch"] == 0
+
+    trajectory.data["messages"].append({"role": "user", "content": "y" * 1800})
+    trajectory.request(context, system="fixed", tools=[], allowed_actions=[])
+    assert 15_000 <= current["agent_context_usage"]["before_compaction_tokens"] <= 20_000
     assert trajectory.data["epoch"] == 1
 
 

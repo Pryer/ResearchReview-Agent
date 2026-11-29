@@ -178,6 +178,7 @@ def test_85_percent_reference_coverage_allows_writer_only_with_authorized_eviden
             "canonical_topic": "课堂行为分析",
             "core_deliverables": ["research_background"],
             "max_papers_explicit": True,
+            "delivery_mode": "draft_first",
             "required_reference_count": 40, "max_papers": 40,
             "paper_cards": [_card(index) for index in range(1, usable + 1)],
             "claim_plans": [{"route_id": "r1", "claims": [{
@@ -1278,6 +1279,7 @@ def test_reference_coverage_ratio_releases_partial_before_budget_exhaustion():
         "intent": "generate_review",
         "review": "## 研究现状\n\n课堂行为分析已有可核验证据[p1]。",
         "max_papers_explicit": True,
+        "delivery_mode": "draft_first",
         "required_reference_count": 40,
         "unique_cited_paper_count": 34,
         "citation_validation": {"valid": True},
@@ -1307,6 +1309,7 @@ def test_count_only_shortfall_releases_partial_after_recovery_budget_exhaustion(
         "intent": "generate_review",
         "review": "## 研究现状\n\n课堂行为分析已有可核验证据[p1]。",
         "max_papers_explicit": True,
+        "delivery_mode": "draft_first",
         "required_reference_count": 40,
         "unique_cited_paper_count": 34,
         "citation_validation": {"valid": True},
@@ -1399,6 +1402,7 @@ def test_reference_coverage_uses_final_valid_count_when_consistency_is_available
     state = {
         "intent": "generate_review",
         "review": "## 研究现状\n\n课堂行为分析已有可核验证据[p1]。",
+                                     "delivery_mode": "draft_first",
         "max_papers_explicit": True, "required_reference_count": 40,
         "unique_cited_paper_count": 34,
         "unique_valid_cited_paper_count": 33,

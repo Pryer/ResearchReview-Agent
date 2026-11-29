@@ -136,7 +136,14 @@ def search_node(
             or state.get("end_year")
             or default_end
         )
-        raw_keywords = state.get("keywords") or [state.get("topic", "")]
+        pending_recovery = state.get("pending_evidence_recovery") or {}
+        if pending_recovery.get("kind") == "prewriting" or (
+            pending_recovery.get("kind") == "route" and "candidate_routes" in state
+        ):
+            # Route repair spends this round's query slots on the diagnosed gap.
+            raw_keywords = pending_recovery["decision"]["queries"]
+        else:
+            raw_keywords = state.get("keywords") or [state.get("topic", "")]
         keywords = []
         keyword_roles = {
             str(query).strip().casefold(): str(role).strip()
@@ -196,6 +203,11 @@ def search_node(
             max(settings.min_results_per_keyword, retrieval_target),
         )
         all_papers = []
+        metadata_recovery = state.get("metadata_recovery") or {}
+        candidate_limit = (metadata_recovery["candidate_limit"]
+                           if metadata_recovery.get("status") == "searching" else None)
+        remaining_candidates = (max(0, candidate_limit - int(state.get("incremental_search_new_candidates") or 0))
+                                if candidate_limit is not None else None)
 
         searched_windows = {
             str(item).lower() for item in (state.get("searched_query_windows") or [])
@@ -411,6 +423,10 @@ def search_node(
                     sources = [source for source in sources if source != "cnki"]
             keyword_sources.append(sources)
 
+        if remaining_candidates is not None:
+            source_requests = max(1, sum(len(sources) for sources in keyword_sources))
+            max_results_per_keyword = min(max_results_per_keyword, max(1, math.ceil(remaining_candidates / source_requests)))
+
         def _dispatch_keyword(index: int, keyword: str, sources: list[str]):
             logger.info("search_node: keyword=%s sources=%s", keyword[:40], sources)
             # 诊断写入各自独立列表，收集后按原顺序合并，避免并发乱序。
@@ -522,6 +538,15 @@ def search_node(
         new_papers = [
             paper for paper in papers if candidate_key(paper) not in previous_keys
         ]
+        if remaining_candidates is not None:
+            # WHY: 跨库补全 DOI 后身份键可能改变，保留旧 paper_id 避免将旧论文算作新增。
+            previous_ids = {paper["paper_id"] for paper in previous_candidates if paper.get("paper_id")}
+            new_papers = [paper for paper in new_papers if paper.get("paper_id") not in previous_ids]
+            if len(new_papers) > remaining_candidates:
+                new_papers = new_papers[:remaining_candidates]
+                kept_keys = previous_keys | {candidate_key(paper) for paper in new_papers}
+                papers = [paper for paper in papers
+                          if paper.get("paper_id") in previous_ids or candidate_key(paper) in kept_keys]
         newly_added_unique = len(new_papers)
         # 新增身份用于诊断；全局BM25/RRF重算，昂贵模型通过内容缓存增量复用。
         if state.get("incremental_retrieval"):
@@ -757,7 +782,10 @@ def refine_search_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentS
         state.setdefault("expanded_keywords", [])
         state.setdefault("search_refinement_count", 0)
         semantic_frame = state.get("research_semantic_frame") or {}
-        if not semantic_frame.get("evidence_requirements"):
+        metadata_recovery = state.get("metadata_recovery") or {}
+        metadata_search = metadata_recovery.get("status") == "searching"
+        # WHY: 备料补搜只改查询，沿用语义范围及已核验论文的准入指纹。
+        if not metadata_search and not semantic_frame.get("evidence_requirements"):
             # 旧会话按原始请求与已保存重点重新规范化，避免维护方法专属补丁表。
             from app.agent.research_semantic_parser import parse_research_semantics
 
@@ -811,6 +839,12 @@ def refine_search_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentS
             "search_output": search_step.get("output_data") or {},
             "rank_output": rank_step.get("output_data") or {},
         }
+        if metadata_search:
+            feedback["metadata_shortfall"] = {
+                "verified_count": metadata_recovery["verified_count"],
+                "required_reference_count": state.get("required_reference_count"),
+                "candidate_limit": metadata_recovery["candidate_limit"],
+            }
         # 成文后实际引用数低于用户硬性要求时，把缺口数量交给 refine，
         # 让下一轮关键词定向扩召回，而不是只靠质量横幅提示兜底。
         if int(state.get("citation_shortfall_count") or 0) > 0:
@@ -1282,8 +1316,12 @@ def fetch_detail_node(
                         output_data={"reason": "pending_semantic_admission",
                                      "retained": len(state["paper_details"])})
             return state
-        incremental = bool(state.get("incremental_retrieval"))
+        refresh_ids = set((state.get("pending_evidence_recovery") or {}).get("refresh_paper_ids") or [])
+        incremental = bool(state.get("incremental_retrieval") or refresh_ids)
         existing_details = list(state.get("paper_details") or []) if incremental else []
+        if refresh_ids:
+            ranked_all = [paper for paper in ranked_all if paper.get("paper_id") in refresh_ids]
+            existing_details = [paper for paper in existing_details if paper.get("paper_id") not in refresh_ids]
         existing_keys = {
             _paper_identity_key(paper) for paper in existing_details
             if _paper_identity_key(paper)
@@ -1298,6 +1336,10 @@ def fetch_detail_node(
         generation_limit = int(state.get("generation_limit") or 0)
         settings = get_settings()
         if incremental:
+            if (state.get("metadata_recovery") or {}).get("status") == "awaiting_metadata":
+                from app.agent.recovery.metadata_recovery import metadata_is_verified
+
+                existing_details = [paper for paper in existing_details if metadata_is_verified(paper, state)]
             # WHY: 检索路线/关键词变化不改变用户确认的准入边界；真实范围或
             # 逐篇协议变化时旧授权失效，且不能把旧卡片继续算作当前证据。
             existing_details = [paper for paper in existing_details if admitted(paper)]

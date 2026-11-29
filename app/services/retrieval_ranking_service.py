@@ -266,6 +266,21 @@ def rank_candidates(state, *, settings, include_rerank=False, should_cancel=None
     from app.tools.rank_papers import evaluate_paper_hard_filters
 
     papers = deduplicate_papers([dict(item) for item in state.get("candidate_papers") or []])
+    if (state.get("metadata_recovery") or {}).get("status") == "searching":
+        from app.agent.nodes.base import _paper_identity_key
+        from app.agent.recovery.metadata_recovery import verified_metadata_keys
+
+        # WHY: 已核验论文保留在详情池，不能再次挤占补搜的精排或语义筛选名额。
+        verified = verified_metadata_keys(state)
+        papers = [paper for paper in papers if _paper_identity_key(paper) not in verified]
+    elif (state.get("pending_evidence_recovery") or {}).get("kind") == "prewriting" or (
+        "candidate_routes" in state and (state.get("pending_evidence_recovery") or {}).get("kind") == "route"
+    ):
+        from app.agent.nodes.base import _paper_identity_key
+
+        # Only the current batch competes for the recovery round's screening slots.
+        new_keys = set(state.get("incremental_new_paper_keys") or [])
+        papers = [paper for paper in papers if _paper_identity_key(paper) in new_keys]
     compiled_scope = state.get("compiled_scope") or compile_scope(
         selected_scope=state.get("selected_scope") or {},
         semantic_frame=state.get("research_semantic_frame") or {},

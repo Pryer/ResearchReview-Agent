@@ -35,6 +35,9 @@ class RoutePaperMatchFeatures(BaseModel):
     method_compatibility: float = Field(default=0.0, ge=0.0, le=1.0)
     evidence_role_score: float = Field(default=0.0, ge=0.0, le=1.0)
     negative_anchor_conflict: float = Field(default=0.0, ge=0.0, le=1.0)
+    concept_hits: list[dict[str, str]] = Field(default_factory=list)
+    core_evidence_reason: str = ""
+    comparison_mentions: list[str] = Field(default_factory=list)
     matched_anchors: list[str] = Field(default_factory=list)
     matched_method_concepts: list[str] = Field(default_factory=list)
     positive_signal_count: int = 0

@@ -2,7 +2,7 @@
 
 离线回归：**1982 passed，17 skipped**。完整真实任务终态：**blocked**，请求319/1024，运行709.375秒，公开正文存在：False。
 
-设计：[上下文连续性与写作候选](../context-writer-repair.md)。详细数据：[运行报告](../../data/e2e_runs/20261110_context_writer/REPORT.md)。原始记录：[run.json](../../data/e2e_runs/20261110_context_writer/execute/T06_20261110_212838_c8bdfc8d6a/run.json)。
+当前执行方式见[候选与核验流程](../core/check-agent-and-feedback.md)。运行报告 `REPORT.md` 和原始记录 `run.json` 保存在本地验收目录。
 
 冻结证据组件复测独立于完整Agent任务，且不能代替人工事实复核。三次组件结果均保留；完整运行没有放宽年份、最低引用数、8块抽取和发布门禁。
 

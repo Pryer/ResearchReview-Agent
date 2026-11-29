@@ -4,7 +4,7 @@
 > 用户输入自然语言研究请求，系统自动检索开放论文、生成结构化论文卡片、归纳研究脉络，
 > 最终产出带可验证引用的学术综述（四类交付物）。
 >
-> 历史实现设计稿见 `docs/ResearchReview-Agent-architecture.md`（仅供追溯，以本文为准）。
+> [详细文档导航](docs/README.md)
 
 ---
 
@@ -100,7 +100,7 @@ ResearchReview-Agent/
 │
 ├── tests/                     # pytest 用例（熔断、并发、引用、意图、质量门控等）
 ├── examples/                  # 标准场景（叙述性综述/相关工作/不支持请求）与对应的预期状态
-├── docs/                      # 设计与运维文档（CNKI 排障、前端指南、意图识别设计、证据验证等）
+├── docs/                      # 核心设计、使用指南、技术参考和验证记录
 └── data/、logs/               # 应用按运行需要生成的本地数据与日志
 ```
 
@@ -228,9 +228,9 @@ pytest tests/
 
 ## 6. 文档与验证边界
 
-分层职责见 [docs/architecture.md](docs/architecture.md)，五字段上下文见
-[上下文架构](docs/agent-context-architecture.md)，CAS、预算和恢复细节见
-[运行机制](docs/agent-runtime-and-cache.md)。
+分层职责见 [分层架构](docs/core/architecture.md)，五字段上下文见
+[上下文架构](docs/core/agent-context-architecture.md)，CAS、预算和恢复细节见
+[运行机制](docs/core/agent-runtime-and-cache.md)。
 
 v2 全量回归在 `rragent` 中通过 **2769 项**，包含原生 pgvector 集成测试。真实 HTTP Job 完成精确论文检索，草稿优先场景交付了一份引用 5 篇论文的 `partial` 草稿。正式综述质量、独立人工审查和自主策略收益仍待验收。见[部署与真实任务记录](docs/validation/2026-11-18-v2-live-closeout.md)及[旧运行时迁移记录](docs/validation/2026-11-18-v2-runtime-retirement.md)。
 
@@ -239,7 +239,7 @@ v2 全量回归在 `rragent` 中通过 **2769 项**，包含原生 pgvector 集�
 
 新任务默认采用 `draft_first` 策略，满足草稿条件后可发布明确标记的草稿；显式 `strict` 和旧任务保留正式门禁。Main 规划与委派，专业 Agent 返回结构化状态，Controller 管理版本、预算和发布。配置快照贯穿恢复，已发布版本可在后续优化期间阅读和下载。默认 Main 96 轮、总模型请求 1024 次、检索模型子预算 512 次，每篇最多抽取 8 块；正式交付仍须通过独立 Check 与质量门禁。
 
-配置、草稿等级、补检索与缓存依赖见[实现说明](docs/draft-delivery-and-incremental-retrieval.md)。
+配置、草稿等级、补检索与缓存依赖见[实现说明](docs/core/draft-delivery-and-incremental-retrieval.md)。
 
 历史验证（2026-11-11）：离线测试 2037 项通过、17 项跳过，原生 pgvector 测试另行通过 17 项；真实任务交付了引用 5 篇的 `partial` 草稿，未满足正式要求或完成人工验收。详见[验证报告](docs/validation/2026-11-11-draft-delivery.md)。
 

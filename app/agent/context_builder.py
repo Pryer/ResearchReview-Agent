@@ -83,6 +83,7 @@ def context_source_payload(state: dict[str, Any]) -> dict[str, Any]:
             "writing_plans": state.get("writing_plans") or [],
             "citation_map": state.get("citation_map") or {},
         }),
+        "candidate_routes": state.get("candidate_routes"),
         "routes": state.get("route_decisions") or [],
         "recovery": state.get("recovery_decision") or state.get("quality_recovery_decision") or {},
         "quality_gate": state.get("quality_gate") or {},
@@ -90,6 +91,7 @@ def context_source_payload(state: dict[str, Any]) -> dict[str, Any]:
         "check_report": state.get("check_report") or {},
         "delegation_recovery": {
             "pending": state.get("pending_evidence_recovery") or {},
+            "metadata": state.get("metadata_recovery") or {},
             "round": state.get("recovery_round") or 0,
             "attempts": state.get("route_recovery_attempts") or {},
         },
@@ -347,6 +349,7 @@ def _agent_state(state: dict[str, Any]) -> AgentStateContext:
         artifact_summary={
             "candidate_papers": len(state.get("candidate_papers") or []),
             "paper_details": len(state.get("paper_details") or []),
+            "verified_metadata_count": (state.get("metadata_recovery") or {}).get("verified_count"),
             "paper_cards": len(state.get("paper_cards") or []),
             "claim_plans": len(state.get("claim_plans") or []),
             "writer_candidate_count": len(state.get("writer_candidates") or []),

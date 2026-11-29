@@ -212,6 +212,8 @@ def search_rank_with_refinement(
     from app.agent.orchestration import normalize_retrieval_profile
     normalize_retrieval_profile(state)
     max_rounds = get_settings().search_refinement_max_rounds
+    metadata_recovery = state.get("metadata_recovery") or {}
+    metadata_search = metadata_recovery.get("status") == "searching"
     # 增量/修复场景本身是定向补召回，完整 refine 循环的后几轮边际收益
     # 很低却各花数分钟；压缩为最多一轮精化，控制修复总时长。
     if state.get("incremental_retrieval"):
@@ -335,7 +337,7 @@ def search_rank_with_refinement(
 
     # 英文硬筛低通过率时先做一次英文定向补召回，再进入常规 refine；新结果
     # 由 rank_node 用同一 compiled scope 反事实复筛，语言缺口不会被静默转移。
-    if recover_english_screening_shortfall(state, should_cancel=should_cancel):
+    if not metadata_search and recover_english_screening_shortfall(state, should_cancel=should_cancel):
         _checkpoint(state, "english_screening_recovery", 3, total_steps, should_cancel, progress_callback)
         rank_node(state, llm=None)
         state["search_drift_diagnostics"] = diagnose_search_drift(
@@ -378,7 +380,10 @@ def search_rank_with_refinement(
             int(required_references * 1.5 + 0.5)
             if required_references > 0 else 0
         )
-        if (
+        if metadata_search:
+            if int(state.get("incremental_search_new_candidates") or 0) >= metadata_recovery["candidate_limit"]:
+                break
+        elif (
             reserve_target
             and window_count >= reserve_target
             and coverage.get("ready", True)

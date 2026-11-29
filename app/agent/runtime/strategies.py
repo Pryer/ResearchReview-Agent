@@ -13,7 +13,14 @@ def deterministic_decision(grant, state, available, results):
     if grant.profile == 'evidence_build':
         if not state.get('paper_cards') and 'extract_paper_cards' in available:
             return 'extract_paper_cards', {}
-        if not (state.get('validated_routes') or state.get('dynamic_taxonomy')):
+        from app.agent.candidate_routes import uses_candidate_routes
+
+        if uses_candidate_routes(state):
+            if 'candidate_routes' not in state and 'cluster_papers' in available and 'cluster_papers' not in done:
+                return 'cluster_papers', {}
+            if state.get('candidate_routes') and 'route_validation_report' not in state and 'validate_routes' in available:
+                return 'validate_routes', {}
+        elif not (state.get('validated_routes') or state.get('dynamic_taxonomy')):
             for action in ('validate_routes', 'cluster_papers'):
                 if action in available and action not in done:
                     return action, {}

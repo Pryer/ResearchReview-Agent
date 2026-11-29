@@ -130,6 +130,11 @@ def build_research_actions(
     def _targeted_search(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
         from app.agent.recovery.delegation_recovery import search_once
         from app.agent.recovery.evidence_recovery import targeted_search_kind
+        from app.agent.recovery.metadata_recovery import search_metadata_round
+
+        if targeted_search_kind(current) == "metadata":
+            search_metadata_round(current, search=lambda value: _search(value, {}))
+            return
         if _arguments.get("queries"):
             current["recovery_decision"]={**(current.get("recovery_decision") or {}),
                 "queries":list(_arguments["queries"]),"gap_ids":list(_arguments.get("gap_ids") or []),
@@ -143,8 +148,19 @@ def build_research_actions(
 
     def _diagnose(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
         from app.agent.nodes import diagnose_evidence_gaps_node, recovery_controller_node
-        diagnose_evidence_gaps_node(current, llm=_role_llm(llm, "analysis"))
+        from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
+
+        diagnostic_llm = (
+            None if "candidate_routes" in current and route_recovery_stop_reason(current)
+            else _role_llm(llm, "analysis")
+        )
+        diagnose_evidence_gaps_node(current, llm=diagnostic_llm)
         recovery_controller_node(current)
+        if "candidate_routes" in current and current.get("recovery_decision"):
+            from app.agent.recovery.recovery_loop import _record_route_evidence_deficits
+
+            current["evidence_recovery_status"] = current["recovery_decision"]["status"]
+            _record_route_evidence_deficits(current)
         from app.agent.recovery.quality_feedback import diagnose_quality_recovery
         diagnose_quality_recovery(current)
 
@@ -166,9 +182,21 @@ def build_research_actions(
             current.pop("recovery_decision", None)
 
     def _fetch(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
+        pending = current.get("pending_evidence_recovery") or {}
+        if pending.get("refresh_paper_ids"):
+            from app.agent.recovery.prewriting_recovery import charge_prewriting_recovery
+
+            charge_prewriting_recovery(current)
+            current["incremental_retrieval"] = True
         fetch_detail_node(current, should_cancel=should_cancel, **(
             {"llm": _role_llm(llm, "search")} if (current.get("retrieval_profile") or {}).get("mode") == "hybrid" else {}
         ))
+        from app.agent.recovery.metadata_recovery import record_metadata_fetch
+
+        record_metadata_fetch(current)
+        pending = current.get("pending_evidence_recovery") or {}
+        if pending.get("kind") in {"route", "prewriting"}:
+            pending["metadata_checked"] = True
         if settings.enable_pdf_pipeline:
             download_pdf_node(current, should_cancel=should_cancel)
             if should_parse_pdf(current):
@@ -177,10 +205,14 @@ def build_research_actions(
     def _extract(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
         card_llm = _role_llm(llm, "analysis")
         extract_card_node(current, llm=card_llm, should_cancel=should_cancel)
+        pending = current.get("pending_evidence_recovery") or {}
+        if pending.get("kind") in {"route", "prewriting"}:
+            pending["cards_extracted"] = True
 
     def _validate_routes(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
         validate_routes_node(current, llm=_role_llm(llm, "analysis"))
-        if not any(route.get("paper_ids") for route in (current.get("validated_routes") or [])):
+        evidence_first = "candidate_routes" in current
+        if not evidence_first and not any(route.get("paper_ids") for route in (current.get("validated_routes") or [])):
             # WHY: 恢复动作可能强制先重验路线；没有可写路线时，仍须在同一
             # 授权动作内建立证据驱动的回退分类，随后才能重建主张授权。
             cluster_node(
@@ -188,17 +220,42 @@ def build_research_actions(
                 llm=_role_llm(llm, "analysis") if settings.enable_llm_clustering else None,
             )
         from app.agent.recovery.delegation_recovery import settle_after_analysis
-        settle_after_analysis(current)
+        if (current.get("pending_evidence_recovery") or {}).get("kind") != "prewriting":
+            settle_after_analysis(current)
+        if evidence_first:
+            # WHY: 新证据一轮结算后，恢复决策必须基于新报告和已执行查询重算。
+            current.pop("recovery_decision", None)
 
     def _cluster(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
+        from app.agent.candidate_routes import build_candidate_routes, uses_candidate_routes
+
+        if "candidate_routes" in current:
+            return
         cluster_node(
             current,
             llm=_role_llm(llm, "analysis") if settings.enable_llm_clustering else None,
         )
+        if uses_candidate_routes(current):
+            current["candidate_taxonomy"] = current.get("dynamic_taxonomy") or {}
+            current["candidate_routes"] = build_candidate_routes(current)
+            current.pop("route_validation_report", None)
+            current.pop("evidence_gap_report", None)
+            current.pop("recovery_decision", None)
 
     def _claims(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        claim_plan_node(current, llm=_role_llm(llm, "analysis"))
-        _run_claim_evidence_gate(current)
+        from app.agent.recovery.prewriting_recovery import charge_prewriting_recovery, settle_prewriting_analysis
+
+        pending = current.get("pending_evidence_recovery") or {}
+        if pending.get("kind") == "prewriting" and pending.get("no_new_materials"):
+            settle_prewriting_analysis(current)
+            return
+        refill = (current.get("prewriting_recovery") or {}).get("phase") == "refill"
+        if refill:
+            charge_prewriting_recovery(current)
+            claim_evidence_gate_node(current, llm=_role_llm(llm, "analysis"), refill_only=True)
+        else:
+            claim_plan_node(current, llm=_role_llm(llm, "analysis"))
+            _run_claim_evidence_gate(current)
         from app.agent.delivery import supplement_draft_plans
         supplement_draft_plans(current)
         if current.get("paper_details") and settings.enable_global_evidence_gate:
@@ -206,6 +263,7 @@ def build_research_actions(
         if (current.get("pending_evidence_recovery") or {}).get("kind") == "quality":
             from app.agent.recovery.delegation_recovery import settle_after_analysis
             settle_after_analysis(current)
+        settle_prewriting_analysis(current)
 
     def _write(current: ResearchAgentState, arguments: dict[str, Any]) -> None:
         from app.agent.recovery.generation_recovery import input_fingerprint
@@ -1234,6 +1292,7 @@ def _build_output(state: ResearchAgentState) -> Dict[str, Any]:
             "topic_interpretations", "selected_scope", "screening_protocol", "screening_report",
             "candidate_papers", "ranked_papers", "searched_keywords", "searched_query_windows",
             "source_diagnostics", "paper_details", "paper_cards", "pdf_paths", "parsed_papers",
+            "metadata_recovery",
             "clusters", "dynamic_taxonomy",
             "taxonomy_validation", "taxonomy_remediation", "theme_synthesis", "deliverable_readiness",
             "writing_plans", "citation_allocation_plan", "citation_allocation_plans", "deliverable_validation",
@@ -1289,12 +1348,12 @@ def _build_output(state: ResearchAgentState) -> Dict[str, Any]:
             "forced_generation_issues",
             "contract_violations",
             # Evaluation
-            "provisional_framework", "validated_routes", "route_decisions",
+            "provisional_framework", "candidate_routes", "candidate_taxonomy", "validated_routes", "route_decisions",
             "route_validation_report", "evidence_gap_report", "recovery_decision",
             "evidence_snapshot_version", "evidence_snapshot_fingerprint",
             "recovery_round", "route_recovery_attempts", "scope_revision_count",
             "route_recovery_progress", "route_evidence_deficits",
-            "recovery_history", "recovery_statistics", "evidence_recovery_status",
+            "recovery_history", "recovery_statistics", "evidence_recovery_status", "prewriting_recovery",
             "claim_plans", "claim_evidence_gate", "claim_alignment",
             "claim_citation_consistency", "global_evidence_gate",
             "claim_verification_cache",
@@ -1553,7 +1612,13 @@ def regenerate_research_agent(
                 if state.get("force_taxonomy_remediation"):
                     # WHY: 用户已选“重新分类”时旧分类已被清除，必须先真实运行
                     # cluster_papers；模型直接结束会让本轮修复成为空动作。
+                    from app.agent.candidate_routes import uses_candidate_routes
+
+                    current_uses_routes = uses_candidate_routes(state)
+                    state.pop("candidate_routes", None)
                     mandatory.append({"action": "cluster_papers"})
+                    if current_uses_routes:
+                        mandatory.append({"action": "validate_routes"})
                 elif {"research_status", "related_work", "narrative_review"}.intersection(
                     state.get("core_deliverables") or []
                 ):

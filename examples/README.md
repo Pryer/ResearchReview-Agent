@@ -30,7 +30,7 @@ Submit only the `request` object to `POST /api/reviews/jobs`; `expected` describ
 validation expectations, not API input. A resume request needs the real prior
 session ID and cannot create its prerequisite checkpoint. Clarification uses
 `clarification_answer`; completed-result revision uses `/api/reviews/jobs/revise`.
-See the [session API guide](../docs/multi_turn_research.md).
+See the [session API guide](../docs/guides/multi_turn_research.md).
 
 Expected behavior is part of each file. Actual paper results are deliberately absent:
 tests must inject deterministic mock clients and evidence.

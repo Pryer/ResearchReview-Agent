@@ -44,11 +44,8 @@ Main 返回的停止理由（自动诊断记录）：写作环节连续三轮（
 
 ## 本地资料与复核
 
-- [架构及协议说明](../check-agent-and-feedback.md)
-- [最终运行摘要](../../data/e2e_runs/20261110_check_agent/exported/T06_20261110_191155_1d57e97057/summary.json)
-- [最终原文位置回读](../../data/e2e_runs/20261110_check_agent/exported/T06_20261110_191155_1d57e97057/source_readback.csv)
-- [最终证据卡列表](../../data/e2e_runs/20261110_check_agent/exported/T06_20261110_191155_1d57e97057/paper_cards.csv)
-- [离线回归日志](../../data/e2e_runs/20261110_check_agent/offline-regression.log)
-- [源码与导出资料校验](../../data/e2e_runs/20261110_check_agent/artifact_checks.json)
+- [架构及协议说明](../core/check-agent-and-feedback.md)
+- 本地导出保留 `summary.json`、`source_readback.csv` 和 `paper_cards.csv`。
+- 同次离线回归与资料校验保留在 `offline-regression.log` 和 `artifact_checks.json`。
 
-原始运行目录位于仓库 `data/e2e_runs/20261110_check_agent/execute/`。本报告区分程序执行、来源位置校验和正文交付，不将其等同于独立人工语义审查。
+本地运行及导出目录位于 `data/e2e_runs/20261110_check_agent/`。本报告区分程序执行、来源位置校验和正文交付，不将其等同于独立人工语义审查。

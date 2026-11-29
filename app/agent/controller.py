@@ -265,11 +265,11 @@ class AgentController:
                 candidate.pop("check_report", None)
                 candidate.pop("autonomous_verified_fingerprint", None)
             if operation == "validate_result":
-                # WHY: 回滚与恢复结算由Controller提交，Check本身不能改写候选。
-                from app.agent.checking import settle_checked_candidate
-                settle_checked_candidate(candidate)
+                # WHY: 撤回需使用刚核验的报告与稿件指纹，回滚会恢复上一稿及其报告。
                 from app.agent.delivery import review_published_delivery
                 review_published_delivery(candidate)
+                from app.agent.checking import settle_checked_candidate
+                settle_checked_candidate(candidate)
             invalidate_changed_evidence(candidate, operation, evidence_before, paper_scope=paper_scope)
             commit_action(candidate)
             if consume_mandatory_action and result.status.value == "completed":

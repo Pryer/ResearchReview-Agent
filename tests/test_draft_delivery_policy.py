@@ -302,6 +302,62 @@ def test_later_contradiction_withdraws_only_the_same_published_version():
     assert s['published_versions'][0]['body']==record['body']
 
 
+def test_check_withdraws_published_revision_before_rolling_back(db):
+    from app.agent.checking import build_check_report, check_input_fingerprint, check_is_current
+    from app.agent.controller import AgentController
+    from app.agent.graph import _snapshot_generation_products
+    from app.agent.nodes.verification import citation_check_node
+    from app.schemas.agent_task_schema import AgentRole
+    from app.services.durable_execution_service import durable_scope
+    from app.services.research_artifact_service import ResearchArtifactService
+
+    state = draft_state()
+    state.update(required_reference_count=1, quality_gate={"passed": True},
+                 claim_verification={"factual_claims": 1, "verification_coverage": 1.0})
+    build_check_report(state, check_input_fingerprint(state))
+    controller = AgentController()
+
+    def check_revision(working):
+        fingerprint = check_input_fingerprint(working)
+        working["quality_gate"] = {"passed": True}
+        working["claim_verification"] = {
+            "factual_claims": 1, "unsupported": 1, "verification_coverage": 1.0,
+            "claims": [{"support_status": "unsupported", "issues": ["contradicted"]}],
+        }
+        build_check_report(working, fingerprint)
+
+    with budget_scope(state), durable_scope(db, state["session_id"], state, state["agent_execution_budget"]):
+        original = controller.publish_draft(state)
+        assert original["grade"] == "final"
+        original_ref = state["published_artifact_ref"]
+        state["pending_generation_previous"] = {
+            "products": copy.deepcopy(_snapshot_generation_products(state)),
+            "operation": "rewrite_sections",
+        }
+        state.update(pending_result_validation=True, writing_version=2)
+        state["review"] = state.pop("citation_source_text") + "\n\n修订后的对比结论。"
+        state.pop("citation_rendered_text")
+        state.pop("check_report")
+        citation_check_node(state)
+        revision = controller.publish_draft(state)
+        assert revision["version"] == 2 and revision["grade"] == "draft"
+
+        result = controller.execute(role=AgentRole.CHECK, operation="validate_result",
+                                    objective="核验修订稿", state=state, handler=check_revision)
+
+    assert state["writing_version"] == 1 and check_is_current(state)
+    assert not state["pending_result_validation"]
+    assert set(state["publication_reviews"]) == {"2"}
+    withdrawal = state["publication_reviews"]["2"]
+    assert withdrawal["withdrawn"]
+    assert withdrawal["report_id"] == result.state_patch["check_report"]["report_id"]
+
+    output = ResearchArtifactService(db).read_published_delivery(state["session_id"])
+    assert output["body"] == original["body"]
+    assert output["published_draft_version"] == original["version"]
+    assert output["published_artifact_ref"] == original_ref
+
+
 def test_bad_new_candidate_check_keeps_earlier_valid_publication():
     from app.agent.delivery import review_published_delivery
     from app.agent.checking import check_input_fingerprint

@@ -15,6 +15,21 @@ from typing import Any, Deque, Dict, List, Optional
 _MAX_SAMPLES_PER_NODE = 200
 
 
+def prompt_cache_usage(usage: Any) -> dict[str, int]:
+    """Normalize a complete cache breakdown from a chat completion response."""
+    hit = getattr(usage, "prompt_cache_hit_tokens", None)
+    miss = getattr(usage, "prompt_cache_miss_tokens", None)
+    if not (isinstance(hit, int) and isinstance(miss, int) and hit >= 0 and miss >= 0):
+        # WHY: OpenAI 的 cached_tokens（含明确的 0）是 prompt_tokens 的子集。
+        # 缺失或不完整的数据不能进入命中率分母，也不能与另一套格式混算。
+        hit = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None)
+        total = getattr(usage, "prompt_tokens", None)
+        if not (isinstance(hit, int) and isinstance(total, int) and 0 <= hit <= total):
+            return {}
+        miss = total - hit
+    return {"prompt_cache_hit_tokens": hit, "prompt_cache_miss_tokens": miss}
+
+
 class MetricsCollector:
     """线程安全的进程内指标收集器。"""
 

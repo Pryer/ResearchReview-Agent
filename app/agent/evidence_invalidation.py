@@ -54,6 +54,11 @@ def invalidate_changed_evidence(state, operation, before, *, paper_scope=()):
             state["pending_card_rebuild_ids"] = [str(p.get("paper_id"))
                 for p in state.get("paper_details") or []
                 if p.get("paper_id") and str(p["paper_id"]) not in retained]
+    if "candidate_routes" in state:
+        # WHY: 路线定义存活，旧证据矩阵和恢复决策必须随证据变更同时失效。
+        for key in ("route_validation_report", "evidence_gap_report", "recovery_decision",
+                    "dynamic_taxonomy", "taxonomy_validation"):
+            state.pop(key, None)
     # WHY: 子循环可能马上选择下一个动作；不能等返回主控后才失效旧证据授权。
     for key in (*_GENERATION_PRODUCT_KEYS, "validated_routes", "route_decisions",
                 "autonomous_verified_fingerprint", "pending_generation_previous", "pending_result_validation"):

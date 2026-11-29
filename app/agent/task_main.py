@@ -53,9 +53,14 @@ class TaskMainPolicy:
                 field['description'] = '本轮可用能力与角色：' + '; '.join(
                     f'{name}={PROFILES[name].role.value}' for name in profiles)
         native = bool(getattr(self.llm, 'native_tools_enabled', False)) and not trajectory.data.get('native_tools_disabled')
+        request_prefix = getattr(self.llm, 'request_prefix', None)
+        window = getattr(self.llm, 'context_window_tokens', None)
+        reserve = getattr(self.llm, 'control_plane_max_tokens', None)
         for _ in range(get_settings().agent_decision_repair_attempts):
             messages = trajectory.request(context, system=TASK_MAIN_PROMPT + ('' if native else '\n工具：' + json.dumps(tools, ensure_ascii=False)),
-                                          tools=tools if native else [], allowed_actions=names)
+                                          tools=tools if native else [], allowed_actions=names,
+                                          window_tokens=window, output_reserve_tokens=reserve,
+                                          request_prefix=request_prefix(native=native) if callable(request_prefix) else None)
             try:
                 if native:
                     raw = self.llm.complete_tool_call(messages, tools=tools, operation='main_agent_decision')
@@ -149,11 +154,18 @@ class TaskMainLoop:
                 if trajectory.data.get('pending'):
                     trajectory.observe(result.model_dump(mode='json'))
                 continue
-            legacy = allowed_actions(state, set(handlers))
             mandatory = state.get('agent_mandatory_actions') or []
             required = mandatory[0] if mandatory else None
             handoff = recovery_handoff_action(state) if not required else ''
             operation = required['action'] if required else handoff
+            if not operation:
+                from app.agent.recovery.prewriting_recovery import prepare_prewriting_recovery
+
+                operation = prepare_prewriting_recovery(state, handlers)
+                if operation == "report_blocked":
+                    return self._blocked(state, "prewriting_reference_shortfall",
+                                         message="写作授权篇数仍低于用户要求")
+            legacy = allowed_actions(state, set(handlers))
             recovery = state.get('active_quality_recovery') or {}
             previous = (state.get('pending_generation_previous') or {}).get('products') or {}
             # WHY: 任务级修订以新候选复验结算恢复账本，才能选择下一轮质量动作。

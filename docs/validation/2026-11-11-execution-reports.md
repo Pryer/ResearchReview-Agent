@@ -34,7 +34,7 @@
 
 保留既有Main规划、专业Agent执行、Controller权限/租约/CAS/取消和预算边界。没有新研究调度器，没有为报告发起模型请求。报告读取冻结到本执行已知版本，预算读取还匹配执行所有权；不会读取同会话后续执行。原用户修改、旧报告和失败日志保留；原技术版HTML归档，原书签切换为易读版。没有提交或推送。
 
-使用说明见[自动运行报告](../execution-reports.md)。本地完整日志和易读样例位于：
+使用说明见[自动运行报告](../guides/execution-reports.md)。本地完整日志和易读样例位于：
 
 ```text
 data/validation/20261111_execution_reports/

@@ -43,8 +43,8 @@ _ACTION_SPECS = (
     ActionSpec("validate_routes", "用证据验证候选研究路线", AgentRole.ANALYSIS,
                required_fields=("paper_cards",), output_fields=("validated_routes", "route_decisions"),
                tool_dependencies=('artifact_read', 'artifact_write', 'llm_completion',)),
-    ActionSpec("cluster_papers", "没有有效候选路线时执行证据驱动聚类", AgentRole.ANALYSIS,
-               required_fields=("paper_cards",), output_fields=("clusters", "dynamic_taxonomy"),
+    ActionSpec("cluster_papers", "从论文卡片归纳研究方向并形成候选路线", AgentRole.ANALYSIS,
+               required_fields=("paper_cards",), output_fields=("clusters", "dynamic_taxonomy", "candidate_routes"),
                tool_dependencies=('artifact_read', 'artifact_write', 'llm_completion',)),
     ActionSpec("plan_claims", "为研究路线建立主张与证据授权", AgentRole.ANALYSIS,
                required_fields=("paper_cards",), output_fields=("claim_plans", "evidence_gap_report"),
@@ -134,7 +134,15 @@ def allowed_actions(
             if name in ACTION_REGISTRY and (ACTION_REGISTRY[name].role is None or name in handlers)
         ]
     allowed: list[str] = []
+    metadata_checked = mode == "initial" and state.get("metadata_recovery") and not (
+        state.get("paper_cards") or state.get("review")
+    )
     for spec in _ACTION_SPECS:
+        # WHY: 备料阶段已核验过首批详情，继续检索需走有预算的增量补搜。
+        if spec.name == "search_and_rank" and metadata_checked:
+            continue
+        if spec.name == "cluster_papers" and "candidate_routes" in state:
+            continue
         if spec.name == "publish_draft" and not _draft_publishable(state):
             continue
         if state.get("finalization_phase") == "finalizing" and spec.name in {"search_and_rank", "targeted_search", "fetch_metadata", "extract_paper_cards", "validate_routes", "cluster_papers", "revise_scope"}:
@@ -213,22 +221,63 @@ def recovery_handoff_action(state: dict[str, Any]) -> str:
         return "publish_draft"
     if state.get("intent") != "search_papers" and state.get("pending_result_validation"):
         return ""
+    if state.get("finalization_phase") != "finalizing":
+        from app.agent.recovery.metadata_recovery import metadata_search_needed
+
+        if (state.get("agent_operation_mode") == "initial"
+                and (state.get("metadata_recovery") or {}).get("status") == "awaiting_metadata"):
+            return "fetch_metadata"
+        if metadata_search_needed(state):
+            return "targeted_search"
+    if ((state.get("pending_evidence_recovery") or {}).get("kind") == "prewriting"
+            and state.get("finalization_phase") == "finalizing"):
+        return ""
     # WHY: 普通 rules 任务也会在详情刷新时失效旧卡；先交回分析角色重建，
     # 不要求已经进入写作失败恢复，也不让检索角色越权提取。
-    if state.get("intent") != "search_papers" and state.get("paper_details") and state.get("pending_card_rebuild_ids"):
+    if (state.get("intent") != "search_papers" and state.get("paper_details") and state.get("pending_card_rebuild_ids")
+            and not (state.get("pending_evidence_recovery") or {}).get("cards_extracted")):
         return "extract_paper_cards"
     if state.get("pending_evidence_recovery") and state.get("intent") != "search_papers":
         from app.agent.nodes.base import _paper_identity_key
         ranked = admitted_ranked_papers(state)
         details = {_paper_identity_key(p) for p in state.get("paper_details") or []}
-        if any(_paper_identity_key(p) not in details for p in ranked):
+        pending = state["pending_evidence_recovery"]
+        if not pending.get("metadata_checked") and (
+            pending.get("refresh_paper_ids") or any(_paper_identity_key(p) not in details for p in ranked)
+        ):
             return "fetch_metadata"
+        card_ids = {card["paper_id"] for card in state.get("paper_cards") or [] if card.get("paper_id")}
         cards = {_paper_identity_key(p) for p in state.get("paper_cards") or []}
-        if any(pid not in cards for pid in details):
+        if not pending.get("cards_extracted") and (
+            pending.get("refresh_paper_ids") or any(
+                paper.get("paper_id") not in card_ids and _paper_identity_key(paper) not in cards
+                for paper in state.get("paper_details") or []
+            )
+        ):
             return "extract_paper_cards"
-        if (state.get("pending_evidence_recovery") or {}).get("kind") == "quality":
+        if pending.get("kind") in {"quality", "prewriting"}:
+            if state.get("candidate_routes") and state.get("route_validation_report") is None:
+                return "validate_routes"
             return "plan_claims" if state.get("paper_cards") else ""
         return "validate_routes" if state.get("paper_cards") else ""
+    if (state.get("finalization_phase") != "finalizing" and state.get("paper_cards")
+            and state.get("intent") != "search_papers"):
+        from app.agent.candidate_routes import uses_candidate_routes
+
+        if uses_candidate_routes(state):
+            if "candidate_routes" not in state:
+                return "cluster_papers"
+            if state["candidate_routes"]:
+                report = state.get("route_validation_report")
+                if report is None:
+                    return "validate_routes"
+                if state.get("agent_operation_mode") == "initial" and not state.get("active_quality_recovery"):
+                    if report.get("decisions") and not state.get("recovery_decision"):
+                        return "diagnose_evidence_gaps"
+                    from app.agent.recovery.evidence_recovery import targeted_search_kind
+
+                    if targeted_search_kind(state) == "route":
+                        return "targeted_search"
     # 背景综述不强制构造路线；新证据和授权齐备后交回Main选择写作。
     if (state.get("active_quality_recovery") or {}).get("origin") == "main":
         if not state.get("claim_plans") and state.get("paper_cards"):

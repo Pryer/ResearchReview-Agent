@@ -29,6 +29,7 @@ class ResearchTheme(BaseModel):
     theme_id: str
     name: str
     description: str = ""
+    concept_aliases: dict[str, list[str]] = Field(default_factory=dict)
     level: int = 1
     parent_theme_id: str | None = None
     child_theme_ids: list[str] = Field(default_factory=list)
@@ -43,6 +44,11 @@ class PaperThemeAssignment(BaseModel):
 
     paper_id: str
     primary_theme_id: str
+    match_status: str = ""
+    theme_scores: dict[str, float] = Field(default_factory=dict)
+    top_k: list[str] = Field(default_factory=list)
+    margin: float = 0.0
+    concept_hits: dict[str, list[dict[str, str]]] = Field(default_factory=dict)
     secondary_theme_ids: list[str] = Field(default_factory=list)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     rationale: str = ""
@@ -52,6 +58,8 @@ class PaperThemeAssignment(BaseModel):
 class DynamicTaxonomy(BaseModel):
     topic: str
     scope: dict[str, Any] = Field(default_factory=dict)
+    classification_axis: str = ""
+    induction_stats: dict[str, int] = Field(default_factory=dict)
     organizing_principle: str = "research_problem_or_route"
     rationale: str = ""
     themes: list[ResearchTheme] = Field(default_factory=list)

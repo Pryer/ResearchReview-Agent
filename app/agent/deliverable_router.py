@@ -361,6 +361,7 @@ def permits_reference_coverage_writing(
     state: dict[str, Any], readiness: GenerationReadinessResult,
 ) -> bool:
     """Allow writing a partial draft when only the reference target is short."""
+    from app.agent.delivery import draft_first
     from app.core.config import get_settings
 
     settings = get_settings()
@@ -372,6 +373,7 @@ def permits_reference_coverage_writing(
     }
     if (
         readiness.ready
+        or not draft_first(state)
         or not state.get("max_papers_explicit")
         or state.get("best_effort_on_failure") is False
         or not settings.enable_reference_coverage_best_effort_release

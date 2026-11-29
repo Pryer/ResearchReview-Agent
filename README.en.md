@@ -76,7 +76,7 @@ python scripts/check_rag_runtime.py
 python scripts/check_llm_api.py --target primary
 ```
 
-See [Windows Conda + pgvector](docs/windows-conda-pgvector.md) for database deployment and [retrieval and storage configuration](docs/hierarchical-rag-migration.md) for backend options and migration. All settings are listed in [.env.example](.env.example).
+See [Windows Conda + pgvector](docs/guides/windows-conda-pgvector.md) for database deployment and [retrieval and storage configuration](docs/guides/hierarchical-rag-migration.md) for backend options and migration. All settings are listed in [.env.example](.env.example).
 
 ### 3. Start the application
 
@@ -163,7 +163,7 @@ See [the architecture guide](ARCHITECTURE.md) for modules and data flow.
 
 Across three topics and 480 frozen candidates with mixed-source relevance labels, RRF + reranking achieved **94.91% Precision@72**, compared with **87.04%** for Dense (**+7.87 percentage points**). Recall@120 was 95.43% and 95.70%, respectively.
 
-In 12 controlled verification cases, all 8 citation/numeric faults were detected and all 4 unchanged controls were accepted. Deterministic checks and the semantic-model-assisted run produced identical classifications. See [the benchmark report](docs/benchmarks.md) for methodology, reproduction, and cache replay results.
+In 12 controlled verification cases, all 8 citation/numeric faults were detected and all 4 unchanged controls were accepted. Deterministic checks and the semantic-model-assisted run produced identical classifications. See [the benchmark report](docs/reference/benchmarks.md) for methodology, reproduction, and cache replay results.
 
 | v2 validation | Observed result |
 | --- | --- |
@@ -176,16 +176,18 @@ Independent review against the original sources is pending. See the [v2 validati
 
 ## Documentation
 
+See the [documentation index](docs/README.md) for the full catalog.
+
 | Topic | Guide |
 | --- | --- |
 | System architecture and request flow | [Architecture](ARCHITECTURE.md) |
-| UI and multi-turn research | [UI guide](docs/CHAT_FRONTEND_GUIDE.md) · [Research sessions](docs/multi_turn_research.md) |
-| Retrieval models and vector storage | [Retrieval configuration](docs/hierarchical-rag-migration.md) · [.env.example](.env.example) |
-| Evidence and sentence-level verification | [Evidence model](docs/evidence-model.md) · [Claim verification](docs/evidence_verification.md) |
-| Agent context and memory | [Context design](docs/agent-context-architecture.md) |
-| Recovery, caching, and budgets | [Runtime](docs/agent-runtime-and-cache.md) |
-| Draft delivery and quality feedback | [Delivery policy](docs/draft-delivery-and-incremental-retrieval.md) · [Check Agent](docs/check-agent-and-feedback.md) |
-| Exporting execution timelines | [HTML reports](docs/execution-reports.md) |
+| UI and multi-turn research | [UI guide](docs/guides/CHAT_FRONTEND_GUIDE.md) · [Research sessions](docs/guides/multi_turn_research.md) |
+| Retrieval models and vector storage | [Retrieval configuration](docs/guides/hierarchical-rag-migration.md) · [.env.example](.env.example) |
+| Evidence and sentence-level verification | [Evidence model](docs/core/evidence-model.md) · [Claim verification](docs/core/check-agent-and-feedback.md) |
+| Agent context and memory | [Context design](docs/core/agent-context-architecture.md) |
+| Recovery, caching, and budgets | [Runtime](docs/core/agent-runtime-and-cache.md) |
+| Draft delivery and quality feedback | [Delivery policy](docs/core/draft-delivery-and-incremental-retrieval.md) · [Quality recovery](docs/core/main-quality-feedback-loop.md) |
+| Exporting execution timelines | [HTML reports](docs/guides/execution-reports.md) |
 | Release changes | [Changelog](CHANGELOG.md) |
 
 CNKI is available through a Selenium adapter that deployment operators can explicitly enable with appropriate access authorization. See [.env.example](.env.example).

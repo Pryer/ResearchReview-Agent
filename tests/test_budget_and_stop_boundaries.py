@@ -32,6 +32,25 @@ def test_reasoning_details_persist_without_double_counting_or_inventing_unknown(
         assert persisted['reasoning_tokens'] == reasoning
 
 
+@pytest.mark.parametrize("cached_tokens", [None, 0, 256])
+def test_openai_cache_breakdown_persists_without_changing_token_settlement(monkeypatch, cached_tokens):
+    runtime = Mock()
+    runtime.reserve_attempt.return_value = "attempt"
+    monkeypatch.setattr("app.services.durable_execution_service.active_runtime", lambda: runtime)
+    usage = NS(prompt_tokens=1024, completion_tokens=100,
+               prompt_tokens_details=NS(cached_tokens=cached_tokens))
+    client, _ = client_with_usage(usage)
+    state = {}
+    with budget_scope(state):
+        budgeted_create(client, messages=[], max_tokens=200)
+
+    persisted = runtime.settle_attempt.call_args.args[1]
+    assert persisted["total_tokens"] == state["agent_execution_budget"]["llm_tokens"] == 1124
+    assert persisted.get("prompt_cache_hit_tokens") == cached_tokens
+    expected_miss = 1024 - cached_tokens if cached_tokens is not None else None
+    assert persisted.get("prompt_cache_miss_tokens") == expected_miss
+
+
 def test_old_failed_result_has_safe_balance_reason_for_frontend():
     from app.agent.public_errors import public_result_failure_reason
     reason = public_result_failure_reason({'errors': [{

@@ -19,6 +19,7 @@ from app.schemas.taxonomy_schema import (
     TaxonomyStatus,
     TaxonomyValidationResult,
 )
+from app.tools.concept_matcher import concept_hits
 from app.tools.paper_rerank import RULE_SCREENED_RESERVE
 
 logger = get_logger(__name__)
@@ -206,12 +207,14 @@ def semantic_route_label(
     return _fallback_cluster_label(fallback_field)
 
 
-def _select_fallback_axis(cards: List[Dict[str, Any]]) -> str | None:
+def _select_fallback_axis(
+    cards: List[Dict[str, Any]], fields: tuple[str, ...] = _FALLBACK_AXIS_FIELDS,
+) -> str | None:
     """从当前卡片字段分布选择覆盖充分且不过度碎片化的分类轴。"""
     if len(cards) < 2:
         return None
     best: tuple[float, str] | None = None
-    for field in _FALLBACK_AXIS_FIELDS:
+    for field in fields:
         values = [_axis_value(card, field) for card in cards]
         present = [value for value in values if value]
         unique = set(present)
@@ -229,8 +232,9 @@ def _cluster_by_evidence_axis(
     cards: List[Dict[str, Any]],
     *,
     forced_axis: str | None = None,
+    fields: tuple[str, ...] = _FALLBACK_AXIS_FIELDS,
 ) -> tuple[str, List[Dict[str, Any]]]:
-    axis = forced_axis or _select_fallback_axis(cards)
+    axis = forced_axis or _select_fallback_axis(cards, fields)
     if not axis:
         return "available_evidence", [{
             "cluster_name": "当前研究证据",
@@ -499,25 +503,41 @@ def compile_dynamic_taxonomy(
             from app.tools.taxonomy_strategy import TaxonomyStrategyResolver
 
             settings = get_settings()
-            # 阶段 0：均匀取样，供定轴 + 领域检测共用
-            induction_cards = _representative_cards(
-                cards, settings.taxonomy_induction_limit
-            )
             research_mode = scope.get("research_mode", "mixed")
-            # 研究模式来自上游 LLM 语义规划；分类器只根据当前论文样本归纳
-            # 分类轴，不再通过领域词表把主题强制改写为某个预设技术领域。
             strategy = TaxonomyStrategyResolver.resolve(research_mode)
+            technical = _technical(scope)
+            induction_cards = (
+                sorted(cards, key=lambda card: hashlib.sha256(str(card.get("paper_id")).encode()).digest())
+                if technical else _representative_cards(cards, settings.taxonomy_induction_limit)
+            )
 
-            # 阶段 1：定轴 (Axis Induction)
-            induction_payload = _taxonomy_payload(induction_cards, topic, scope)
-            induction_payload["total_paper_count"] = len(cards)
-            
-            axis_raw = llm.complete(
-                AXIS_INDUCTION_PROMPT.format(
+            def induction_prompt(sample):
+                payload = _taxonomy_payload(sample, topic, scope)
+                payload["total_paper_count"] = len(cards)
+                return AXIS_INDUCTION_PROMPT.format(
                     strategy_instruction=strategy["axis_instruction"],
                     strategy_examples="\\n".join(f"- {e}" for e in strategy["example_axes"]),
-                    paper_cards_json=json.dumps(induction_payload, ensure_ascii=False),
-                ),
+                    paper_cards_json=json.dumps(payload, ensure_ascii=False),
+                )
+
+            from app.agent.react_context import estimate_tokens
+            prompt = induction_prompt(induction_cards)
+            input_limit = settings.agent_context_window_tokens - settings.llm_max_tokens
+            def input_cost(prompt_text):
+                return estimate_tokens([{"role": "user", "content": prompt_text}], [])
+
+            full_cost = input_cost(prompt)
+            if technical and full_cost > input_limit:
+                induction_cards = _diverse_cards(cards, settings.taxonomy_induction_limit)
+                prompt = induction_prompt(induction_cards)
+                while len(induction_cards) > 1 and input_cost(prompt) > input_limit:
+                    induction_cards = induction_cards[:max(1, len(induction_cards) // 2)]
+                    prompt = induction_prompt(induction_cards)
+                if input_cost(prompt) > input_limit:
+                    raise ValueError("taxonomy induction exceeds the configured context budget")
+            axis_raw = llm.complete(
+                prompt,
+                max_tokens=settings.llm_max_tokens,
                 response_format="text",
                 temperature=0.0,
                 timeout=settings.taxonomy_induction_timeout,
@@ -541,16 +561,25 @@ def compile_dynamic_taxonomy(
                     len(cards), len(taxonomy.themes), validation.paper_coverage,
                     validation.status,
                 )
+                taxonomy.induction_stats = {
+                    "available_cards": len(cards), "selected_cards": len(induction_cards),
+                    "initial_prompt_token_upper_bound": full_cost,
+                    "sent_prompt_token_upper_bound": input_cost(prompt),
+                }
                 return taxonomy, validation
         except Exception as exc:
             logger.warning(
                 "LLM taxonomy induction failed, using evidence-field fallback: %s", exc
             )
 
-    fallback_axis, fallback_clusters = _cluster_by_evidence_axis(cards)
+    technical = scope.get("research_mode") in {"technical", "technology_oriented"}
+    fields = ("method", "research_problem") if technical else _FALLBACK_AXIS_FIELDS
+    fallback_axis, fallback_clusters = _cluster_by_evidence_axis(cards, fields=fields)
     taxonomy = _taxonomy_from_legacy_clusters(
         fallback_clusters, cards, topic, scope, source="rule_fallback"
     )
+    taxonomy.classification_axis = _classification_axis(fallback_axis, scope)
+    taxonomy = _complete_sampled_assignments(taxonomy, cards)
     taxonomy.organizing_principle = fallback_axis
     validation = validate_taxonomy(taxonomy, cards)
     if validation.concentration_requires_split:
@@ -588,7 +617,7 @@ def _normalize_taxonomy_theme_names(
             re.search(r"其他|其它|未分类|other|misc", name, re.IGNORECASE)
         )
         if paper_cards and not is_fallback_theme and (
-            _is_low_signal_route_name(name) or _is_abnormal_theme_name(name, paper_cards)
+            _is_low_signal_route_name(name) or (not theme.concept_aliases and _is_abnormal_theme_name(name, paper_cards))
         ):
             theme.name = semantic_route_label(paper_cards, "", fallback_field="method")
     return taxonomy
@@ -622,6 +651,65 @@ def _representative_cards(
     return [cards[index] for index in sorted(indexes)]
 
 
+def _diverse_cards(cards, limit):
+    """Greedy farthest-first sample, using the most similar already-selected card."""
+    ordered = sorted(cards, key=lambda card: str(card.get("paper_id") or ""))
+    tokens = [taxonomy_tokens(" ".join(str(card.get(field) or "") for field in
+                                      ("method", "research_problem", "title"))) for card in ordered]
+    distances = dict.fromkeys(range(len(ordered)), 1.0)
+    result = []
+    while distances and len(result) < max(1, limit):
+        index = max(distances, key=distances.get)
+        distances.pop(index)
+        result.append(ordered[index])
+        for other in distances:
+            union = tokens[index] | tokens[other]
+            distance = 1 - len(tokens[index] & tokens[other]) / len(union) if union else 0
+            distances[other] = min(distances[other], distance)
+    return result
+
+
+def _technical(scope):
+    return scope.get("research_mode") in {"technical", "technology_oriented"}
+
+
+def _classification_axis(axis, scope):
+    if _technical(scope):
+        return "research_problem" if axis == "research_problem" else "method"
+    return axis if axis in ("method", "research_problem", "dataset") else "other"
+
+
+def _assignment_weights(axis):
+    # Relative evidence priorities; these scores are rankings, not probabilities.
+    if axis == "method":
+        return {"method": 3, "research_problem": 2, "title": 1}
+    if axis == "research_problem":
+        return {"research_problem": 3, "method": 2, "title": 1}
+    if axis == "dataset":
+        return {"dataset": 3, "research_problem": 2, "title": 1}
+    return dict.fromkeys(("title", "research_problem", "method", "study_design", "dataset", "publication_type"), 1)
+
+
+def _assignment_scores(themes, card, weights):
+    scores, evidence = {}, {}
+    fields = {field: card.get(field) for field in weights}
+    for theme in themes:
+        if theme.theme_id == "T_OTHER":
+            continue
+        # Older themes can use their original name/criteria as literal anchors.
+        groups = theme.concept_aliases or dict.fromkeys([theme.name, *theme.inclusion_criteria], ())
+        hits = concept_hits(groups, fields)
+        strongest = {}
+        for hit in hits:
+            concept = hit["concept"]
+            strongest[concept] = max(strongest.get(concept, 0), weights[hit["field"]])
+        total = sum(strongest.values())
+        scores[theme.theme_id] = total / (total + max(weights.values()))
+        if hits:
+            evidence[theme.theme_id] = hits
+    return scores, evidence
+
+
 def _complete_sampled_assignments(
     taxonomy: DynamicTaxonomy,
     cards: List[Dict[str, Any]],
@@ -633,35 +721,40 @@ def _complete_sampled_assignments(
         if assignment.paper_id in valid_ids
         and any(theme.theme_id == assignment.primary_theme_id for theme in taxonomy.themes)
     ]
-    assigned_ids = {assignment.paper_id for assignment in taxonomy.assignments}
-    theme_tokens = {
-        theme.theme_id: taxonomy_tokens(" ".join([
-            theme.name,
-            theme.description,
-            *theme.inclusion_criteria,
-        ]))
-        for theme in taxonomy.themes
-    }
+    existing = {item.paper_id: item for item in taxonomy.assignments}
+    weights = _assignment_weights(taxonomy.classification_axis or _classification_axis(None, taxonomy.scope))
+    seen = set()
+    names = {theme.theme_id: theme.name.strip().casefold() for theme in taxonomy.themes}
     for card in cards:
         paper_id = str(card.get("paper_id") or "")
-        if not paper_id or paper_id in assigned_ids:
+        if not paper_id or paper_id in seen:
             continue
-        card_text = " ".join(
-            str(card.get(field) or "")
-            for field in (
-                "title", "research_problem", "method", "study_design", "dataset",
-                "publication_type",
-            )
+        seen.add(paper_id)
+        scores, hits = _assignment_scores(taxonomy.themes, card, weights)
+        if taxonomy.classification_axis == "other":
+            # Legacy unconstrained taxonomies retain their original lexical assignment.
+            paper_terms = taxonomy_tokens(" ".join(str(card.get(field) or "") for field in weights))
+            for theme in taxonomy.themes:
+                if theme.concept_aliases or theme.theme_id == "T_OTHER":
+                    continue
+                terms = taxonomy_tokens(" ".join([theme.name, theme.description, *theme.inclusion_criteria]))
+                scores[theme.theme_id] = len(paper_terms & terms) / max(1, len(terms))
+        ranked = sorted(
+            (key for key, score in scores.items() if score > 0),
+            key=lambda key: (-scores[key], names.get(key, ""), key),
         )
-        card_tokens = taxonomy_tokens(card_text)
-        scores = {
-            theme_id: len(card_tokens & tokens) / max(1, len(tokens))
-            for theme_id, tokens in theme_tokens.items()
-        }
-        if scores:
-            theme_id, score = max(scores.items(), key=lambda item: item[1])
-        else:
-            theme_id, score = "", 0.0
+        top = ranked[:3]
+        theme_id = top[0] if top else ""
+        score = scores.get(theme_id, 0.0)
+        margin = score - (scores[top[1]] if len(top) > 1 else 0.0)
+        status = "unassigned" if score == 0 else ("ambiguous" if margin == 0 else "matched")
+        details = dict(theme_scores=scores, top_k=top, margin=margin, concept_hits=hits, match_status=status)
+        if paper_id in existing:
+            # Preserve explicit or rule-based memberships, while exposing lexical diagnostics.
+            item = existing[paper_id]
+            for key, value in details.items():
+                setattr(item, key, value)
+            continue
         if not theme_id or score <= 0:
             fallback = next(
                 (
@@ -678,17 +771,17 @@ def _complete_sampled_assignments(
                     inclusion_criteria=["与研究主题相关但缺少主题归属证据"],
                 )
                 taxonomy.themes.append(fallback)
-                theme_tokens[fallback.theme_id] = set()
             theme_id = fallback.theme_id
-            score = 0.2
+            score = 0.0
         taxonomy.assignments.append(PaperThemeAssignment(
             paper_id=paper_id,
             primary_theme_id=theme_id,
-            confidence=max(0.2, min(1.0, score)),
-            rationale="依据主题定义与 PaperCard 显式字段的词项重合补齐归属",
-            evidence_fields=["title", "research_problem", "method", "study_design"],
+            secondary_theme_ids=top[1:],
+            confidence=score,
+            **details,
+            rationale="依据显式字段中的概念命中分配主主题",
+            evidence_fields=list(dict.fromkeys(hit["field"] for hit in hits.get(theme_id, []))),
         ))
-        assigned_ids.add(paper_id)
     return taxonomy
 
 
@@ -732,6 +825,9 @@ def _taxonomy_payload(
                 "publication_type": compact(card.get("publication_type"), 60),
                 "dataset": compact(card.get("dataset"), 100),
                 "quality_status": compact(card.get("quality_status"), 40),
+            } if not _technical(scope) else {
+                "paper_id": card.get("paper_id"), "title": compact(card.get("title"), 220),
+                "method": compact(card.get("method"), 220), "research_problem": compact(card.get("research_problem"), 150),
             }
             for card in cards
         ],
@@ -758,6 +854,7 @@ def _normalize_llm_taxonomy(
                 theme_id=theme_id,
                 name=str(raw_theme.get("name") or "未命名研究方向")[:100],
                 description=str(raw_theme.get("description") or "")[:500],
+                concept_aliases=raw_theme.get("concept_aliases") or {},
                 inclusion_criteria=[str(x)[:200] for x in raw_theme.get("inclusion_criteria") or []][:6],
                 exclusion_criteria=[str(x)[:200] for x in raw_theme.get("exclusion_criteria") or []][:6],
                 representative_papers=[
@@ -767,7 +864,9 @@ def _normalize_llm_taxonomy(
             ))
         assignments: list[PaperThemeAssignment] = []
         assigned: set[str] = set()
-        for raw_assignment in data.get("assignments") or []:
+        # New concept-based themes always use the local scorer for the primary assignment.
+        legacy_assignments = [] if any(theme.concept_aliases for theme in themes) else data.get("assignments")
+        for raw_assignment in legacy_assignments or []:
             paper_id = str(raw_assignment.get("paper_id") or "")
             primary = str(raw_assignment.get("primary_theme_id") or "")
             if paper_id not in valid_ids or paper_id in assigned or primary not in theme_ids:
@@ -788,6 +887,7 @@ def _normalize_llm_taxonomy(
         return DynamicTaxonomy(
             topic=topic,
             scope=scope,
+            classification_axis=_classification_axis(data.get("classification_axis"), scope),
             organizing_principle=str(data.get("organizing_principle") or "research_problem_or_route")[:120],
             rationale=str(data.get("rationale") or "")[:800],
             themes=themes,
@@ -1145,7 +1245,18 @@ def _refine_dominant_theme(
         if assignment.primary_theme_id == dominant_theme_id
     }
     target_cards = [card for card in cards if str(card.get("paper_id") or "") in target_ids]
-    axis, clusters = _cluster_by_evidence_axis(target_cards)
+    fixed_axis = taxonomy.classification_axis or _classification_axis(None, scope)
+    if fixed_axis in {"method", "research_problem", "dataset"}:
+        axis, clusters = _cluster_by_evidence_axis(target_cards, fields=(fixed_axis,))
+    else:
+        axis, clusters = _cluster_by_evidence_axis(target_cards)
+    if len(clusters) < 2 and _technical(scope):
+        # Sparse or uniform method evidence cannot justify a split along a different axis.
+        validation.concentration_requires_split = False
+        validation.requires_revision = bool(validation.errors)
+        if not validation.errors:
+            validation.status = TaxonomyStatus.VALID_WITH_WARNING
+        return taxonomy, validation
     if len(clusters) < 2:
         axis, clusters = _cluster_by_salient_terms(target_cards)
         if len(clusters) < 2:
@@ -1188,10 +1299,12 @@ def _refine_dominant_theme(
         topic=taxonomy.topic or topic,
         scope=taxonomy.scope or scope,
         organizing_principle=axis,
+        classification_axis=taxonomy.classification_axis,
         rationale=taxonomy.rationale,
         themes=new_themes,
         assignments=new_assignments,
         version=taxonomy.version + 1,
         source="evidence_axis_refined",
     )
+    refined = _complete_sampled_assignments(refined, cards)
     return refined, validate_taxonomy(refined, cards)

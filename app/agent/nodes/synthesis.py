@@ -37,14 +37,13 @@ logger = get_logger(__name__)
 @provides("validated_routes", "route_decisions", "route_validation_report")
 @optional("provisional_framework", "canonical_topic", "dynamic_taxonomy", "taxonomy_validation")
 def validate_routes_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentState":
-    """用检索到的 Evidence Cards 验证候选路线，执行 KEEP/MERGE/SPLIT/DROP/ADD。
-
-    当 provisional_framework 存在时，本节点验证候选路线；
-    当 provisional_framework 不存在时，回退到原始 cluster_node 逻辑。
-    """
+    """验证候选路线的证据。已有聚类候选时沿用其定义和 ID。"""
     t0 = time.time()
     provisional = state.get("provisional_framework") or {}
-    provisional_routes = provisional.get("provisional_routes") or []
+    from app.agent.candidate_routes import route_definitions
+
+    evidence_first = "candidate_routes" in state
+    provisional_routes = route_definitions(state)
 
     if not provisional_routes:
         # 回退：没有候选路线时保持原聚类行为
@@ -71,6 +70,7 @@ def validate_routes_node(state: "ResearchAgentState", llm=None) -> "ResearchAgen
             llm=llm,
             topic=str(state.get("canonical_topic") or state.get("topic") or ""),
             semantic_frame=state.get("research_semantic_frame") or {},
+            **({"preserve_definitions": True} if evidence_first else {}),
         )
         state["validated_routes"] = result.get("validated_routes") or []
         state["route_decisions"] = result.get("decisions") or []
@@ -78,19 +78,23 @@ def validate_routes_node(state: "ResearchAgentState", llm=None) -> "ResearchAgen
         # action，导致 coverage / unassigned / assignment 信息在节点边界丢失。
         state["route_validation_report"] = result
         state["coverage"] = result.get("coverage") or {}
+        if evidence_first and not any(route.get("paper_ids") for route in state["validated_routes"]):
+            state.pop("dynamic_taxonomy", None)
+            state.pop("taxonomy_validation", None)
         prepared_routes = result.get("prepared_routes") or []
-        if prepared_routes:
+        if prepared_routes and not evidence_first:
             state["provisional_framework"] = {
                 **provisional,
                 "provisional_routes": prepared_routes,
             }
 
-        # 用验证后的路线覆盖 dynamic_taxonomy（写作阶段使用）。WEAK 路线
-        # 继续留在 validated_routes 供 Recovery 诊断，但不得被扩写成独立小节。
+        # 写作读取验证后的路线；诊断继续保留各条路线自己的证据状态。
         if state["validated_routes"]:
             from app.agent.route_validator import merge_weak_routes_for_writing
 
-            writing_routes = merge_weak_routes_for_writing(state["validated_routes"])
+            writing_routes = merge_weak_routes_for_writing(
+                state["validated_routes"], require_overlap=evidence_first,
+            )
             themes = []
             assignments = []
             evidence_backed_routes = [
@@ -98,7 +102,7 @@ def validate_routes_node(state: "ResearchAgentState", llm=None) -> "ResearchAgen
                 if route.get("paper_ids")
             ]
             route_theme_ids = [
-                (f"VR{i}", route)
+                (str(route["route_id"]) if evidence_first else f"VR{i}", route)
                 for i, route in enumerate(evidence_backed_routes, 1)
             ]
             for theme_id, route in route_theme_ids:
@@ -218,14 +222,22 @@ def cluster_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentState":
     try:
         from app.tools.cluster_papers import cluster_papers
 
+        from app.agent.candidate_routes import uses_candidate_routes
+
+        evidence_first = uses_candidate_routes(state)
+        scope = dict(state.get("selected_scope") or {})
+        research_mode = (state.get("research_semantic_frame") or {}).get("research_mode")
+        if research_mode:
+            scope["research_mode"] = research_mode
         effective_llm = None if state.get("force_taxonomy_remediation") else llm
         cluster_result = cluster_papers(
             state.get("paper_cards") or [],
             llm=effective_llm,
             topic=state.get("canonical_topic") or state.get("topic", ""),
-            scope=state.get("selected_scope") or {},
+            scope=scope,
         )
-        cluster_result = _remediate_invalid_taxonomy(state, cluster_result)
+        if not evidence_first:
+            cluster_result = _remediate_invalid_taxonomy(state, cluster_result)
         clusters = cluster_result["clusters"]
         state["clusters"] = clusters
         state["dynamic_taxonomy"] = cluster_result["dynamic_taxonomy"]
@@ -2071,8 +2083,11 @@ def _apply_final_quality_gate(state: "ResearchAgentState") -> None:
     coverage_ratio = (
         valid_count / requested_count if requested_count > 0 else 1.0
     )
+    from app.agent.delivery import draft_first
+
     reference_best_effort_release = bool(
-        settings.enable_reference_coverage_best_effort_release
+        draft_first(state)
+        and settings.enable_reference_coverage_best_effort_release
         and state.get("best_effort_on_failure") is not False
         and (state.get("generation_quality") or {}).get("passed") is True
         and (state.get("citation_validation") or {}).get("valid") is True

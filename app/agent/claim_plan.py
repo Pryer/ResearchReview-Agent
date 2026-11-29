@@ -314,6 +314,7 @@ def build_reference_coverage_plan(
     required_reference_count: int,
     *,
     unconfirmed_ids: set[str] | None = None,
+    attempted_ids: set[str] | None = None,
 ) -> dict[str, Any] | None:
     """为尚未进入 Claim Plan、但有可核验证据的论文补建单篇事实主张。
 
@@ -360,6 +361,7 @@ def build_reference_coverage_plan(
             not paper_id
             or paper_id in authorized_ids
             or paper_id in rejected
+            or paper_id in (attempted_ids or ())
             or paper_id not in eligible_ids
             or card.get("quality_status") == "invalid"
             or not _can_contribute_factual_claims(card)

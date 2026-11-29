@@ -12,6 +12,8 @@ AXIS_INDUCTION_PROMPT = """\
 - 每篇论文只进入一个主类；本阶段给出的主题定义必须尽量互斥，避免同一论文按同一证据同时满足多个主类。
 - 请严格按照指导策略和样本论文提取最合适的分类维度。
 - 主题数量应适中：建议生成 3 到 8 个主题，使得类别之间具有实质区别，且内部具有共同特征。
+- 整套主题使用同一 classification_axis，取 method、research_problem、dataset 或 other。技术综述用 method 或 research_problem。
+- 为每个主题提供 concept_aliases，将同一个概念有依据的中文名、英文名、缩写放在同一组。区分上位概念、具体方法和对比基线。
 - 给出每个主题的纳入与排除标准，该标准必须具体、可操作，后续将依此将百篇论文自动分拣入库。
 - 不要用“其他相关研究”掩饰无法归类的情况。
 - 仅需基于样本确定分类骨架，不包含 assignments 数组。
@@ -22,6 +24,7 @@ AXIS_INDUCTION_PROMPT = """\
 
 严格输出 JSON 格式，如下所示：
 {{
+  "classification_axis": "method",
   "organizing_principle": "本次分类采用的主要组织原则",
   "rationale": "为什么该原则适合当前主题、范围和论文集合",
   "themes": [
@@ -29,6 +32,7 @@ AXIS_INDUCTION_PROMPT = """\
       "theme_id": "T1",
       "name": "由当前论文归纳出的类别名称",
       "description": "分类依据和该类别的共同特征",
+      "concept_aliases": {{"规范概念": ["等义别名"]}},
       "inclusion_criteria": ["具体判断条件"],
       "exclusion_criteria": ["应排除的情况"],
       "representative_papers": ["paper_id_代表"]

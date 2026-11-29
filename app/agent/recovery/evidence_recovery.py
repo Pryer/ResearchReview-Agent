@@ -13,6 +13,7 @@ from typing import Any
 
 from app.core.json_utils import parse_json_object
 from app.core.logger import get_logger
+from app.core.source_capabilities import is_chinese_query, is_generic_search_keyword, sanitize_search_keyword
 from app.schemas.recovery_schema import (
     EvidenceGapReport,
     RecoveryAction,
@@ -74,9 +75,16 @@ def targeted_search_kind(state: dict[str, Any]) -> str:
     # WHY: 成文引用修复与路线补搜使用不同边界；路线耗尽不能误禁尚未尝试的引用修复。
     if should_repair_citation_gap(state):
         return "citation"
+    from app.agent.recovery.metadata_recovery import metadata_search_needed
+
+    if metadata_search_needed(state):
+        return "metadata"
+    decision = state.get("recovery_decision") or {}
+    if ((state.get("prewriting_recovery") or {}).get("phase") == "search"
+            and decision.get("kind") == "prewriting" and decision.get("queries")):
+        return "prewriting"
     if route_recovery_stop_reason(state):
         return ""
-    decision = state.get("recovery_decision") or {}
     if (decision.get("kind") == "quality" and decision.get("action") == "TARGETED_SEARCH"
             and decision.get("queries") and (state.get("evidence_gap_report") or {}).get("quality_claim_gaps")):
         from app.agent.recovery.generation_recovery import input_fingerprint
@@ -107,14 +115,14 @@ def _query_tokens(text: str) -> set[str]:
 def query_novelty(query: str, historical_queries: list[str]) -> float:
     """返回查询相对历史查询的语义词项新颖度（1 为完全新）。"""
     tokens = _query_tokens(query)
+    return _token_novelty(tokens, (_query_tokens(previous) for previous in historical_queries))
+
+
+def _token_novelty(tokens, history):
     if not tokens:
         return 0.0
-    similarities: list[float] = []
-    for previous in historical_queries:
-        old_tokens = _query_tokens(previous)
-        union = tokens | old_tokens
-        similarities.append(len(tokens & old_tokens) / len(union) if union else 0.0)
-    return max(0.0, 1.0 - max(similarities, default=0.0))
+    similarity = max((len(tokens & old) / len(tokens | old) for old in history), default=0.0)
+    return 1.0 - similarity
 
 
 def _source_health(state: dict[str, Any]) -> str:
@@ -205,16 +213,70 @@ def _regenerated_route_queries(
     return regenerated or base
 
 
+def _route_query_anchors(state: dict[str, Any]) -> dict[bool, str]:
+    """Select one known topic anchor per language from the prepared search plan."""
+    if "candidate_routes" not in state:
+        return {}
+    frame = state.get("research_semantic_frame") or {}
+    values = [state.get("canonical_topic"), frame.get("canonical_topic"), state.get("topic")]
+    values.extend(state.get("core_keywords") or [])
+    for query, role in (state.get("scope_query_roles") or {}).items():
+        if role == "topic_recall":
+            values.append(query)
+    anchors = {}
+    for value in values:
+        if isinstance(value, dict):
+            value = value.get("keyword") or value.get("query")
+        clean = sanitize_search_keyword(value)
+        if clean and not is_generic_search_keyword(clean) and _query_tokens(clean):
+            anchors.setdefault(is_chinese_query(clean), clean)
+    return anchors
+
+
+def _scoped_query(query: str, anchors: dict[bool, str]) -> tuple[str, set[str], set[str]] | None:
+    clean = sanitize_search_keyword(query)
+    if not clean or is_generic_search_keyword(clean):
+        return None
+    anchor = anchors.get(is_chinese_query(clean))
+    if not anchor:
+        return None
+    anchor_tokens = _query_tokens(anchor)
+    query_tokens = _query_tokens(clean)
+    if query_tokens <= anchor_tokens:
+        return None
+    if not anchor_tokens <= query_tokens:
+        clean = f"{anchor} {clean}"
+    return clean, anchor_tokens, query_tokens - anchor_tokens
+
+
+def _scoped_route_candidates(route, anchors):
+    aliases = route.get("concept_aliases") or {}
+    concepts = list(dict.fromkeys([*(route.get("core_concepts") or []), *aliases]))
+    terms = [alias for concept in concepts for alias in aliases.get(concept, [])]
+    terms.extend(concepts)
+    terms.extend(route.get("search_queries") or [])
+    terms.append(route.get("name") or "")
+    queries = {}
+    for term in terms:
+        scoped = _scoped_query(term, anchors)
+        if scoped:
+            query = scoped[0]
+            queries.setdefault(frozenset(_query_tokens(query)), query)
+    # WHY: 英文方向优先，中文方向可在后续轮次补充。两者都依赖检索计划里已知的主题锚点。
+    return sorted(queries.values(), key=is_chinese_query)
+
+
 def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
     from app.agent.route_targets import derive_route_core_targets, route_diversity_deficits
 
-    framework = state.get("provisional_framework") or {}
+    from app.agent.candidate_routes import route_definitions
+
     # WHY: SPLIT 产出的子路线（{parent}_S{i}）和 scope 修订后的路线不在
     # provisional_routes 里，只用它建 route_map 会让这些路线永远诊断不出缺口。
     route_map = {
         str(route.get("route_id") or ""): route
         for route in [
-            *(framework.get("provisional_routes") or []),
+            *route_definitions(state),
             *(state.get("validated_routes") or []),
         ]
         if route.get("route_id")
@@ -236,6 +298,7 @@ def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
     except Exception:  # pragma: no cover - 配置不可用时退回无门槛
         settings_min_novelty = 0.0
     historical = list(state.get("searched_keywords") or [])
+    anchors = _route_query_anchors(state)
     gaps: list[RouteEvidenceGap] = []
     for decision in state.get("route_decisions") or []:
         route_id = str(decision.get("route_id") or "")
@@ -244,6 +307,8 @@ def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
         route = route_map[route_id]
         action = str(decision.get("action") or "").upper()
         status = str(decision.get("status") or "").upper()
+        if "candidate_routes" in state and status == "DROP":
+            continue
         diagnosis = str(decision.get("diagnosis") or "").upper()
         scores = dict(decision.get("scores") or {})
         core_count = int(scores.get("core_paper_count") or 0)
@@ -306,8 +371,9 @@ def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
             gap_type=gap_type,
             reason=reason,
             metrics=scores,
-            suggested_queries=_regenerated_route_queries(
-                route, historical, settings_min_novelty,
+            suggested_queries=(
+                _scoped_route_candidates(route, anchors) if anchors
+                else _regenerated_route_queries(route, historical, settings_min_novelty)
             ),
             structurally_resolved=resolved,
             core_evidence_count=core_count,
@@ -372,6 +438,7 @@ def diagnose_evidence_gaps(
     coverage = validation.get("coverage") or {}
     coverage_score = float(coverage.get("evidence_understood_rate") or 0.0)
     gaps = _deterministic_route_gaps(state)
+    deterministic_queries = {gap.route_id: gap.suggested_queries for gap in gaps}
     source_health = _source_health(state)
     diagnosis_source = "deterministic"
     llm_scope_recommended = False
@@ -421,6 +488,11 @@ def diagnose_evidence_gaps(
             data = parse_json_object(response if isinstance(response, str) else str(response))
             if data:
                 gaps, llm_scope_recommended, notes = _merge_llm_diagnosis(gaps, data)
+                if "candidate_routes" in state:
+                    for gap in gaps:
+                        gap.suggested_queries = list(dict.fromkeys([
+                            *deterministic_queries[gap.route_id], *gap.suggested_queries,
+                        ]))
                 diagnosis_source = "hybrid"
         except Exception as exc:  # 诊断可降级，检索证据不受影响
             logger.warning("LLM evidence gap diagnosis failed; using metrics: %s", exc)
@@ -436,7 +508,9 @@ def diagnose_evidence_gaps(
     ]
     from app.core.config import get_settings
 
-    route_count = len((state.get("provisional_framework") or {}).get("provisional_routes") or [])
+    from app.agent.candidate_routes import route_definitions
+
+    route_count = len(route_definitions(state))
     systemic_gap = bool(
         route_count
         and len(search_gaps) / route_count
@@ -492,6 +566,15 @@ def decide_recovery(
             affected_route_ids=report.affected_route_ids,
         )
 
+    stop_reason = route_recovery_stop_reason(state) if "candidate_routes" in state else ""
+    if stop_reason:
+        return RecoveryDecision(
+            action=RecoveryAction.DEGRADE,
+            status=RecoveryStatus.EXHAUSTED,
+            reason=stop_reason,
+            affected_route_ids=report.affected_route_ids,
+        )
+
     round_count = int(state.get("recovery_round") or 0)
     if round_count >= max_rounds:
         return RecoveryDecision(
@@ -503,6 +586,7 @@ def decide_recovery(
 
     if (
         report.scope_revision_recommended
+        and "candidate_routes" not in state
         and int(state.get("scope_revision_count") or 0) < max_scope_revisions
     ):
         return RecoveryDecision(
@@ -513,15 +597,17 @@ def decide_recovery(
         )
 
     route_attempts = state.get("route_recovery_attempts") or {}
+    progress = state.get("route_recovery_progress") or {}
     eligible_routes = [
         route_id for route_id in report.affected_route_ids
         if int(route_attempts.get(route_id) or 0) < max_route_attempts
+        and not (progress.get(route_id) or {}).get("no_progress")
     ]
     if not eligible_routes:
         return RecoveryDecision(
             action=RecoveryAction.DEGRADE,
             status=RecoveryStatus.EXHAUSTED,
-            reason="所有受影响路线均达到各自的补搜次数上限。",
+            reason="受影响路线已达到补搜次数上限或上一轮未获得足够的新证据。",
             affected_route_ids=report.affected_route_ids,
         )
 
@@ -530,6 +616,9 @@ def decide_recovery(
     # 一条查询。此前所有路线的建议查询混在一起取前 N 条，缺口大的路线可能
     # 一条都分不到。
     per_route_candidates: dict[str, list[tuple[str, float]]] = {}
+    anchors = _route_query_anchors(state)
+    historical_tokens = [_query_tokens(query) for query in historical]
+    previous_query_keys = set(map(frozenset, historical_tokens))
     route_targets: dict[str, int] = {}
     missing_constraints: list[str] = []
     exclusion_candidates: list[str] = []
@@ -541,14 +630,30 @@ def decide_recovery(
         missing_constraints.extend(gap.missing_constraints)
         exclusion_candidates.extend(gap.exclusion_candidates)
         route_targets[gap.route_id] = int(gap.target_core_evidence or 0)
-        scored = [
-            (query, query_novelty(query, historical))
-            for query in gap.suggested_queries
-        ]
-        per_route_candidates[gap.route_id] = sorted(
-            [item for item in scored if item[1] >= min_query_novelty],
-            key=lambda item: -item[1],
-        )
+        if anchors:
+            # WHY: 共享主题词不掩盖路线增量，已执行的整条查询仍然去重。
+            scored = []
+            for suggestion in gap.suggested_queries:
+                scoped = _scoped_query(suggestion, anchors)
+                if not scoped:
+                    continue
+                query, prefix, route_terms = scoped
+                if frozenset(_query_tokens(query)) in previous_query_keys:
+                    continue
+                novelty = _token_novelty(route_terms, (old - prefix for old in historical_tokens))
+                if novelty >= min_query_novelty:
+                    scored.append((query, novelty))
+            # Reserve unused alternatives for re-evaluation after the next batch.
+            per_route_candidates[gap.route_id] = scored[:1]
+        else:
+            scored = [
+                (query, query_novelty(query, historical))
+                for query in gap.suggested_queries
+            ]
+            per_route_candidates[gap.route_id] = sorted(
+                [item for item in scored if item[1] >= min_query_novelty],
+                key=lambda item: -item[1],
+            )
 
     ordered_routes = sorted(
         per_route_candidates,
@@ -618,13 +723,13 @@ def decide_recovery(
             if precision_dominant
             else "当前路线方向可保留，使用新术语执行定向补搜。"
         ),
-        affected_route_ids=eligible_routes,
+        affected_route_ids=[route_id for route_id, queries in allocation.items() if queries],
         queries=selected_queries,
         missing_constraints=list(dict.fromkeys(missing_constraints)),
         # 仅保留为审计建议；执行层不会把它直接写入全局硬排除词。
         exclusion_candidates=list(dict.fromkeys(exclusion_candidates)),
         query_novelty=sum(novelty_by_query[q] for q in selected_queries) / len(selected_queries),
-        route_targets=route_targets,
+        route_targets={route_id: route_targets[route_id] for route_id, queries in allocation.items() if queries},
         route_query_allocation={
             route_id: queries
             for route_id, queries in allocation.items()

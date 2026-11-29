@@ -13,6 +13,7 @@ from functools import wraps
 from typing import Any, Callable
 from app.agent.execution import AgentCancelledError
 from app.core.logger import get_logger
+from app.core.metrics import prompt_cache_usage
 
 logger = get_logger(__name__)
 
@@ -357,10 +358,11 @@ def budgeted_create(client, *, on_response=None, operation="", **kwargs):
             estimated = False
             # WHY: 并行/嵌套请求各自关联预留与usage，迟到响应不能改写较新请求的诊断。
             reservation_details['reported_input_tokens'] = getattr(usage, 'prompt_tokens', None)
-            for field in ("prompt_tokens", "completion_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens"):
+            for field in ("prompt_tokens", "completion_tokens"):
                 value = getattr(usage, field, None)
                 if value is not None:
                     settled_usage[field] = int(value)
+            settled_usage.update(prompt_cache_usage(usage))
             # WHY: reasoning 是 completion 的子集，只记录明细，不重复加入总量；
             # 服务未报告时保持缺省，不能把未知思考用量当成零。
             reasoning = getattr(getattr(usage, "completion_tokens_details", None), "reasoning_tokens", None)

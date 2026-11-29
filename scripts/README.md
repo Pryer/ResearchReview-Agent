@@ -9,7 +9,7 @@ write `result_*` files to the current directory. These outputs are not tracked.
 - `update_session_budget.py`: explicitly update an idle session's persistent token
   limit with `--session-id`, `--expected-limit` and `--token-limit`. Preserves usage,
   rejects active jobs/leases/unsettled requests, and records an audit event. It does
-  not start or resume research; see the [budget contract](../docs/agent-runtime-and-cache.md).
+  not start or resume research; see the [budget contract](../docs/core/agent-runtime-and-cache.md).
 
 - `check_llm_api.py`: validate the primary or backup OpenAI-compatible LLM endpoint.
 - `submit_research.py`: submit a research job from the command line.
@@ -25,7 +25,7 @@ write `result_*` files to the current directory. These outputs are not tracked.
 checkpoint recovery. Both monitors stop on `partial`, `blocked` and
 `needs_clarification` as well as completed/failed/cancelled jobs. Clarification and
 checkpoint recovery require a new request; see the
-[session API guide](../docs/multi_turn_research.md) and
+[session API guide](../docs/guides/multi_turn_research.md) and
 [checkpoint example](../examples/checkpoint_resume_request.json).
 `monitor_job.py` is a local utility without an API-key header; for authenticated
 deployments use the authenticated API client or the main frontend.

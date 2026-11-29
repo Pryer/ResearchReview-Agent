@@ -135,7 +135,9 @@ class ReActContext:
         return self.container["main_agent_trajectory"]
 
     def request(
-        self, context, *, system: str, tools: list[dict], allowed_actions: list[str]
+        self, context, *, system: str, tools: list[dict], allowed_actions: list[str],
+        window_tokens: int | None = None, output_reserve_tokens: int | None = None,
+        request_prefix: list[dict] | None = None,
     ) -> list[dict]:
         if self.data.get("pending"):
             raise ContextBudgetExceeded("unresolved_tool_call_in_checkpoint")
@@ -150,19 +152,22 @@ class ReActContext:
             status["state"]["context_selection_ids"] = selectable_context_ids(context)
         # WHY: 状态栏也追加保留；下一次请求完全保留本次输入前缀，直至 epoch 压缩。
         prefix = {"role": "system", "content": system}
+        # WHY: 模型服务统一添加角色前缀；这里只计入容量，避免归档或发送两次。
+        role_prefix = request_prefix or []
         settings = get_settings()
-        reserve = int(settings.llm_control_plane_max_tokens)
-        window = int(settings.agent_context_window_tokens)
+        reserve = settings.llm_control_plane_max_tokens if output_reserve_tokens is None else output_reserve_tokens
+        window = settings.agent_context_window_tokens if window_tokens is None else window_tokens
+        input_budget = window - reserve
         threshold = float(settings.agent_context_compact_ratio)
-        if reserve < 1 or window <= reserve or not 0 < threshold < 1:
+        if reserve < 1 or input_budget < 1 or not 0 < threshold < 1:
             raise ContextBudgetExceeded("invalid_context_budget_configuration")
-        status["state"]["context_budget"].update(
-            {
-                "window_tokens": window,
-                "output_reserve_tokens": reserve,
-                "estimate_method": "utf8_upper_bound",
-            }
-        )
+        capacity = {
+            "window_tokens": window,
+            "output_reserve_tokens": reserve,
+            "input_budget_tokens": input_budget,
+            "estimate_method": "utf8_upper_bound",
+        }
+        status["state"]["context_budget"].update(capacity)
         status_message = {"role": "user", "content": encode(status)}
 
         candidate = self.data
@@ -175,30 +180,30 @@ class ReActContext:
                     *copy.deepcopy(additions), copy.deepcopy(status_message)]
 
         messages = build()
-        before = estimate_tokens(messages, tools)
-        due = before + reserve >= int(window * threshold) and (
+        before = estimate_tokens([*role_prefix, *messages], tools)
+        estimate = before
+        # WHY: 预留只影响可用输入容量，本身不算已使用的输入。
+        due = before >= input_budget * threshold and (
             not self.data["epoch"]
             or self.data["observation_count"] - self.data.get("last_compacted_turn", 0)
             > max(0, int(settings.agent_context_recent_turns))
         )
         memory_over = (len(self.data["memory"]) > settings.agent_context_memory_items
                        or len(encode(self.data["memory"])) > settings.agent_context_memory_chars)
-        if (due or before + reserve > window or memory_over) and self.data["memory"]:
+        if (due or before > input_budget or memory_over) and self.data["memory"]:
             # WHY: 新目标不属于旧Epoch；压缩及容量检查失败时不能留下半写入轨迹。
             candidate = copy.deepcopy(self.data)
-            self._compact(status, input_budget=window - reserve, system=system, tools=tools, data=candidate)
+            self._compact(status, input_budget=input_budget, prefix=[*role_prefix, prefix], tools=tools, data=candidate)
             compacted = True
             messages = build()
-        estimate = estimate_tokens(messages, tools)
+            estimate = estimate_tokens([*role_prefix, *messages], tools)
         usage = {
+            **capacity,
             "estimated_input_tokens": estimate,
-            "estimate_method": "utf8_upper_bound",
-            "output_reserve_tokens": reserve,
-            "window_tokens": window,
             "before_compaction_tokens": before,
             "epoch": candidate["epoch"],
         }
-        if estimate + reserve > window:
+        if estimate > input_budget:
             raise ContextBudgetExceeded("context_window_exceeded_after_compaction")
         if compacted:
             self.data.clear()
@@ -211,7 +216,8 @@ class ReActContext:
         return messages
 
     def _compact(self, status: dict, *, input_budget: int | None = None,
-                 system: str = "", tools: list[dict] | None = None, data: dict | None = None) -> None:
+                 prefix: list[dict] | None = None, tools: list[dict] | None = None,
+                 data: dict | None = None) -> None:
         data = self.data if data is None else data
         if data.get("pending"):
             raise ContextBudgetExceeded("cannot_compact_pending_tool_call")
@@ -245,8 +251,8 @@ class ReActContext:
                     {"role": "user", "content": encode({"context_checkpoint": summary})}]
         messages = rebuild()
         while retained and input_budget is not None and estimate_tokens([
-            {"role": "system", "content": system}, *messages,
-            {"role": "user", "content": encode(status)},
+            *(prefix or []), *messages,
+            {"role": "user", "content": encode(status_projection(status, retained))},
         ], tools or []) > input_budget:
             removable = next((i for i, item in enumerate(retained) if item.get("sequence") not in pinned), 0)
             retained.pop(removable)

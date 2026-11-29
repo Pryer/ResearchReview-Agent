@@ -76,7 +76,7 @@ python scripts/check_rag_runtime.py
 python scripts/check_llm_api.py --target primary
 ```
 
-数据库部署见 [Windows Conda + pgvector](docs/windows-conda-pgvector.md)；后端选项及迁移见 [检索与存储配置](docs/hierarchical-rag-migration.md)。完整配置项见 [.env.example](.env.example)。
+数据库部署见 [Windows Conda + pgvector](docs/guides/windows-conda-pgvector.md)；后端选项及迁移见 [检索与存储配置](docs/guides/hierarchical-rag-migration.md)。完整配置项见 [.env.example](.env.example)。
 
 ### 3. 启动服务
 
@@ -161,7 +161,7 @@ Writing 提交候选后，独立 Check 把核验结果绑定到该版本和证�
 
 在三个主题、480 条冻结候选的混合来源标签上，RRF＋Reranker 的 Precision@72 为 **94.91%**，Dense 为 **87.04%**，提高 **7.87 个百分点**；Recall@120 分别为 95.43% 和 95.70%。
 
-12 项受控核验案例检出全部 8 项引用/数字错误，4 项原样对照均未误报；确定性检查与加入语义模型的结果一致。指标口径、复现入口及缓存回放结果见 [评测报告](docs/benchmarks.md)。
+12 项受控核验案例检出全部 8 项引用/数字错误，4 项原样对照均未误报；确定性检查与加入语义模型的结果一致。指标口径、复现入口及缓存回放结果见 [评测报告](docs/reference/benchmarks.md)。
 
 | v2 验收场景 | 观察结果 |
 | --- | --- |
@@ -174,16 +174,18 @@ Writing 提交候选后，独立 Check 把核验结果绑定到该版本和证�
 
 ## 文档
 
+完整目录见 [文档导航](docs/README.md)。
+
 | 我想了解… | 阅读入口 |
 | --- | --- |
 | 系统结构与一次请求的完整路径 | [架构介绍](ARCHITECTURE.md) |
-| 前端操作和多轮研究 | [界面指南](docs/CHAT_FRONTEND_GUIDE.md) · [多轮会话](docs/multi_turn_research.md) |
-| 检索、模型和向量库配置 | [分层检索配置](docs/hierarchical-rag-migration.md) · [.env.example](.env.example) |
-| 论文证据与逐句引用核验 | [证据模型](docs/evidence-model.md) · [主张核验](docs/evidence_verification.md) |
-| Agent 的上下文与记忆 | [上下文设计](docs/agent-context-architecture.md) |
-| 任务恢复、缓存与预算 | [运行机制](docs/agent-runtime-and-cache.md) |
-| 草稿交付与质量反馈 | [交付策略](docs/draft-delivery-and-incremental-retrieval.md) · [Check Agent](docs/check-agent-and-feedback.md) |
-| 导出研究执行过程 | [HTML 运行报告](docs/execution-reports.md) |
+| 前端操作和多轮研究 | [界面指南](docs/guides/CHAT_FRONTEND_GUIDE.md) · [多轮会话](docs/guides/multi_turn_research.md) |
+| 检索、模型和向量库配置 | [分层检索配置](docs/guides/hierarchical-rag-migration.md) · [.env.example](.env.example) |
+| 论文证据与逐句引用核验 | [证据模型](docs/core/evidence-model.md) · [主张核验](docs/core/check-agent-and-feedback.md) |
+| Agent 的上下文与记忆 | [上下文设计](docs/core/agent-context-architecture.md) |
+| 任务恢复、缓存与预算 | [运行机制](docs/core/agent-runtime-and-cache.md) |
+| 草稿交付与质量反馈 | [交付策略](docs/core/draft-delivery-and-incremental-retrieval.md) · [质量恢复](docs/core/main-quality-feedback-loop.md) |
+| 导出研究执行过程 | [HTML 运行报告](docs/guides/execution-reports.md) |
 | 版本变化 | [更新记录](CHANGELOG.md) |
 
 CNKI 可通过 Selenium 适配器接入，由部署方在具备访问授权后显式启用；配置见 [.env.example](.env.example)。

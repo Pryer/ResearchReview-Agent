@@ -61,11 +61,29 @@ def search_once(state, *, search, rank, should_cancel=None):
     state["incremental_required_new_evidence"] = settings.evidence_recovery_min_new_evidence
     state["last_search_new_results"] = 0
     state["pending_evidence_recovery"] = pending
+    frozen_routes = kind == "prewriting" or (kind == "route" and "candidate_routes" in state)
+    if frozen_routes:
+        from app.agent.action_registry import admitted_ranked_papers
+        from app.agent.nodes.base import _paper_identity_key
+
+        retained = admitted_ranked_papers(state)
+        state["incremental_new_paper_keys"] = []
     check_execution()
     search(state, should_cancel=should_cancel)
     check_execution()
     if int(state.get("last_search_new_results") or 0) > 0:
         rank(state)
+        if frozen_routes:
+            newly_admitted = admitted_ranked_papers(state)
+            new_keys = {_paper_identity_key(paper) for paper in newly_admitted}
+            state["ranked_papers"] = [
+                *newly_admitted, *(paper for paper in retained if _paper_identity_key(paper) not in new_keys),
+            ]
+    if kind == "prewriting":
+        old_details = {_paper_identity_key(paper) for paper in state.get("paper_details") or []}
+        pending["no_new_materials"] = not any(
+            _paper_identity_key(paper) not in old_details for paper in admitted_ranked_papers(state)
+        )
     # WHY: 新论文只能提交为候选；详情、证据与写作由 Main 另行委派，预算不跨检查点重置。
 
 
@@ -107,19 +125,26 @@ def settle_after_analysis(state):
             "new_relevant": count_new_relevant_evidence(validation, new_ids, route_id=route),
             "attempts": int(attempts.get(route) or 0),
         } for route in decision.get("affected_route_ids") or []}
-        state["route_recovery_progress"] = {**(state.get("route_recovery_progress") or {}), **progress}
         gain = after_coverage - pending["coverage_before"]
         unmet = any(p["target"] and p["core_after"] < p["target"] for p in progress.values())
         from app.schemas.recovery_schema import RouteGapType
-        remaining = any(g.get("gap_type") in {RouteGapType.SEARCH_COVERAGE_GAP.value, RouteGapType.SEARCH_PRECISION_GAP.value}
-                        for g in (state.get("evidence_gap_report") or {}).get("gaps") or [])
+        remaining = {gap.get("route_id", "") for gap in (state.get("evidence_gap_report") or {}).get("gaps") or []
+                     if gap.get("gap_type") in {RouteGapType.SEARCH_COVERAGE_GAP.value,
+                                               RouteGapType.SEARCH_PRECISION_GAP.value}}
         status, reason = RecoveryStatus.RECOVERABLE, ""
         if not remaining and not unmet:
             status, reason = RecoveryStatus.NOT_REQUIRED, "route evidence gaps resolved"
+        elif "candidate_routes" in state:
+            for route_id, result in progress.items():
+                if route_id in remaining and result["core_after"] <= result["core_before"]:
+                    # A weak route can stop independently of other routes in the same search.
+                    result["no_progress"] = int(result["new_relevant"] < settings.evidence_recovery_min_new_evidence
+                                                or gain < settings.evidence_recovery_min_coverage_gain)
         elif sum(p["new_relevant"] for p in progress.values()) < settings.evidence_recovery_min_new_evidence:
             status, reason = RecoveryStatus.EXHAUSTED, "new route-bound evidence below marginal-gain minimum"
         elif gain < settings.evidence_recovery_min_coverage_gain:
             status, reason = RecoveryStatus.EXHAUSTED, "coverage gain below marginal-gain minimum"
+        state["route_recovery_progress"] = {**(state.get("route_recovery_progress") or {}), **progress}
         state["evidence_recovery_status"] = status.value
         _append_recovery_history(state, round=int(state.get("recovery_round") or 0),
             action=RecoveryAction(decision["action"]), status=status,

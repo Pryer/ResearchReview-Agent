@@ -28,10 +28,11 @@ language_coverage_target language_coverage searched_keywords searched_query_wind
 search_drift_diagnostics retrieval_stop_reason focus_coverage incremental_retrieval incremental_search_window
 incremental_search_new_candidates incremental_new_paper_ids incremental_new_paper_keys incremental_required_new_evidence
 candidate_papers ranked_papers source_diagnostics screening_report last_search_new_results retrieval_eligible_count
+metadata_recovery
 screening_report_low_pass_protection english_screening_recovery english_screening_recovery_attempted
 cnki_anchor_query_used citation_shortfall_count""")
 MATERIAL = fields("extraction_cache paper_details pdf_paths parsed_papers paper_cards pending_card_rebuild_ids evidence_quality_report")
-ANALYSIS = fields("""provisional_framework validated_routes route_decisions route_validation_report
+ANALYSIS = fields("""provisional_framework candidate_routes validated_routes route_decisions route_validation_report
 clusters dynamic_taxonomy taxonomy_validation taxonomy_remediation theme_synthesis claim_plans
 claim_evidence_gate claim_alignment claim_citation_consistency global_evidence_gate evidence_gap_report
 force_taxonomy_remediation route_merge_diagnostics search_report coverage""")
@@ -45,7 +46,7 @@ user_accepted_best_effort_generation generation_readiness generation_blocked
 citation_gap_repair_attempted citation_gap_repair_history citation_gap_repair_count
 _citation_gap_repair_snapshot _citation_gap_repair_previous_cited""")
 # WHY: 恢复跨角色分段提交，pending 记录搜索前快照，分析后才结算收益。
-RECOVERY |= fields("pending_evidence_recovery")
+RECOVERY |= fields("pending_evidence_recovery prewriting_recovery")
 # 写作只能提交候选稿；最终主张核验由 Check 的 validate_result 提交。
 WRITING = fields("""review body answer introduction introduction_data related_work related_work_data references
 reference_papers citation_map citation_registry citation_validation claim_verification claim_verification_cache
@@ -86,17 +87,19 @@ CONTRACTS = {
     # 否则隔离后的专业任务会退化为普通路线检索，无法生成缺失重点的查询。
     "search_and_rank": contract(SEARCH | fields("paper_details paper_cards validated_routes recovery_decision active_quality_recovery _citation_gap_repair_previous_cited"),
         SEARCH | fields("generation_blocked research_semantic_frame")),
-    "fetch_metadata": contract(SEARCH | MATERIAL | fields("validated_routes generation_readiness recovery_decision"),
-        SEARCH | MATERIAL),
-    "extract_paper_cards": contract(MATERIAL | fields("incremental_retrieval incremental_new_paper_ids"), fields("paper_cards pending_card_rebuild_ids extraction_cache")),
+    "fetch_metadata": contract(SEARCH | MATERIAL | fields("validated_routes generation_readiness recovery_decision pending_evidence_recovery recovery_action_count"),
+        SEARCH | MATERIAL | fields("pending_evidence_recovery recovery_action_count")),
+    "extract_paper_cards": contract(MATERIAL | fields("incremental_retrieval incremental_new_paper_ids pending_evidence_recovery"),
+        fields("paper_cards pending_card_rebuild_ids extraction_cache pending_evidence_recovery")),
     "validate_routes": contract(MATERIAL | ANALYSIS | RECOVERY | fields("ranked_papers"),
-        ANALYSIS | RECOVERY | fields("paper_cards paper_details incremental_retrieval incremental_search_window incremental_required_new_evidence citation_shortfall_count evidence_snapshot_version evidence_snapshot_fingerprint")),
-    "cluster_papers": contract(MATERIAL | ANALYSIS | RECOVERY | fields("ranked_papers"), ANALYSIS | fields("paper_cards paper_details")),
-    "plan_claims": contract(MATERIAL | ANALYSIS | RECOVERY | fields("ranked_papers"),
-        RECOVERY | fields("claim_plans claim_evidence_gate global_evidence_gate evidence_gap_report evidence_quality_report claim_alignment claim_citation_consistency evidence_snapshot_version evidence_snapshot_fingerprint incremental_retrieval incremental_search_window incremental_required_new_evidence citation_shortfall_count")),
+        (ANALYSIS - fields("candidate_routes")) | RECOVERY | fields("paper_cards paper_details incremental_retrieval incremental_search_window incremental_required_new_evidence citation_shortfall_count evidence_snapshot_version evidence_snapshot_fingerprint")),
+    "cluster_papers": contract(MATERIAL | ANALYSIS | RECOVERY | fields("ranked_papers"),
+        ANALYSIS | fields("paper_cards paper_details recovery_decision candidate_taxonomy")),
+    "plan_claims": contract(MATERIAL | ANALYSIS | RECOVERY | fields("ranked_papers incremental_retrieval incremental_search_window incremental_required_new_evidence incremental_new_paper_ids incremental_new_paper_keys"),
+        RECOVERY | fields("claim_plans claim_evidence_gate global_evidence_gate evidence_gap_report evidence_quality_report claim_alignment claim_citation_consistency evidence_snapshot_version evidence_snapshot_fingerprint incremental_retrieval incremental_search_window incremental_required_new_evidence incremental_new_paper_ids incremental_new_paper_keys citation_shortfall_count")),
     "diagnose_evidence_gaps": contract(SEARCH | MATERIAL | ANALYSIS | RECOVERY
         | fields("review quality_gate claim_verification deliverable_validation writing_plans unique_valid_cited_paper_count reference_coverage_stats citation_map citation_source_text citation_rendered_text"),
-        fields("evidence_gap_report recovery_decision evidence_recovery_status quality_recovery_decision")),
+        fields("evidence_gap_report recovery_decision evidence_recovery_status route_evidence_deficits quality_recovery_decision")),
     "revise_scope": contract(SEARCH | MATERIAL | ANALYSIS | RECOVERY,
         fields("provisional_framework keywords search_branches global_recall_queries recovery_decision scope_revision_count scope_revision_failed recovery_action_count")),
     "generate_deliverables": contract((MATERIAL - fields("pdf_paths parsed_papers")) | ANALYSIS | RECOVERY | WRITING | fields("ranked_papers language_coverage_target generation_limit required_concepts"),
@@ -107,7 +110,7 @@ CONTRACTS = {
         CHECK_OUTPUT),
     # WHY: Search 不再有证据提取、主张或正文写权限，补检索只提交候选与恢复进度。
     "targeted_search": contract(SEARCH | (RECOVERY - fields("_citation_gap_repair_snapshot"))
-        | fields("paper_cards paper_details provisional_framework validated_routes evidence_gap_report recovery_decision review unique_cited_paper_count claim_plans dynamic_taxonomy citation_map citation_source_text citation_rendered_text"),
+        | fields("paper_cards paper_details provisional_framework candidate_routes validated_routes evidence_gap_report recovery_decision review unique_cited_paper_count claim_plans dynamic_taxonomy citation_map citation_source_text citation_rendered_text"),
         SEARCH | fields("recovery_decision pending_evidence_recovery recovery_action_count recovery_round route_recovery_attempts citation_gap_repair_attempted _citation_gap_repair_previous_cited")),
 }
 

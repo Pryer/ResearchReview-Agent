@@ -261,6 +261,32 @@ def prepare_route_anchors(
     return prepared, reports
 
 
+def _method_evidence(route, anchors, card):
+    from app.tools.concept_matcher import concept_hits, exclude_comparison_mentions
+
+    # A question, title, abstract or keyword can signal relevance. Method evidence
+    # needs a match in the method field or a reported claim describing the work.
+    groups = {term: (route.get("concept_aliases") or {}).get(term, [])
+              for term in anchors["method"] or anchors["semantic"]}
+    terms = list(dict.fromkeys(term for concept, aliases in groups.items() for term in (concept, *aliases)))
+    fragments = [str(card.get("method") or "")]
+    fragments.extend(
+        str(claim.get("claim") or claim.get("text") or claim.get("statement") or "")
+        for field, claims in (card.get("field_claims") or {}).items()
+        if field != "research_problem"
+        for claim in claims or []
+        if isinstance(claim, dict) and claim.get("explicitly_reported") is not False
+    )
+    comparison_mentions = []
+    has_method_evidence = False
+    for fragment in fragments:
+        evidence, excluded = exclude_comparison_mentions(fragment, terms)
+        comparison_mentions.extend(excluded)
+        if concept_hits(groups, {"evidence": evidence}):
+            has_method_evidence = True
+    return has_method_evidence, _unique(comparison_mentions)
+
+
 def extract_route_paper_features(
     route: dict[str, Any],
     card: dict[str, Any],
@@ -279,6 +305,20 @@ def extract_route_paper_features(
             if isinstance(claim, dict)
         ),
     ])
+    from app.tools.concept_matcher import concept_hits
+
+    hits = []
+    if route.get("concept_aliases"):
+        fields = {name: card.get(name) for name in ("title", "abstract", "method", "research_problem")}
+        fields.update({f"claim.{field}": " ".join(
+            str(item.get("claim") or item.get("text") or item.get("statement") or "")
+            for item in claims or [] if isinstance(item, dict)
+        ) for field, claims in (card.get("field_claims") or {}).items()})
+        hits = concept_hits(route.get("concept_aliases") or {}, fields)
+        paper_text += " " + " ".join(dict.fromkeys(hit["concept"] for hit in hits))
+        method_text += " " + " ".join(dict.fromkeys(hit["concept"] for hit in hits
+                                                   if hit["field"] == "method" or hit["field"].startswith("claim.method")))
+        claim_text += " " + " ".join(dict.fromkeys(hit["concept"] for hit in hits if hit["field"].startswith("claim.")))
     positive_anchors = _unique([
         *anchors["semantic"], *anchors["method"], *anchors["task"]
     ])
@@ -339,6 +379,18 @@ def extract_route_paper_features(
     ]
     signal_count = sum(signals)
     anchor_backed = lexical >= 0.34 or claim_match >= 0.34 or method_match >= 0.34
+    comparison_mentions = []
+    core_evidence_reason = ""
+    axis = route.get("classification_axis")
+    # Older cluster-derived technical routes used method anchors without an explicit axis.
+    if axis == "method" or (not axis and "cluster" in (route.get("origins") or []) and anchors["method"]):
+        anchor_backed, comparison_mentions = _method_evidence(route, anchors, card)
+        if anchor_backed:
+            core_evidence_reason = "method_or_claim_match"
+        elif comparison_mentions:
+            core_evidence_reason = "comparison_or_negation_only"
+        else:
+            core_evidence_reason = "method_or_claim_match_missing"
     if negative < 0.8 and signal_count >= 2 and anchor_backed:
         match_level = "core"
     elif negative < 0.8 and signal_count >= 1:
@@ -357,6 +409,9 @@ def extract_route_paper_features(
         method_compatibility=method_match,
         evidence_role_score=role_score,
         negative_anchor_conflict=negative,
+        concept_hits=hits,
+        core_evidence_reason=core_evidence_reason,
+        comparison_mentions=comparison_mentions,
         matched_anchors=matched,
         matched_method_concepts=method_matches,
         positive_signal_count=signal_count,
@@ -523,7 +578,7 @@ def _best_fit_route(
 
 
 def merge_weak_routes_for_writing(
-    routes: list[dict[str, Any]],
+    routes: list[dict[str, Any]], *, require_overlap: bool = False,
 ) -> list[dict[str, Any]]:
     """在写作边界把 WEAK 路线并入最接近的可见路线。"""
     if len(routes) <= 1:
@@ -548,26 +603,44 @@ def merge_weak_routes_for_writing(
         )
         strong, weak = ranked[:1], ranked[1:]
 
+    distinct_weak = []
     for source in weak:
         source_tokens = route_tokens(source)
+        targets = strong
+        if require_overlap:
+            # A sparse route can be folded into a related route at the writing boundary.
+            merge_candidates = set(source.get("merge_candidates") or [])
+            targets = [route for route in strong if route.get("route_id") in merge_candidates]
+            if not targets:
+                distinct_weak.append(source)
+                continue
         target = max(
-            strong,
+            targets,
             key=lambda route: (
                 len(source_tokens & route_tokens(route)) / max(1, len(source_tokens | route_tokens(route))),
                 len(route.get("core_paper_ids") or route.get("paper_ids") or []),
             ),
         )
-        for field in ("paper_ids", "core_paper_ids", "supporting_paper_ids"):
+        fields = ("paper_ids", "supporting_paper_ids") if require_overlap else (
+            "paper_ids", "core_paper_ids", "supporting_paper_ids",
+        )
+        for field in fields:
             target[field] = _unique([
                 *[str(item) for item in target.get(field) or []],
                 *[str(item) for item in source.get(field) or []],
+            ], limit=10000)
+        if require_overlap:
+            target_core = set(target.get("core_paper_ids") or [])
+            target["supporting_paper_ids"] = _unique([
+                str(item) for item in (*target["supporting_paper_ids"], *(source.get("core_paper_ids") or []))
+                if item not in target_core
             ], limit=10000)
         target["merged_route_ids"] = _unique([
             *[str(item) for item in target.get("merged_route_ids") or []],
             str(source.get("route_id") or ""),
             *[str(item) for item in source.get("merged_route_ids") or []],
         ])
-    return strong
+    return [*strong, *distinct_weak]
 
 
 def _split_oversized_routes(
@@ -1103,13 +1176,18 @@ def validate_route_evidence(
     llm=None,
     topic: str = "",
     semantic_frame: dict[str, Any] | None = None,
+    *,
+    preserve_definitions: bool = False,
 ) -> dict[str, Any]:
     """验证路线并保留完整 feature matrix、Validity 与 Sufficiency 两条独立轴。"""
     from app.core.config import get_settings
 
     settings = get_settings()
     policy = get_review_threshold_policy()
-    routes, anchor_reports = prepare_route_anchors(provisional_routes, llm=llm)
+    # WHY: 候选路线首次由聚类定型，补证时只更新证据匹配与充分性。
+    routes, anchor_reports = prepare_route_anchors(
+        provisional_routes, llm=None if preserve_definitions else llm,
+    )
     # 阶段标注必须先于匹配：匹配阶段要读 ``pipeline_stages`` 才能执行
     # 「上游产物不能替代下游证据」的约束。判据由语义帧的证据要求给出，
     # 语义帧缺失时退回卡片已有角色，不引入任何领域词表。
@@ -1120,6 +1198,10 @@ def validate_route_evidence(
     # 经常缺失（最新会话 5 条路线全为 None），此时阶段约束会整体休眠。改由
     # 路线文本命中证据要求别名来推导，别名由语义解析动态产出。
     annotate_route_stages(routes, semantic_frame)
+    if preserve_definitions and (semantic_frame or {}).get("research_mode") in {"technology_oriented", "technical"}:
+        for route in routes:
+            if not route.get("classification_axis"):
+                route["classification_axis"] = "method"
     card_map = {
         str(card.get("paper_id") or ""): card
         for card in paper_cards if card.get("paper_id")
@@ -1257,7 +1339,7 @@ def validate_route_evidence(
             )
     # 规模失衡的路线在此拆分：必须早于 assignment_map 构造，否则被移到
     # 子路线的论文仍会把父路线 id 当作 primary_route，写作层拿不到子路线归属。
-    reassigned_routes = _split_oversized_routes(
+    reassigned_routes = {} if preserve_definitions else _split_oversized_routes(
         validated_routes, decisions, card_map, primary_owner, llm=llm, topic=topic,
         policy=policy,
     )

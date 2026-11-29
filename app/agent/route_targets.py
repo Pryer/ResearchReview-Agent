@@ -16,7 +16,7 @@ from typing import Any
 from app.core.config import get_review_threshold_policy
 
 # 走路线体系的交付物；研究背景按论证角色组织，不在此列。
-_ROUTE_BASED_DELIVERABLES = ("research_status", "related_work", "narrative_review")
+ROUTE_BASED_DELIVERABLES = ("research_status", "related_work", "narrative_review")
 
 # 竞争工作缺失会直接让"比较"失去意义，因此目标高于前置/同类工作。
 _COMPETING_WORK_MARKERS = ("competing", "competitor", "baseline", "竞争", "对比", "基线")
@@ -30,6 +30,11 @@ def _route_ids(state: dict[str, Any]) -> list[str]:
     稀释，以及给已不存在的路线派生永远补不满的目标（随后被诊断成幻影缺口）。
     只有验证尚未运行、``validated_routes`` 为空时，才回落到候选路线和决策记录。
     """
+    if "candidate_routes" in state:
+        dropped = {decision.get("route_id") for decision in state.get("route_decisions") or []
+                   if decision.get("status") == "DROP"}
+        return [route["route_id"] for route in state["candidate_routes"] if route["route_id"] not in dropped]
+
     ids: list[str] = []
     for route in state.get("validated_routes") or []:
         route_id = str(route.get("route_id") or "")
@@ -37,8 +42,9 @@ def _route_ids(state: dict[str, Any]) -> list[str]:
             ids.append(route_id)
     if ids:
         return list(dict.fromkeys(ids))
-    framework = state.get("provisional_framework") or {}
-    for route in framework.get("provisional_routes") or []:
+    from app.agent.candidate_routes import route_definitions
+
+    for route in route_definitions(state):
         route_id = str(route.get("route_id") or "")
         if route_id:
             ids.append(route_id)
@@ -50,9 +56,11 @@ def _route_ids(state: dict[str, Any]) -> list[str]:
 
 
 def _route_name(state: dict[str, Any], route_id: str) -> str:
+    from app.agent.candidate_routes import route_definitions
+
     for source in (
         state.get("validated_routes") or [],
-        (state.get("provisional_framework") or {}).get("provisional_routes") or [],
+        route_definitions(state),
         state.get("route_decisions") or [],
     ):
         for route in source:
@@ -68,10 +76,9 @@ def _is_competing_work_route(state: dict[str, Any], route_id: str) -> bool:
 
     只读已有标签：路线自身的 evidence_role / route_role，或名称中的显式标记。
     """
-    for source in (
-        state.get("validated_routes") or [],
-        (state.get("provisional_framework") or {}).get("provisional_routes") or [],
-    ):
+    from app.agent.candidate_routes import route_definitions
+
+    for source in (state.get("validated_routes") or [], route_definitions(state)):
         for route in source:
             if str(route.get("route_id") or "") != route_id:
                 continue
@@ -104,7 +111,7 @@ def derive_route_core_targets(state: dict[str, Any]) -> dict[str, int]:
         return {}
 
     deliverables = {str(item) for item in state.get("core_deliverables") or []}
-    active = [item for item in _ROUTE_BASED_DELIVERABLES if item in deliverables]
+    active = [item for item in ROUTE_BASED_DELIVERABLES if item in deliverables]
     if not active:
         return {}
 
@@ -121,9 +128,14 @@ def derive_route_core_targets(state: dict[str, Any]) -> dict[str, int]:
     base = max(floor, lower, derived)
     base = min(base, upper)
 
+    frozen = {route["route_id"]: route.get("core_evidence_target")
+              for route in state.get("candidate_routes") or []}
     targets: dict[str, int] = {}
     competing_bonus = max(0, policy.route_recovery_competing_work_bonus)
     for route_id in route_ids:
+        if frozen.get(route_id):
+            targets[route_id] = frozen[route_id]
+            continue
         target = base
         if "related_work" in active and _is_competing_work_route(state, route_id):
             target = min(upper, target + competing_bonus)

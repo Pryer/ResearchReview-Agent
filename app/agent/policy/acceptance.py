@@ -1,6 +1,7 @@
 """阶段验收读取当前产物；工具成功不能代替业务满足。"""
 from dataclasses import dataclass
 from app.agent.action_registry import admitted_ranked_papers
+from app.agent.recovery.metadata_recovery import metadata_is_verified
 
 
 @dataclass(frozen=True)
@@ -22,15 +23,8 @@ def search_acceptance(grant, state, results):
         return Acceptance(True, ())
     target = max(1, int(state.get('generation_limit') or state.get('max_papers') or len(ranked)))
     ids = {p.get('paper_id') for p in ranked[:target]}
-    ready = set()
-    for paper in state.get('paper_details') or []:
-        year = paper.get('year')
-        if (not paper.get('title') or not paper.get('authors') or type(year) is not int
-                or paper.get('_metadata_mismatch')):
-            continue
-        if (state.get('start_year') and year < state['start_year']) or (state.get('end_year') and year > state['end_year']):
-            continue
-        ready.add(paper.get('paper_id'))
+    ready = {paper["paper_id"] for paper in state.get("paper_details") or []
+             if metadata_is_verified(paper, state)}
     if 'fetch_metadata' not in completed or not ids or None in ids or not ids <= ready:
         return Acceptance(False, ('candidate_details_incomplete',))
     # WHY: 阶段只证明指定候选已补全；最终引用数量与正文支持仍由后续门禁验收。

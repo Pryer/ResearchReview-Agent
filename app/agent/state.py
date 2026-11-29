@@ -92,6 +92,8 @@ class ResearchAgentState(TypedDict, total=False):
     search_expanded: bool
     search_failed: bool
     retrieval_requirement_met: bool
+    metadata_recovery: Dict[str, Any]
+    prewriting_recovery: Dict[str, Any]
     search_result_quality: Dict[str, Any]
     language: str
     citation_style: str
@@ -206,6 +208,8 @@ class ResearchAgentState(TypedDict, total=False):
     section_candidate_checkpoints: Dict[str, Dict[str, Any]]
     unsupported_task_guard: Dict[str, Any]
     provisional_framework: Dict[str, Any]
+    candidate_taxonomy: Dict[str, Any]
+    candidate_routes: List[Dict[str, Any]]
     validated_routes: List[Dict[str, Any]]
     route_decisions: List[Dict[str, Any]]
     route_validation_report: Dict[str, Any]
