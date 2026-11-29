@@ -142,22 +142,30 @@ See [examples/](examples/README.md) for related-work requests, scope clarificati
 
 ```mermaid
 flowchart TD
-    U[Research request] --> M[Main: scope and planning]
+    U[Research request] --> P[Session and planning: resolve scope and build search plan]
+    P -->|Ready| M[Main: coordinate research actions]
+    P -->|More input needed| Q[Wait for user clarification]
+    P -->|Unsupported request or planning failure| X[Return status and reason]
     M --> G[Server issues a delegation grant]
     G --> R[DelegationRunner: authorized actions]
     R --> S[Search / Analysis / Writing / Check]
     S --> C[Controller: validate and commit]
     C --> F[Delegation outcome and quality feedback]
     F --> M
-    M -->|Request delivery| D[Draft or formal publication gates]
-    D --> O[Draft, references, and verification results]
+    M -->|Request delivery| D[Delivery checks and draft publication]
+    D -->|Verification and quality gates pass| O[Final review]
+    D -->|Draft preflight passes| B[Draft marked partial]
+    D -->|Standalone paper lookup| L[Paper results]
+    D -->|Delivery pending| M
+    M -->|More input needed| Q
+    M -->|Blocked, failed, or cancelled| X
 ```
 
-Main selects a capability, goal, and scope. The server resolves the role and issues a delegation grant. Search and Analysis may run several authorized actions per delegation, with checks and commits at each step. The default local strategy is deterministic. Search and Analysis can use ReAct, and Analysis can opt into Plan-and-Act. Writing and Check use direct execution.
+Main selects a capability, goal, and scope. The server resolves the role and issues a delegation grant. Search and Analysis may run several authorized actions per delegation, with checks and commits at each step. The default local strategy is deterministic. Search and Analysis can use ReAct. Plan-and-Act is available for the Analysis `evidence_build` delegation. Writing and Check use direct execution.
 
-Writing submits a candidate. An independent Check binds its findings to that version and its evidence. Main can delegate a targeted revision and arrange a fresh check. Background jobs and direct Python entry points share the same checkpoint and budget ledger.
+Writing submits a candidate. An independent Check binds its findings to that version and its evidence. Main can delegate a targeted revision and arrange a fresh check. In draft-first mode, a draft can be published after preflight while verification continues. Background jobs and direct Python entry points use the same persistence mechanism. Checkpoints and budgets are stored per session. A direct call without a session ID creates one.
 
-See [the architecture guide](ARCHITECTURE.md) for modules and data flow.
+See [the architecture guide](ARCHITECTURE.md) and [the review delegation diagram](docs/core/assets/research-review-flow.svg) for modules and data flow.
 
 ## Evaluation
 
@@ -165,14 +173,14 @@ Across three topics and 480 frozen candidates with mixed-source relevance labels
 
 In 12 controlled verification cases, all 8 citation/numeric faults were detected and all 4 unchanged controls were accepted. Deterministic checks and the semantic-model-assisted run produced identical classifications. See [the benchmark report](docs/reference/benchmarks.md) for methodology, reproduction, and cache replay results.
 
-| v2 validation | Observed result |
+| Validation on 2026-11-18 | Observed result at the time |
 | --- | --- |
 | Full regression in `rragent` | **2,769 tests passed**, including native pgvector integration |
 | Live exact-title lookup over HTTP | The background job completed and exported an execution report |
 | Draft-first review | One run delivered an editable `partial` draft with five references |
 | Strict research-status review | Structure checks passed, followed by revision, independent checking, and claim rebuilding. Two unreferenced synthesis claims blocked formal delivery |
 
-Independent review against the original sources is pending. See the [v2 validation record](docs/validation/2026-11-18-v2-live-closeout.md) for conditions, constraints, and outcomes.
+Independent review against the original sources is pending. See the [historical validation record](docs/validation/2026-11-18-v2-live-closeout.md) for conditions, constraints, and outcomes.
 
 ## Documentation
 

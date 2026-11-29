@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1500" viewBox="0 0 1120 1500" role="img" aria-labelledby="diagram-title diagram-description">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1588" viewBox="0 0 1120 1588" role="img" aria-labelledby="diagram-title diagram-description">
   <title id="diagram-title">ResearchReview-Agent 文献综述流程图</title>
-  <desc id="diagram-description">用户提交研究任务，由 Main 发起委派，服务端签发 Grant。专业动作经 Controller 校验并原子提交，委派结束后由 DelegationRunner 汇总并返回 Main。Analysis 可提取证据、聚类候选路线、验证路线和规划主张。Main 根据回报决定补证、修订并复核，或以 request_finish、publish_draft 申请交付，由 Controller 检查发布门禁。</desc>
+  <desc id="diagram-description">用户提交综述任务，会话与规划层检查任务、解析范围、按需澄清并生成检索计划。Main 发起委派，服务端签发 Grant。专业动作经 Controller 校验并原子提交，委派结束后由 DelegationRunner 汇总并返回 Main。Analysis 可提取证据、聚类候选路线、验证路线和规划主张。Main 根据回报决定补证、修订并复核，或以 request_finish、publish_draft 申请验收或草稿发布。预算触顶、无进展或证据不足都可阻断交付。</desc>
   <defs>
     <style>
       text { font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", sans-serif; fill: #13263c; }
@@ -56,11 +56,27 @@
     </style>
   </defs>
 
-  <rect width="1120" height="1500" class="page"/>
+  <rect width="1120" height="1588" class="page"/>
   <text x="64" y="63" class="brand">ResearchReview-Agent</text>
   <text x="1056" y="63" class="version" text-anchor="end">架构 v2</text>
   <text x="64" y="119" class="title">文献综述流程图</text>
 
+  <g id="request">
+    <rect x="64" y="153" width="992" height="61" rx="13" class="panel"/>
+    <text x="87" y="191" class="input-label">用户提交综述任务</text>
+    <text x="300" y="191" class="input-desc">主题、年份范围、引用篇数</text>
+    <text x="1031" y="190" class="input-code" text-anchor="end">POST /api/reviews/jobs</text>
+  </g>
+  <path d="M560 214V240" class="line" aria-hidden="true"/>
+  <path d="M554 228H566L560 240Z" class="arrow" aria-hidden="true"/>
+  <g id="request-planning">
+    <rect x="64" y="240" width="992" height="62" rx="13" class="panel"/>
+    <text x="87" y="278" class="input-label">会话与规划</text>
+    <text x="250" y="278" class="input-desc">检查任务，解析研究范围并生成检索计划</text>
+    <text x="1031" y="278" class="role-note" text-anchor="end">可暂停，等待用户澄清</text>
+  </g>
+
+  <g id="workflow" transform="translate(0 88)">
   <g aria-hidden="true">
     <g id="delegation-edges" class="line">
       <path d="M560 214V241"/>
@@ -85,16 +101,10 @@
     <path d="M1068 1195V1207L1056 1201Z" class="arrow"/>
   </g>
 
-  <g id="request">
-    <rect x="64" y="153" width="992" height="61" rx="13" class="panel"/>
-    <text x="87" y="191" class="input-label">用户提交综述任务</text>
-    <text x="300" y="191" class="input-desc">主题、年份范围、引用篇数</text>
-    <text x="1031" y="190" class="input-code" text-anchor="end">POST /api/reviews/jobs</text>
-  </g>
   <g id="main">
     <rect x="64" y="241" width="992" height="114" rx="18" class="main-panel"/>
     <text x="560" y="289" class="main-title" text-anchor="middle">Main Agent · 任务调度</text>
-    <text x="560" y="325" class="main-sub" text-anchor="middle">明确研究范围，发起委派，接收结果并决定下一步</text>
+    <text x="560" y="325" class="main-sub" text-anchor="middle">按当前计划发起委派，接收结果并决定下一步</text>
     <text x="1031" y="280" class="main-code code" text-anchor="end">TaskMainLoop</text>
   </g>
   <g id="grant">
@@ -186,7 +196,7 @@
 
   <g id="delivery">
     <rect x="64" y="1166" width="992" height="187" rx="18" class="panel"/>
-    <text x="87" y="1202" class="delivery-title">Controller · 发布门禁</text>
+    <text x="87" y="1202" class="delivery-title">交付验收与草稿发布</text>
     <text x="1031" y="1201" class="delivery-action" text-anchor="end">Main 发起　<tspan class="code">request_finish / publish_draft</tspan></text>
     <text x="87" y="1233" class="delivery-sub">正式版须通过当前版本核验。草稿优先模式下，预检通过即可先发草稿，再继续核验。</text>
     <g>
@@ -202,7 +212,7 @@
     <g>
       <rect x="730" y="1258" width="306" height="75" rx="10" class="blocked-fill"/>
       <text x="745" y="1286" class="outcome-title">阻断并说明原因</text>
-      <text x="745" y="1313" class="outcome-sub">恢复耗尽，且无法发布</text>
+      <text x="745" y="1313" class="outcome-sub">预算触顶、无进展或证据不足</text>
     </g>
   </g>
 
@@ -211,5 +221,6 @@
     <text x="64" y="1424" class="base-title">共用执行层</text>
     <text x="234" y="1424" class="base-code code">ActionExecutor / ToolExecutor / Tool Registry</text>
     <text x="64" y="1464" class="base-sub">管理动作与工具回执 · 记录预算和执行状态 · 调用检索、PDF 解析、向量检索和 LLM 等工具</text>
+  </g>
   </g>
 </svg>
