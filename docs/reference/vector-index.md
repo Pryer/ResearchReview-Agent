@@ -19,9 +19,10 @@ active snapshot、模型与处理 profile 过滤，再以 cosine 距离和候选
 更新入口是 `register-source --expected-revision`，或服务层 `register_source()`；未经登记的
 内容变化会明确拒绝，不能静默用旧快照。这是防止恢复的旧任务覆盖新来源的保守边界。
 
-来源、解析器/切块器规则及候选次序、Embedding provider/端点/模型/维度/缓存版本共同决定
-快照身份。相同 active 快照复用不重新编码文档；新快照构建可利用既有 VectorCache。
-新来源或新 profile 的构建失败不修改旧快照，但旧来源不能用于当前请求。
+来源、解析器与切块规则、候选次序、实际向量化文本，以及 Embedding 服务、模型、维度和缓存版本共同决定
+快照身份。相同 active 快照可以直接复用。跨页续接改变向量化文本时，按新指纹建快照，同时继续使用
+原始块文本、页码和字符偏移入库并校验。新快照可从 VectorCache 复用输入和模型一致的向量。
+新来源或新 profile 的构建失败会保留旧快照；当前请求仍须匹配自己的来源和指纹。见[全文抽取](full-text-extraction.md)。
 
 building 快照含 builder ID、递增 fencing token 和数据库时间租约。外部 Embedding 不持有
 数据库事务；批次前续租、批次写入及发布时再次检查来源和所有权。租约过期后可接管并重建

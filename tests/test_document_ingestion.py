@@ -107,6 +107,38 @@ def test_exclusion_changes_invalidate_processing_profile():
     assert processing_profile(parsed,changed,settings)!=before
 
 
+def test_token_limit_changes_processing_profile_even_for_short_unchanged_text():
+    from app.core.config import Settings
+    from app.services.document_ingestion import processing_profile
+
+    parsed = {"full_text": "One short paragraph."}
+    chunks = chunk_pdf(parsed)
+    default_settings = Settings(_env_file=None)
+    smaller_chunks = Settings(_env_file=None, card_extraction_chunk_tokens=256)
+    assert chunks == chunk_pdf(parsed, max_tokens=256)
+    assert processing_profile(parsed, chunks, default_settings) != processing_profile(
+        parsed, chunks, smaller_chunks
+    )
+
+
+def test_processing_profile_uses_actual_embedding_text_only_for_indexed_chunks():
+    from app.core.config import Settings
+    from app.services.document_ingestion import processing_profile
+
+    parsed = {"full_text": "A sufficiently long original sentence."}
+    chunks = chunk_pdf(parsed)
+    settings = Settings(_env_file=None)
+    chunk = chunks[0]
+    baseline = processing_profile(parsed, chunks, settings)
+    assert processing_profile(parsed, chunks, settings, embed_texts={
+        chunk["chunk_id"]: chunk["text"], 99: "Not indexed.",
+    }) == baseline
+    assert processing_profile(parsed, chunks, settings, embed_texts={99: "Not indexed."}) == baseline
+    assert processing_profile(parsed, chunks, settings, embed_texts={
+        chunk["chunk_id"]: "Previous page context.\n" + chunk["text"],
+    }) != baseline
+
+
 @pytest.mark.parametrize("change", ["text", "offset", "paper", "duplicate"])
 def test_bad_source_anchors_rejected(change):
     parsed = {"full_text": "A sufficiently long original sentence."}

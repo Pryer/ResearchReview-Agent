@@ -11,7 +11,7 @@
 → 论文级 BM25 + dense + RRF + Rerank
 → 独立逐篇语义准入及元数据复核
 → 合法开放 PDF 获取、解析
-→ 章节/页面感知 Chunk → pgvector 索引
+→ 页内章节切块（默认 512 tokens、15% 重叠）→ pgvector 索引
 → 字段级 BM25 + dense + RRF + Rerank，与章节覆盖共同选块
 → 有界 LLM 原文摘录 → PaperCard → 来源/位置及字段质量门禁
 → 主张规划 → 写作 → 主张/引用核验 → 发布门禁
@@ -51,7 +51,7 @@
 
 ## 安装与配置
 
-安装 requirements.txt，现已包含 BM25、分词以及 psycopg/pgvector 驱动。
+安装 requirements.txt，其中包含 BM25、本地 token 切块以及 psycopg/pgvector 驱动。
 requirements-retrieval.txt 保留兼容安装入口；requirements-vectorstore.txt 可独立用于数据库测试。
 
 私有 .env 的非敏感功能值：
@@ -59,6 +59,7 @@ requirements-retrieval.txt 保留兼容安装入口；requirements-vectorstore.t
 ```dotenv
 RETRIEVAL_RANKING_MODE=hybrid
 ENABLE_PDF_PIPELINE=true
+CARD_EXTRACTION_CHUNK_TOKENS=512
 CARD_CHUNK_RETRIEVAL_MODE=hybrid
 CARD_CHUNK_ENABLE_RERANK=true
 CARD_VECTOR_BACKEND=pgvector
@@ -68,6 +69,9 @@ CARD_VECTOR_DB_FAILURE_POLICY=fail
 另外配置真实 LLM、Embedding、Reranker 端点及凭据，以及独立 CARD_VECTOR_DATABASE_URL。
 不要复用业务 SQLite 的 DATABASE_URL。旧配置中的 rules、hybrid_shadow、sections 会被拒绝；
 删除 ENABLE_LLM_CARD_EXTRACTION，内容抽取现在始终需要模型。
+
+已有部署将 `CARD_EXTRACTION_CHUNK_CHARS` 替换为 `CARD_EXTRACTION_CHUNK_TOKENS`，并重新安装依赖。
+新切块和跨页向量化输入使用各自的快照指纹。配置、出处偏移和上下文边界见[全文抽取](../reference/full-text-extraction.md)。
 
 数据库部署、显式迁移与回滚步骤见 [持久化向量索引与运维](../reference/vector-index.md)。
 

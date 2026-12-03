@@ -127,12 +127,16 @@ class DelegationRepository:
     def finish(self, result):
         with self.runtime.transaction():
             self.runtime._owned_row_for_write(live=True)
-            row, _ = self.read(result.delegation_id)
-            if row.status != 'running':
-                raise RuntimeConflict('delegation already terminated')
-            row.status = result.status
-            self.runtime.event('delegation-result:' + row.delegation_id, 'delegation_completed',
-                               result.model_dump(mode='json'))
+            self.finish_in_transaction(result)
+
+    def finish_in_transaction(self, result):
+        """调用方已在同一事务内通过运行时所有权校验。"""
+        row, _ = self.read(result.delegation_id)
+        if row.status != 'running':
+            raise RuntimeConflict('delegation already terminated')
+        row.status = result.status
+        self.runtime.event('delegation-result:' + row.delegation_id, 'delegation_completed',
+                           result.model_dump(mode='json'))
 
     def completed_result(self, delegation_id):
         row, _ = self.read(delegation_id)

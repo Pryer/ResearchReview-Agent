@@ -17,7 +17,7 @@
 | 存储 | SQLite + SQLAlchemy 保存业务状态与执行账本，PostgreSQL/pgvector 保存全文向量索引 |
 | LLM | 统一经 `app/services/llm_service.py` 调用（主备双模型） |
 | 检索源 | arXiv / Semantic Scholar / OpenAlex / Crossref（HTTP）+ CNKI（Selenium 浏览器，headless 可配，默认关闭） |
-| PDF 解析 | PyMuPDF（全文/分段提取） |
+| PDF 与全文切块 | PyMuPDF 逐页解析，本地 `cl100k_base` 对页内章节切块 |
 | 测试 | pytest（`tests/`，本地回归与真实外部验收分开记录） |
 
 ## 2. 目录结构
@@ -232,7 +232,7 @@ pytest tests/
 [上下文架构](docs/core/agent-context-architecture.md)，CAS、预算和恢复细节见
 [运行机制](docs/core/agent-runtime-and-cache.md)。
 
-v2 全量回归在 `rragent` 中通过 **2769 项**，包含原生 pgvector 集成测试。真实 HTTP Job 完成精确论文检索，草稿优先场景交付了一份引用 5 篇论文的 `partial` 草稿。正式综述质量、独立人工审查和自主策略收益仍待验收。见[部署与真实任务记录](docs/validation/2026-11-18-v2-live-closeout.md)及[旧运行时迁移记录](docs/validation/2026-11-18-v2-runtime-retirement.md)。
+v2 发布时，`rragent` 全量回归通过 **2769 项**，包含原生 pgvector 集成测试。真实 HTTP Job 完成精确论文检索，草稿优先场景交付了一份引用 5 篇论文的 `partial` 草稿。正式综述质量、独立人工审查和自主策略收益仍待验收。见[部署与真实任务记录](docs/validation/2026-11-18-v2-live-closeout.md)及[旧运行时迁移记录](docs/validation/2026-11-18-v2-runtime-retirement.md)。
 
 
 ## 可用草稿交付与增量处理（2026-11-10）
@@ -246,6 +246,10 @@ v2 全量回归在 `rragent` 中通过 **2769 项**，包含原生 pgvector 集�
 
 ## PDF 到证据卡的数据流
 
-研究任务先检索和筛选论文，再按需获取 PDF。`parse_pdf.py` 使用 PyMuPDF 的逐页文本提取，清洗后保留页面文本；章节标题规则形成可跨页延续章节身份的 `section_spans`。页码和字符区间以清洗后的页面文本为基准，能回读对应原文区间。随后切块、构建或复用论文内向量索引，按字段混合检索证据，再由 LLM 抽取 PaperCard，进入主张规划与写作。该任务路径采用按需处理与结果缓存；单篇入库服务也可预先生成卡片。
+研究任务先检索和筛选论文，再按需获取 PDF。`parse_pdf.py` 使用 PyMuPDF 提取并保留清洗后的页面文本，章节标题规则形成可跨页延续章节身份的 `section_spans`。`chunk_pdf.py` 先确定页与章节边界，再用本地 `cl100k_base` 将每个页内章节段切成默认最多 512 tokens 的块，目标重叠 15%。块保留页码和原文字符区间，用于逐字回查。
+
+同一章节在相邻页续接、且下一页开头未识别到新标题时，LLM 抽取和 dense embedding 可以读取上页末块的最后 300 字符。BM25、重排、入库文本和引用校验读取原始块。pgvector 快照指纹包含实际向量化文本，索引按需构建或复用。LLM 从当前块摘录，证据卡通过来源与质量门禁后进入主张规划与写作。见[全文抽取](docs/reference/full-text-extraction.md)和[向量索引](docs/reference/vector-index.md)。
+
+严格模式和草稿模式都用当前抽取指纹与独立来源记录判断卡片复用。继续检索或恢复检查点时，有论文详情的失效卡片进入重抽队列。依赖旧证据的未完成委派、未发布正文和主张授权随检查点失效，已发布版本和累计预算保留。见[增量检索与复用](docs/core/draft-delivery-and-incremental-retrieval.md#补检索与复用)。
 
 可用 `PDF_LAYOUT_ENABLED=true` 给新解析开启版面检测。PyMuPDF 坐标用于识别明确的双栏区间，表格检测在诊断中记录单元格、行列及原页矩形。跨页延续章节身份，每页保留自身偏移。检测结果用于专项评测，阅读顺序仍标为未验证。PDF 专项样本与限制见 [版面对照评测](docs/validation/pdf-layout.md)。

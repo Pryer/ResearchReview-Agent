@@ -119,11 +119,11 @@ def extract_from_full_text(
     from app.agent.execution_budget import check_execution, is_control_exception
     from app.prompt.paper_card import CHUNK_FIELD_EXTRACTION_PROMPT
     from app.schemas.paper_schema import ExtractionCoverage, ExtractionChunkRecord
-    from app.tools.chunk_pdf import chunk_pdf
+    from app.tools.chunk_pdf import chunk_pdf, chunk_text_with_continuation
     from app.tools.chunk_retriever import retrieve_chunks
 
     settings = get_settings()
-    chunks = chunk_pdf(parsed_text, max_chars=settings.card_extraction_chunk_chars,
+    chunks = chunk_pdf(parsed_text, max_tokens=settings.card_extraction_chunk_tokens,
                        paper_id=str(paper.get("paper_id") or ""))
     retrieval = retrieve_chunks(str(paper.get("paper_id") or ""), chunks,
                                 settings=settings, topic=topic, should_cancel=should_cancel, parsed_text=parsed_text)
@@ -154,13 +154,14 @@ def extract_from_full_text(
             status, reason = "skipped", "provider_failure" if stopped else "chunk_call_limit"
         else:
             calls += 1
+            prompt_text = chunk_text_with_continuation(chunk, by_id, mark_current_page=True)
+            cache_key = response_cache.key(chunk, prompt_text=prompt_text)
             try:
-                cache_key=response_cache.key(chunk)
                 data=response_cache.get(cache_key)
                 if data is None:
                     remote_requests+=1
                     response = llm.complete(CHUNK_FIELD_EXTRACTION_PROMPT.format(
-                        title=paper.get("title", ""), text=chunk["text"]), response_format="json")
+                        title=paper.get("title", ""), text=prompt_text), response_format="json")
                     check_execution()
                     try:
                         data = _safe_parse_json(response)
@@ -178,7 +179,7 @@ def extract_from_full_text(
             except Exception as exc:
                 if isinstance(exc, InterruptedError) or is_control_exception(exc):
                     raise
-                response_cache.put(response_cache.key(chunk),error=type(exc).__name__)
+                response_cache.put(cache_key,error=type(exc).__name__)
                 logger.warning("Chunk extraction failed: %s chunk=%s error=%s",
                                paper.get("paper_id"), chunk["chunk_id"], type(exc).__name__)
                 # WHY: 格式错误只影响当前块；服务故障仍停止，控制异常在上方原样透传。

@@ -440,6 +440,77 @@ def test_explicit_resume_uses_committed_state_and_keeps_budget_and_constraints(d
     assert seen["user_operation_sequence"] == 3
 
 
+def test_resume_retires_writing_delegation_and_rebuilds_only_stale_card(db, monkeypatch):
+    from app.agent import extraction_reuse
+    from app.agent.react_context import ReActContext
+    from app.core.config import get_settings
+    from app.database.delegation_repository import DelegationRepository
+    from app.database.repositories import ResearchSessionRepository
+    from app.schemas.agent_decision_schema import AgentDecision
+    from app.schemas.agent_schema import AgentRequest
+    from app.schemas.delegation_schema import DelegationGrant
+    from app.services.durable_execution_service import active_runtime
+    from app.services.research_conversation_service import ResearchConversationService
+
+    repo = ResearchSessionRepository(db)
+    repo.save("s", "failed", "test", {"editable_research_state": {"topic": "test"}})
+    db.commit()
+    runtime = ResearchRuntimeRepository(db, "s")
+    ledger = {"llm_tokens": 456, "decision_rounds": 3}
+    runtime.acquire({}, ledger)
+    current = {**state(), "architecture_version": 2, "delivery_mode": "strict",
+               "required_reference_count": 10, "start_year": 2022,
+               "review": "Old candidate", "quality_gate": {"passed": True},
+               "claim_plans": [{"claim_id": "old"}], "pending_result_validation": True,
+               "agent_mandatory_actions": [{"action": "validate_result"}],
+               "published_versions": [{"version": 1, "body": "Published history"}],
+               "pending_evidence_recovery": {"kind": "prewriting", "cards_extracted": True}}
+    grant = DelegationGrant(session_id="s", role=AgentRole.WRITING, profile="single_action",
+                            goal="Write", goal_fingerprint="old", allowed_actions=("generate_deliverables",))
+    DelegationRepository(runtime).create(grant)
+    current["active_delegation_id"] = grant.delegation_id
+    ReActContext(current).proposed(AgentDecision(action="delegate_agent"))
+    papers = [{"paper_id": pid, "title": pid, "abstract": "Source evidence"} for pid in ("p1", "p2")]
+    cards = [{**paper, "evidence_spans": [{"evidence_id": "e", "text": "Source evidence",
+               "source_type": "abstract", "char_start": 0, "char_end": 15}]} for paper in papers]
+    current.update(paper_details=papers, paper_cards=cards)
+    with monkeypatch.context() as patch:
+        patch.setattr(extraction_reuse, "CONTINUATION_POLICY_VERSION", "old")
+        stale_key = extraction_reuse.extraction_fingerprint(papers[0], None, "test", get_settings())
+    # 旧卡缺少后来补上的 DOI，恢复时仍须按同一 paper_id 找到它。
+    papers[0]["doi"] = "10.1234/updated"
+    good_key = extraction_reuse.extraction_fingerprint(papers[1], None, "test", get_settings())
+    current["extraction_cache"] = {stale_key: cards[0], good_key: cards[1]}
+    runtime.snapshot(current, ledger=ledger)
+    runtime.release(ledger)
+
+    seen = []
+
+    def run(current, **kwargs):
+        saved = active_runtime().restore()
+        assert saved["pending_card_rebuild_ids"] == ["p1"]
+        assert [card["paper_id"] for card in saved["paper_cards"]] == ["p2"]
+        for key in ("claim_plans", "quality_gate", "review", "pending_result_validation", "active_delegation_id"):
+            assert key not in saved
+        assert saved["agent_mandatory_actions"] == [{"action": "extract_paper_cards"}]
+        assert "cards_extracted" not in saved["pending_evidence_recovery"]
+        assert not saved["main_agent_trajectory"].get("pending")
+        delegated = DelegationRepository(active_runtime())
+        assert delegated.active() is None
+        assert delegated.read(grant.delegation_id)[0].status == "stale"
+        assert saved["published_versions"] == [{"version": 1, "body": "Published history"}]
+        assert saved["required_reference_count"] == 10 and saved["start_year"] == 2022
+        assert saved["agent_execution_budget"]["llm_tokens"] == 456
+        seen.append(True)
+        return {"status": "blocked", "research_state": current}
+
+    monkeypatch.setattr("app.agent.graph._run_autonomous_pipeline", run)
+    service = ResearchConversationService(db, llm=object())
+    monkeypatch.setattr(service, "_persist_or_pause_result", lambda sid, query, saved, result: result)
+    service.handle(AgentRequest(session_id="s", user_query="继续", resume_from_checkpoint=True))
+    assert seen == [True]
+
+
 def test_losing_job_cancel_race_does_not_cancel_live_runtime(db, monkeypatch):
     from app.database.repositories import ResearchJobRepository
     from app.services.research_job_service import ResearchJobService

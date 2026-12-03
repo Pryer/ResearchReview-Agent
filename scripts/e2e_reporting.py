@@ -55,7 +55,7 @@ def configuration(settings):
              "retrieval_max_retries", "retrieval_model_request_limit", "retrieval_query_max",
              "retrieval_bm25_top_k", "retrieval_dense_top_k", "retrieval_rrf_k",
              "retrieval_cross_encoder_initial_k", "retrieval_cross_encoder_max_k", "retrieval_cache_version",
-             "card_extraction_chunk_chars", "card_extraction_max_chunks", "card_chunk_top_k",
+             "card_extraction_chunk_tokens", "card_extraction_max_chunks", "card_chunk_top_k",
              "card_chunk_rerank_window", "card_chunk_enable_rerank", "card_vector_index_max_chunks",
              "paper_screening_abstract_chars", "paper_screening_batch_abstract_chars",
              "enable_claim_verification", "claim_verification_max_context_chars", "cnki_enabled")

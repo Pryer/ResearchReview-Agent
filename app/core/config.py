@@ -13,6 +13,8 @@ from typing import Any, List, Literal
 
 from pydantic import Field, field_validator
 
+from app.core.chunk_tokenizer import DEFAULT_CHUNK_TOKENS, MAX_CHUNK_TOKENS, MIN_CHUNK_TOKENS
+
 
 @dataclass(frozen=True)
 class ReviewThresholdPolicy:
@@ -338,7 +340,9 @@ class Settings(BaseSettings):
     detail_fetch_max_workers: int = 8
     pdf_download_max_workers: int = 4
     card_extraction_max_workers: int = 5
-    card_extraction_chunk_chars: int = Field(default=6000, ge=1000, le=12000)
+    card_extraction_chunk_tokens: int = Field(
+        default=DEFAULT_CHUNK_TOKENS, ge=MIN_CHUNK_TOKENS, le=MAX_CHUNK_TOKENS,
+    )
     card_extraction_max_chunks: int = Field(default=8, ge=1, le=32)
     card_chunk_retrieval_mode: Literal["hybrid"] = "hybrid"
     card_chunk_top_k: int = Field(default=5, ge=1, le=8)

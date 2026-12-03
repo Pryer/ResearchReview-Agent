@@ -94,10 +94,16 @@ def _card(i):
 def test_focus_recovery_is_delegated_by_main_instead_of_running_before_it(
     monkeypatch, issue_code, expected_searches,
 ):
+    from app.agent.extraction_reuse import extraction_fingerprint
+
     state = _state()
+    card = state['paper_cards'][0]
+    paper = {'paper_id': card['paper_id'], 'title': card['title']}
+    fingerprint = extraction_fingerprint(paper, None, state['topic'], get_settings())
     state.update(
         agent_orchestration_mode='autonomous',
-        paper_details=[{'paper_id': 'p0'}],
+        paper_details=[paper],
+        extraction_cache={fingerprint: card},
         active_quality_recovery={
             'action': 'TARGETED_SEARCH',
             'issues': [{'code': issue_code, 'details': {'missing_focuses': ['重点甲']}}],

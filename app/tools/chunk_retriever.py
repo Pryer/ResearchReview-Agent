@@ -14,7 +14,7 @@ from app.schemas.chunk_schema import ChunkHit, ChunkRetrievalReport
 from app.schemas.retrieval_schema import RetrievalQuery, fingerprint
 from app.services.retrieval_ranking_service import VectorCache, _rerank_cached
 from app.tools.hybrid_retrieval import fuse_rankings, LexicalIndex
-from app.tools.chunk_pdf import section_family
+from app.tools.chunk_pdf import chunk_text_with_continuation, section_family
 from app.schemas.vector_schema import ChunkVectorIndex, IndexCoverage, VectorIntegrityError, VectorStoreUnavailable
 
 
@@ -117,6 +117,8 @@ def retrieve_chunks(paper_id, chunks, *, settings, topic="", should_cancel=None,
         return report
     by_id = {chunk["chunk_id"]: chunk for chunk in chunks}
     texts = [by_id[i]["text"] for i in ids]
+    # WHY: dense embedding 对跨页续接头部补入上页末尾上下文以恢复语义连续性；BM25/重排仍用原始 chunk["text"]。
+    embed_texts = [chunk_text_with_continuation(by_id[i], by_id) for i in ids]
     lexical_index = LexicalIndex(texts)
     query_texts = [f"{text}\n研究主题：{topic[:500]}" for text in FIELD_RETRIEVAL_QUERIES.values()]
     dense = [[] for _ in query_texts]
@@ -131,11 +133,12 @@ def retrieve_chunks(paper_id, chunks, *, settings, topic="", should_cancel=None,
             spec, snapshot, revision, report.index_coverage = ensure_chunk_index(
                 paper_id, parsed_text, chunks, [by_id[i] for i in ids], store=store, settings=settings,
                 embed=lambda batch: _embed(batch, "document", client, settings, should_cancel),
-                check=lambda: _check(should_cancel))
+                check=lambda: _check(should_cancel),
+                embed_texts=dict(zip(ids, embed_texts)))
             report.backend = "pgvector_exact"
             index: ChunkVectorIndex = PersistentChunkIndex(store,spec,snapshot,revision,ids)
         else:
-            vectors = _embed(texts, "document", client, settings, should_cancel)
+            vectors = _embed(embed_texts, "document", client, settings, should_cancel)
             index = DenseChunkIndex(vectors)
         query_vectors = _embed(query_texts, "query", client, settings, should_cancel)
         for position, query in enumerate(query_vectors):

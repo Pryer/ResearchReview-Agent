@@ -24,14 +24,15 @@ class PersistentChunkIndex:
         return [(self.positions[chunk_id], score) for chunk_id, score in hits]
 
 
-def ensure_chunk_index(paper_id, parsed, all_chunks, selected_chunks, *, store, settings, embed, check):
+def ensure_chunk_index(paper_id, parsed, all_chunks, selected_chunks, *, store, settings, embed, check,
+                       embed_texts=None):
     if not str(paper_id).strip():
         raise VectorIntegrityError("缺少论文身份，不能建立持久化快照")
     validate_chunk_sources(paper_id, all_chunks, parsed)
     source_hash = source_fingerprint(parsed)
     spec = IndexSpec(
         tenant=settings.card_vector_tenant, paper_id=paper_id, source_hash=source_hash,
-        processing_profile=processing_profile(parsed, selected_chunks, settings),
+        processing_profile=processing_profile(parsed, selected_chunks, settings, embed_texts=embed_texts),
         embedding_profile=embedding_profile(settings), dimension=settings.retrieval_embedding_dimension,
         expected_count=len(selected_chunks), total_count=sum(not chunk["excluded"] for chunk in all_chunks),
     )
@@ -46,7 +47,7 @@ def ensure_chunk_index(paper_id, parsed, all_chunks, selected_chunks, *, store, 
                 check()
                 store.renew(spec, ticket)
                 batch = selected_chunks[start:start + size]
-                vectors = embed([chunk["text"] for chunk in batch])
+                vectors = embed([(embed_texts or {}).get(chunk["chunk_id"], chunk["text"]) for chunk in batch])
                 check()
                 store.write(spec, ticket, batch, vectors, start_order=start)
             check()

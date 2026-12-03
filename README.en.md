@@ -33,7 +33,7 @@ Refine the scope through conversation, edit the paper collection, and continue y
 
 - **Find papers across sources** — Search arXiv, Semantic Scholar, OpenAlex, and Crossref; deduplicate results and verify metadata.
 - **Retrieve at two levels** — Rank papers, then retrieve field-specific evidence from their text using BM25, dense retrieval, RRF, and reranking.
-- **Turn papers into evidence** — Parse PDFs and extract research questions, methods, data, findings, and limitations with page and source-text locations. PyMuPDF extracts text page by page; matched papers are indexed or reused on demand before field-level retrieval and evidence-card extraction.
+- **Turn papers into evidence** — Use PyMuPDF to parse PDFs page by page, identify sections, then split each page-section span into chunks of up to 512 tokens with 15% target overlap by default. Field-level retrieval supports extraction of research questions, methods, data, findings, and limitations with page numbers and exact source offsets. Previous-page context can help interpret a continuation while quotes are checked against the current page. See [full-text extraction](docs/reference/full-text-extraction.md).
 - **Coordinate specialist agents** — Main plans the research; Search, Analysis, Writing, and Check handle retrieval, evidence analysis, drafting, and verification, then use feedback to guide the next step.
 - **Trace claims and citations** — Link draft claims to evidence and check citation identity, semantic support, numbers, and research constraints.
 - **Continue and revise research** — Clarify the scope, exclude papers, resume from checkpoints, and regenerate using existing work.
@@ -175,7 +175,7 @@ In 12 controlled verification cases, all 8 citation/numeric faults were detected
 
 | Validation on 2026-11-18 | Observed result at the time |
 | --- | --- |
-| Full regression in `rragent` | **2,769 tests passed**, including native pgvector integration |
+| Full `rragent` regression at the v2 release | **2,769 tests passed**, including native pgvector integration |
 | Live exact-title lookup over HTTP | The background job completed and exported an execution report |
 | Draft-first review | One run delivered an editable `partial` draft with five references |
 | Strict research-status review | Structure checks passed, followed by revision, independent checking, and claim rebuilding. Two unreferenced synthesis claims blocked formal delivery |

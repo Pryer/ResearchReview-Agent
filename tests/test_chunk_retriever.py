@@ -187,3 +187,159 @@ def test_hierarchical_extraction_uses_late_evidence_and_preserves_gates(monkeypa
 def test_report_roundtrip(settings):
     report = retrieve_chunks("p", chunks(TARGET), settings=settings, embedding_client=Encoder())
     assert ChunkRetrievalReport.model_validate_json(report.model_dump_json()) == report
+
+
+def test_continuation_embedding_includes_prev_tail_without_changing_bm25(settings, monkeypatch):
+    settings.card_chunk_top_k = 2
+    monkeypatch.setitem(
+        __import__("app.tools.chunk_retriever", fromlist=["FIELD_RETRIEVAL_QUERIES"]).FIELD_RETRIEVAL_QUERIES,
+        "limitations",
+        "UNIQUEPREVTAILTOKEN",
+    )
+    prev_text = "Methods\n" + ("Filler preamble text. " * 20) + "UNIQUEPREVTAILTOKEN ends page one."
+    cont_text = "Page two continues the discussion of dual encoder results."
+    diff_section_text = "Results\n" + TARGET
+    source = chunks(prev_text, cont_text, diff_section_text)
+
+    class CaptureEncoder(Encoder):
+        def embed(self, texts, *, text_type, **kwargs):
+            self.calls.append((text_type, list(texts)))
+            return [
+                [0.0, 1.0] if text_type == "query" or "UNIQUEPREVTAILTOKEN" in text else [1.0, 0.0]
+                for text in texts
+            ]
+
+    encoder = CaptureEncoder()
+    report = retrieve_chunks("p", source, settings=settings, embedding_client=encoder)
+
+    doc_calls = [texts for kind, texts in encoder.calls if kind == "document"]
+    assert len(doc_calls) == 1
+    embedded_by_order = doc_calls[0]
+    by_id = {c["chunk_id"]: c for c in source}
+    pos_by_id = {cid: idx for idx, cid in enumerate(report.indexed_chunk_ids)}
+
+    # 页1首块与跨章节块保持原文
+    assert embedded_by_order[pos_by_id[0]] == by_id[0]["text"]
+    assert embedded_by_order[pos_by_id[2]] == by_id[2]["text"]
+    # 页2续接头部拼接了上页末尾 300 字符上下文
+    assert embedded_by_order[pos_by_id[1]] == f"……(接上页末尾)\n{by_id[0]['text'][-300:]}\n{by_id[1]['text']}"
+
+    # BM25 仍然只基于原始 chunk["text"]，不会因为拼接了上文而命中 UNIQUEPREVTAILTOKEN；dense 则可召回 chunk 1
+    lim_hits = {h.chunk_id: h for h in report.field_hits["limitations"]}
+    assert lim_hits[0].bm25 is not None
+    assert lim_hits[1].bm25 is None
+    assert lim_hits[1].cosine == pytest.approx(1.0)
+
+
+def test_continuation_embedding_cache_fingerprint_invalidates_when_prev_tail_changes(settings):
+    source = chunks("Methods\nInitial tail text on page one.", "Continuation text on page two.")
+    encoder = Encoder()
+    retrieve_chunks("p", source, settings=settings, embedding_client=encoder)
+    assert len(encoder.calls) == 2
+
+    encoder.calls.clear()
+    retrieve_chunks("p", source, settings=settings, embedding_client=encoder)
+    assert not encoder.calls
+
+    # 仅修改上一页尾部的文本，下一页续接头部 chunk["text"] 不变，其缓存 fingerprint 也应失效并重算
+    source[0]["text"] = "Methods\nUpdated tail text on page one."
+    retrieve_chunks("p", source, settings=settings, embedding_client=encoder)
+    doc_calls = [texts for kind, texts in encoder.calls if kind == "document"]
+    assert len(doc_calls) == 1
+    assert len(doc_calls[0]) == 2
+    assert any("Updated tail text on page one." in text and "Continuation text on page two." in text for text in doc_calls[0])
+
+
+def test_persistent_backend_rebuilds_raw_snapshot_for_continuation_context(settings, monkeypatch):
+    from app.schemas.retrieval_schema import fingerprint
+
+    settings.card_vector_backend = "pgvector"
+    pages = [
+        {"page": 1, "text": "Methods\nTAIL_MARKER ends page one."},
+        {"page": 2, "text": "Continuation text on page two."},
+    ]
+    parsed = {"pages": pages, "full_text": "\n".join(p["text"] for p in pages)}
+    source = chunk_pdf(parsed, paper_id="p")
+
+    class MemoryVectorStore:
+        def __init__(self):
+            self.rows = {}
+            self.snapshot_by_key = {}
+            self.active = None
+            self.claims = []
+
+        def register_source(self, tenant, paper_id, source_hash, expected_revision=None):
+            return 1
+
+        def claim(self, spec, revision):
+            key = (spec.tenant, spec.paper_id, revision, spec.processing_profile, spec.embedding_profile)
+            snapshot = self.snapshot_by_key.setdefault(key, f"snap-{len(self.snapshot_by_key)}")
+            ticket = None if snapshot == self.active else snapshot
+            if ticket is not None:
+                self.rows[snapshot] = []
+            self.claims.append(ticket)
+            return snapshot, ticket
+
+        def renew(self, spec, ticket):
+            pass
+
+        def write(self, spec, ticket, batch, vectors, start_order=0):
+            for offset, (chunk, vector) in enumerate(zip(batch, vectors)):
+                self.rows[ticket].append({
+                    "chunk_id": chunk["chunk_id"],
+                    "chunk_order": start_order + offset,
+                    "text": chunk["text"],
+                    "content_hash": fingerprint(chunk["text"]),
+                    "page": chunk["page"],
+                    "section": chunk["section"],
+                    "offset_basis": chunk["offset_basis"],
+                    "start_offset": chunk["char_start"],
+                    "end_offset": chunk["char_end"],
+                    "vector": vector,
+                })
+
+        def activate(self, spec, ticket):
+            self.active = ticket
+
+        def load(self, spec, snapshot, revision):
+            assert self.active == snapshot
+            return self.rows[snapshot]
+
+        def search(self, spec, snapshot, revision, query, limit):
+            return [(row["chunk_id"], 1.0) for row in self.load(spec, snapshot, revision)[:limit]]
+
+    encoder = Encoder()
+    store = MemoryVectorStore()
+
+    def retrieve():
+        return retrieve_chunks("p", source, settings=settings, parsed_text=parsed,
+                               embedding_client=encoder, vector_store=store)
+
+    raw_texts = [chunk["text"] for chunk in source]
+    with monkeypatch.context() as patch:
+        patch.setattr("app.tools.chunk_retriever.chunk_text_with_continuation",
+                      lambda chunk, _by_id: chunk["text"])
+        old = retrieve()
+    assert not old.index_coverage.reused
+    assert store.active == store.claims[0] and store.claims[0] is not None
+    assert [texts for kind, texts in encoder.calls if kind == "document"] == [raw_texts]
+
+    encoder.calls.clear()
+    report = retrieve()
+    assert report.backend == "pgvector_exact"
+    assert not report.index_coverage.reused
+    assert store.claims[1] is not None and store.active == store.claims[1]
+    assert report.index_coverage.snapshot_id != old.index_coverage.snapshot_id
+    assert report.index_coverage.source_revision == old.index_coverage.source_revision
+    doc_calls = [texts for kind, texts in encoder.calls if kind == "document"]
+    assert len(doc_calls) == 1
+    assert any("……(接上页末尾)" in text and "TAIL_MARKER" in text for text in doc_calls[0])
+    # 持久化写入的仍必须是原始 chunk["text"]，绝不带拼接前缀
+    rows = sorted(store.rows[store.active], key=lambda row: row["chunk_id"])
+    assert [row["text"] for row in rows] == [chunk["text"] for chunk in source] == raw_texts
+
+    encoder.calls.clear()
+    reused = retrieve()
+    assert reused.index_coverage.reused and store.claims[2] is None
+    assert reused.index_coverage.snapshot_id == report.index_coverage.snapshot_id
+    assert not any(kind == "document" for kind, _ in encoder.calls)

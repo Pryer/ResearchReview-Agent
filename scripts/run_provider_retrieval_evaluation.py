@@ -319,7 +319,7 @@ def main():
                     check_execution()
                     paper_id = "arxiv:" + ".".join(path.stem.split("_")[1:3])
                     parsed = parse_pdf(str(path), paper_id=paper_id)
-                    chunks = chunk_pdf(parsed, paper_id=paper_id, max_chars=settings.card_extraction_chunk_chars)
+                    chunks = chunk_pdf(parsed, paper_id=paper_id, max_tokens=settings.card_extraction_chunk_tokens)
                     report = retrieve_chunks(paper_id, chunks, settings=settings, parsed_text=parsed, topic="Research problem, methodology, results and limitations")
                     chunk_reports.append({"paper_id": paper_id, "source_pdf_sha256": parsed["source_pdf_hash"], "report": report.model_dump(mode="json")})
                     by_id = {chunk["chunk_id"]: chunk for chunk in chunks}

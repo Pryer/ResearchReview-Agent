@@ -26,6 +26,7 @@ feedparser==6.0.11
 
 # ---------- PDF 解析 ----------
 pymupdf==1.24.10
+tiktoken==0.12.0
 
 # ---------- LLM 客户端（OpenAI 兼容格式，可驱动 DeepSeek / Qwen / OpenAI） ----------
 openai==1.47.1

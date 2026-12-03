@@ -1,9 +1,16 @@
-"""有界字符切块；位置始终相对于未重新清洗的页面文本或 full_text。"""
+"""按页和章节做 token 切块，保留页面文本或 full_text 的字符偏移。"""
 
 from __future__ import annotations
 
 import re
 from typing import Any
+
+from app.core.chunk_tokenizer import (
+    DEFAULT_CHUNK_TOKENS,
+    MAX_CHUNK_TOKENS,
+    MIN_CHUNK_TOKENS,
+    token_windows,
+)
 
 
 _HEADING = re.compile(
@@ -15,6 +22,51 @@ _HEADING = re.compile(
     r"摘要|引言|绪论|方法|研究方法|研究设计|模型|实验结果|实验设置|实验|评估|评价|结果分析|结果|讨论|"
     r"结论与展望|总结与展望|结论|局限性|参考文献|附录|补充材料)\s*[:：]?\s*$"
 )
+
+CROSS_PAGE_CONTEXT_TAIL_CHARS = 300
+
+
+def cross_page_continuation_prev(
+    chunk: dict[str, Any],
+    by_id: dict[int, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """判断 chunk 是否为跨页同章节续接头部；若是则返回上一页同章节的末尾 chunk。"""
+    chunk_id = chunk.get("chunk_id")
+    page = chunk.get("page")
+    if type(chunk_id) is not int or type(page) is not int or chunk.get("char_start") != 0:
+        return None
+    prev = by_id.get(chunk_id - 1)
+    if prev is None or type(prev.get("page")) is not int:
+        return None
+    if prev["page"] != page - 1 or prev.get("section") != chunk.get("section"):
+        return None
+    if prev.get("excluded") or chunk.get("excluded"):
+        return None
+    # WHY: 相同的 section family 可能包含不同小节；页首标题是新内容的起点。
+    if _HEADING.match(chunk["text"]):
+        return None
+    return prev
+
+
+def chunk_text_with_continuation(
+    chunk: dict[str, Any],
+    by_id: dict[int, dict[str, Any]],
+    *,
+    tail_chars: int = CROSS_PAGE_CONTEXT_TAIL_CHARS,
+    mark_current_page: bool = False,
+) -> str:
+    """为跨页续接头部拼接上页末尾上下文，仅用于送模或向量化，不改动原始 chunk['text']。"""
+    text = chunk["text"]
+    prev = cross_page_continuation_prev(chunk, by_id)
+    if prev is None or tail_chars <= 0:
+        return text
+    prev_tail = str(prev.get("text") or "")[-tail_chars:]
+    if not prev_tail:
+        return text
+    # WHY: 仅修改送给 LLM / embedding 的临时文本；chunk["text"] 必须保持原文不变以维持引用与位置校验。
+    # WHY: 只给抽取提示词标明可摘录正文的起点，上页尾文可能有多行。
+    current_page_marker = "【当前页正文】\n" if mark_current_page else ""
+    return f"……(接上页末尾)\n{prev_tail}\n{current_page_marker}{text}"
 
 
 def section_family(name):
@@ -50,11 +102,11 @@ def section_headings(text, *, initial_section="full_text"):
     return headings
 
 
-def chunk_pdf(parsed: dict[str, Any], *, max_chars: int = 6000,
-              overlap_chars: int = 400, paper_id: str | None = None) -> list[dict[str, Any]]:
-    """优先页面、章节和段落边界；跨页不拼接，保留可直接回读的坐标。"""
-    if max_chars < 1 or not 0 <= overlap_chars < max_chars:
-        raise ValueError("要求 max_chars > overlap_chars >= 0")
+def chunk_pdf(parsed: dict[str, Any], *, max_tokens: int = DEFAULT_CHUNK_TOKENS,
+              paper_id: str | None = None) -> list[dict[str, Any]]:
+    """逐页识别章节，在每个页内章节段中独立切块。"""
+    if not MIN_CHUNK_TOKENS <= max_tokens <= MAX_CHUNK_TOKENS:
+        raise ValueError(f"max_tokens 必须介于 {MIN_CHUNK_TOKENS} 和 {MAX_CHUNK_TOKENS}")
     pages = parsed.get("pages") or []
     sources = [(item.get("page"), str(item.get("text") or "")) for item in pages]
     if not any(text.strip() for _, text in sources):
@@ -67,25 +119,21 @@ def chunk_pdf(parsed: dict[str, Any], *, max_chars: int = 6000,
         for i, (start, name) in enumerate(boundaries):
             end = boundaries[i + 1][0] if i + 1 < len(boundaries) else len(text)
             section = name
-            cursor = start
-            while cursor < end:
-                stop = min(cursor + max_chars, end)
-                if stop < end:
-                    # WHY: 不重新清洗文本，段落边界调整不能改变来源坐标。
-                    split = text.rfind("\n", cursor + max_chars // 2, stop)
-                    if split >= 0:
-                        stop = split + 1
-                if text[cursor:stop].strip():
-                    trivial = len(text[cursor:stop].strip()) < 2
-                    chunks.append(dict(
-                        paper_id=paper_id or parsed.get("paper_id"),
-                        chunk_id=len(chunks), text=text[cursor:stop], page=page,
-                        section=name, char_start=cursor, char_end=stop,
-                        offset_basis="page" if page is not None else "full_text",
-                        element_type="noise" if trivial else "text",
-                        excluded=trivial or name == "references",
-                    ))
-                if stop == end:
-                    break
-                cursor = max(cursor + 1, stop - overlap_chars)
+            if start == end:
+                continue
+            for left, right in token_windows(text[start:end], max_tokens):
+                cursor, stop = start + left, start + right
+                source_slice = text[cursor:stop]
+                content = source_slice.strip()
+                if not content:
+                    continue
+                trivial = len(content) < 2
+                chunks.append(dict(
+                    paper_id=paper_id or parsed.get("paper_id"),
+                    chunk_id=len(chunks), text=source_slice, page=page,
+                    section=name, char_start=cursor, char_end=stop,
+                    offset_basis="page" if page is not None else "full_text",
+                    element_type="noise" if trivial else "text",
+                    excluded=trivial or name == "references",
+                ))
     return chunks

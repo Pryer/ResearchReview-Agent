@@ -232,10 +232,12 @@ class ResearchConversationService:
         history.append({"role": "user", "content": request.user_query, "type": "checkpoint_resume"})
         state["conversation_history"] = self._retain_history(history)
         from app.agent.graph import _run_autonomous_pipeline
+        from app.agent.evidence_invalidation import prepare_resumed_card_rebuild
         from app.agent.orchestration import normalize_orchestration_mode
 
         normalize_orchestration_mode(editable)
         editable["user_operation_sequence"] = int(editable.get("user_operation_sequence") or 0) + 1
+        prepare_resumed_card_rebuild(editable)
         result = _run_autonomous_pipeline(editable, should_cancel=self.should_cancel,
                                           progress_callback=self.progress_callback)
         return self._persist_or_pause_result(str(request.session_id), session["original_query"], state, result)

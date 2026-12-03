@@ -619,11 +619,36 @@ def test_verification_only_autonomous_entry_rejects_retrieval_and_keeps_writer_i
 
 
 def test_incremental_entry_keeps_pinned_mode_and_evidence(monkeypatch):
+    from app.agent.extraction_reuse import extraction_fingerprint
+    from app.core.config import get_settings
+
     current = state()
-    current.update(paper_details=[{"paper_id": "p1"}], paper_cards=[{"paper_id": "p1"}])
+    paper = {"paper_id": "p1"}
+    card = {**paper, "evidence_spans": [{"evidence_id": "e1", "text": "Source",
+            "source_type": "abstract", "char_start": 0, "char_end": 6}]}
+    key = extraction_fingerprint(paper, None, current.get("topic", ""), get_settings())
+    current.update(paper_details=[paper], paper_cards=[card], extraction_cache={key: card})
     llm = Decisions(("request_clarification", {"question": "补充的研究范围是什么？"}))
     monkeypatch.setattr(graph, "_get_llm", lambda: llm)
     result = graph.continue_research_agent(current)
     assert result["status"] == "needs_clarification"
     assert result["research_state"]["agent_operation_mode"] == "incremental"
     assert result["research_state"]["paper_cards"] == current["paper_cards"]
+
+
+def test_incremental_entry_schedules_unversioned_card_before_reusing_evidence(monkeypatch):
+    current = state()
+    current.update(delivery_mode="strict", paper_details=[{"paper_id": "p1"}],
+                   paper_cards=[{"paper_id": "p1"}], claim_plans=[{"claim_id": "old"}])
+
+    def run(working, **kwargs):
+        assert working["agent_operation_mode"] == "incremental"
+        assert working["paper_cards"] == []
+        assert working["pending_card_rebuild_ids"] == ["p1"]
+        assert working["agent_mandatory_actions"] == [{"action": "extract_paper_cards"}]
+        assert not working.get("claim_plans")
+        return {"research_state": working}
+
+    monkeypatch.setattr(graph, "_run_autonomous_pipeline", run)
+    result = graph.continue_research_agent(current)
+    assert result["research_state"]["pending_card_rebuild_ids"] == ["p1"]

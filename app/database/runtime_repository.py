@@ -267,7 +267,8 @@ class ResearchRuntimeRepository:
             self.event('tool-result:' + call_id, 'tool_finished', {'call_id': call_id, **receipt})
             return True
 
-    def snapshot(self, state, *, task=None, result=None, ledger=None, failed_task=None, legacy_migration=None):
+    def snapshot(self, state, *, task=None, result=None, ledger=None, failed_task=None,
+                 legacy_migration=None, retired_delegation=None):
         """提交检查点、任务结果、资料引用与事件；CAS 失败则全部回滚。"""
         from app.services.research_artifact_service import ResearchArtifactService
         with self.transaction():
@@ -281,6 +282,9 @@ class ResearchRuntimeRepository:
             if legacy_migration is not None:
                 from app.services.legacy_checkpoint_migration import apply_metadata
                 apply_metadata(self, legacy_migration)
+            if retired_delegation is not None:
+                from app.database.delegation_repository import DelegationRepository
+                DelegationRepository(self).finish_in_transaction(retired_delegation)
             if task is not None:
                 changed = self.db.execute(update(Task).where(
                     Task.task_id == task.task_id, Task.session_id == self.session_id,

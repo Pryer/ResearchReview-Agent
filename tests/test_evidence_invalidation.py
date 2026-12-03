@@ -88,12 +88,22 @@ def test_readiness_structured_options_obey_strict_constraints_but_keep_ordinary_
 
 
 def test_pending_rebuild_only_extracts_missing_current_papers(monkeypatch):
+    from app.agent.extraction_reuse import extraction_fingerprint, refresh_card_eligibility
     from app.agent.nodes.extraction import extract_card_node
+    from app.core.config import get_settings
+
     state = evidence_state()
     state["paper_cards"][0]["eligible_deliverables"] = ["research_background"]
+    state["paper_cards"][0]["evidence_spans"] = [
+        {"evidence_id": "e1", "text": "Evidence", "source_type": "abstract",
+         "char_start": 0, "char_end": 8},
+    ]
+    paper = state["paper_details"][0]
+    fingerprint = extraction_fingerprint(paper, None, state["topic"], get_settings())
+    state["extraction_cache"] = {fingerprint: copy.deepcopy(state["paper_cards"][0])}
     state["paper_details"].append({"paper_id": "p2", "title": "new evidence"})
     state["pending_card_rebuild_ids"] = ["p2"]
-    kept = copy.deepcopy(state["paper_cards"][0])
+    kept = refresh_card_eligibility(state["paper_cards"][0], paper)
     calls = []
     def extract(papers, parsed, **kwargs):
         calls.append([p["paper_id"] for p in papers])

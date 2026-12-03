@@ -1439,7 +1439,7 @@ def continue_research_agent(
     should_cancel: Callable[[], bool] | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
 ) -> Dict[str, Any]:
-    """在既有证据池上增量检索并重生成，不重复规划和既有证据抽取。"""
+    """在既有证据池上增量检索并重生成，复用仍匹配当前指纹的证据卡。"""
     if should_cancel and should_cancel():
         raise AgentCancelledError("任务已在执行前取消")
 
@@ -1475,6 +1475,8 @@ def continue_research_agent(
         # WHY: 质量恢复阶梯已决定执行重点补检索；主 Agent 的路线检索动作
         # 不生成重点查询。先履行已选定动作，再交回主 Agent 决策。
         state["agent_mandatory_actions"] = [{"action": "search_and_rank"}]
+    from app.agent.evidence_invalidation import prepare_resumed_card_rebuild
+    prepare_resumed_card_rebuild(state)
     return _run_autonomous_pipeline(
         state,
         should_cancel=should_cancel,

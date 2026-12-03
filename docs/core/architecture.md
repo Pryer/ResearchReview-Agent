@@ -40,6 +40,17 @@ Delegations return structured results to Main; suggestions do not authorize work
 Plans, action results and observation cursors are durable.
 See [context architecture](agent-context-architecture.md).
 
+## PDF evidence pipeline
+
+PyMuPDF extracts the page text. Section headings bound each page-section span, and
+local `cl100k_base` tokenization splits long spans into chunks of up to 512 tokens
+with 15% target overlap by default. Page numbers and character offsets locate
+the source text. For a recognized same-section continuation, extraction and
+dense embedding can see up to 300 characters from the previous page's last chunk.
+BM25, reranking, stored source text, and quote validation use the original chunk.
+The vector snapshot identity includes the actual embedding input.
+See [full-text extraction](../reference/full-text-extraction.md).
+
 ## Durable execution and recovery
 
 The validated deployment uses SQLite for business runtime state and a separate
@@ -57,6 +68,13 @@ completion-proof validation. Unknown formats stop explicitly. Old frozen
 architecture settings upgrade to v2 after full settings validation; constraints,
 delivery mode, models and cumulative spend remain authoritative.
 
+On incremental retrieval or checkpoint resume, matching extraction fingerprints
+and independent source records allow card reuse in either delivery mode. Cards
+with stale or missing fingerprints are queued for extraction when their paper
+details are available. The checkpoint retires affected unfinished delegations and
+invalidates their unpublished results and claim authorizations. Published
+versions and accumulated budgets remain available.
+
 Calls with durable starts but missing receipts become uncertain on takeover.
 Cancellation, ownership loss and CAS conflicts prevent late business commits.
 Binary rollback requires stopping writes and restoring a compatible backup.
@@ -71,7 +89,7 @@ them; a static regression checks that boundary.
 
 API and Streamlit use run_api.py and run_chat_frontend.py. Configuration lives in
 app/core/config.py and .env.example. Restart services after upgrading code.
-The latest `rragent` regression passed 2,769 tests, including native pgvector
+The v2 release `rragent` regression passed 2,769 tests, including native pgvector
 integration. Live runs verified exact-title retrieval through the HTTP Job API
 and produced a partial draft with five references. Formal review quality,
 independent human review and strategy comparisons remain open.
