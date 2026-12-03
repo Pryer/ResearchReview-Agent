@@ -12,12 +12,12 @@ def test_default_sources_exclude_cnki_even_without_local_env(monkeypatch):
     monkeypatch.delenv("CNKI_ENABLED", raising=False)
     settings = Settings(_env_file=None)
     assert settings.search_sources_list == ["arxiv", "semantic_scholar", "openalex", "crossref"]
-    assert settings.cnki_enabled is False
+    assert settings.cnki.enabled is False
 
 
 def test_explicit_cnki_source_cannot_override_disabled_adapter(monkeypatch):
     client = Mock(side_effect=AssertionError("disabled client must not be called"))
-    monkeypatch.setattr(get_settings(), "cnki_enabled", False)
+    monkeypatch.setattr(get_settings().cnki, "enabled", False)
     monkeypatch.setattr("app.tools.search_papers._search_cnki", client)
     open_client = Mock(return_value=[])
     monkeypatch.setattr("app.tools.search_papers._search_openalex", open_client)
@@ -33,7 +33,7 @@ def test_explicit_cnki_source_cannot_override_disabled_adapter(monkeypatch):
 
 def test_direct_cnki_client_and_driver_cannot_bypass_disabled_setting(monkeypatch):
     from app.clients import cnki_client
-    monkeypatch.setattr(cnki_client.settings, "cnki_enabled", False)
+    monkeypatch.setattr(cnki_client.settings.cnki, "enabled", False)
     build = Mock(side_effect=AssertionError("browser must not start"))
     events = []
     original_build = cnki_client.build_driver
@@ -50,7 +50,7 @@ def test_direct_cnki_client_and_driver_cannot_bypass_disabled_setting(monkeypatc
 def test_paper_api_explicit_source_stays_disabled(monkeypatch):
     from app.api.routes_paper import search_papers_api
     from app.schemas.paper_schema import PaperSearchRequest
-    monkeypatch.setattr(get_settings(), "cnki_enabled", False)
+    monkeypatch.setattr(get_settings().cnki, "enabled", False)
     client = Mock(side_effect=AssertionError("API must respect deployment policy"))
     monkeypatch.setattr("app.tools.search_papers._search_cnki", client)
     response = search_papers_api(PaperSearchRequest(query="动作识别", sources=["cnki"]), db=Mock())

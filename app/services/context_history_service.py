@@ -44,14 +44,20 @@ def _load_archive(store, session_id, ref, scope_id, remaining_bytes):
     return payload, remaining_bytes
 
 
-def recall_history(state, trajectory, evidence_id, *, limit=None):
+def recall_history(state, trajectory, evidence_id, *, limit=None, offset=0):
     from app.core.config import get_settings
-    maximum=get_settings().agent_context_recall_limit
+    from app.agent.recovery.quality_feedback import CHECK_REPORT_REF_PREFIX
+
+    settings = get_settings()
+    maximum=settings.agent_context_recall_limit
     limit=maximum if limit is None else min(maximum,max(1,int(limit)))
     from app.services.research_execution_service import artifact_store
     store = artifact_store()
     if store is None or not state.get("session_id"):
         raise ValueError("context history requires a session artifact store")
+    if evidence_id.startswith(CHECK_REPORT_REF_PREFIX):
+        return _recall_check_blocking_claims(state, trajectory, evidence_id, offset, limit,
+                                            max(512, settings.agent_context_tool_result_chars // 2))
     if evidence_id.startswith('state://writer-candidate/'):
         from app.services.writer_support import read_candidate
         role = trajectory.namespace or 'main'
@@ -127,11 +133,32 @@ def recall_history(state, trajectory, evidence_id, *, limit=None):
             break
     result = {"evidence_id": evidence_id, "matches": matches, "search_complete": not records and not queue}
     # 结果大小独立有界；未扫描完不得把“未找到”解释为不存在证据。
-    from app.core.config import get_settings
-    max_chars = max(512, get_settings().agent_context_tool_result_chars // 2)
+    max_chars = max(512, settings.agent_context_tool_result_chars // 2)
     while len(json.dumps(result, ensure_ascii=False)) > max_chars and result["matches"]:
         result["matches"].pop()
         result["search_complete"] = False
     return {"status": "completed", "outcome": "no_change", "history": result,
             "findings": [f"找到 {len(result['matches'])} 条历史观察；完整扫描={result['search_complete']}"],
             "evidence_refs": []}
+
+
+def _recall_check_blocking_claims(state, trajectory, report_ref, offset, limit, max_chars):
+    from app.agent.checking import check_is_current
+    from app.agent.recovery.quality_feedback import CHECK_REPORT_REF_PREFIX, blocking_claim_page
+    from app.agent.react_context import ContextBudgetExceeded, encode
+
+    report = state.get("check_report") or {}
+    report_id = report.get("report_id")
+    check_execution()
+    # WHY: 分页令牌只定位当前会话、当前稿件的报告；旧报告或其他角色不能借此读证据。
+    if (trajectory.namespace not in {None, "main"} or state.get("pending_result_validation")
+            or not report_id or report_ref != CHECK_REPORT_REF_PREFIX + report_id or not check_is_current(state)):
+        return {"status": "failed", "outcome": "blocked", "error": "current_check_report_unavailable"}
+    page = blocking_claim_page(state, report, offset=offset, limit=limit)
+    while len(page["claims"]) > 1 and len(encode(page)) > max_chars:
+        page["claims"].pop()
+        page["next_offset"] = offset + len(page["claims"])
+    if len(encode(page)) > max_chars:
+        raise ContextBudgetExceeded("check_blocking_claim_recall_exceeds_budget")
+    return {"status": "completed", "outcome": "no_change", "history": page,
+            "findings": [f"回查当前 Check 的 {len(page['claims'])} 条阻断主张"]}

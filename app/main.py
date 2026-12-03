@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 
 from app.api.routes_library import router as library_router
 from app.api.routes_paper import router as paper_router
@@ -74,8 +75,12 @@ def create_app() -> FastAPI:
         version="0.1.0",
         description="面向多学科研究主题的检索、证据结构化与可验证综述智能体",
         lifespan=lifespan,
-        docs_url="/docs",
-        redoc_url="/redoc",
+        # WHY: 关闭 FastAPI 内置的未受保护 /docs /redoc /openapi.json；下方用与
+        # /metrics 一致的 require_api_key 依赖重新挂载同名路由，本地未配置
+        # APP_API_KEY 时行为不变，非回环部署配置了 Key 后才会真正生效保护。
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
     )
 
     # ---------- CORS ----------
@@ -106,6 +111,19 @@ def create_app() -> FastAPI:
     @app.get("/health", tags=["系统"])
     async def health_check():
         return APIResponse.ok({"status": "healthy", "app": settings.app_name})
+
+    # ---------- API 文档（与 /metrics 同样的可选 API Key 保护）----------
+    @app.get("/openapi.json", include_in_schema=False, dependencies=[Depends(require_api_key)])
+    async def protected_openapi_schema():
+        return app.openapi()
+
+    @app.get("/docs", include_in_schema=False, dependencies=[Depends(require_api_key)])
+    async def protected_swagger_ui():
+        return get_swagger_ui_html(openapi_url="/openapi.json", title=f"{settings.app_name} - Swagger UI")
+
+    @app.get("/redoc", include_in_schema=False, dependencies=[Depends(require_api_key)])
+    async def protected_redoc_ui():
+        return get_redoc_html(openapi_url="/openapi.json", title=f"{settings.app_name} - ReDoc")
 
     # ---------- 性能指标（P2-3）----------
     # 注意：与 /health 一致，当前未加鉴权。若部署到公网环境，建议加上

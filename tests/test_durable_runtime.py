@@ -133,6 +133,85 @@ def result(t):
         status=AgentTaskStatus.COMPLETED, input_state_fingerprint="fp")
 
 
+def test_controller_begin_task_failure_bypasses_terminal_handlers(db, monkeypatch):
+    current = state()
+    current["research_plan"]["task_graph"] = [{"operation": "search", "status": "pending"}]
+    failure = RuntimeConflict("begin_task failed")
+    calls = []
+
+    with budget_scope(current):
+        ledger = current["agent_execution_budget"]
+        with durable_scope(db, "s", current, ledger) as runtime:
+            def reject_begin(task, task_ledger, *, resource_state):
+                calls.append(task.task_id)
+                assert task_ledger is ledger
+                assert resource_state is current
+                assert ledger["actions_reserved"] == 1
+                raise failure
+
+            monkeypatch.setattr(runtime, "begin_task", reject_begin)
+            monkeypatch.setattr(runtime, "fail_task", lambda *a, **k: pytest.fail("settled an unstarted task"))
+            with pytest.raises(RuntimeConflict) as caught:
+                AgentController().execute(
+                    role=AgentRole.SEARCH, operation="search_and_rank", objective="search",
+                    state=current, handler=lambda working: pytest.fail("ran an unstarted task"),
+                )
+
+            assert caught.value is failure
+            assert len(calls) == 1
+            assert ledger["actions_committed"] == 0
+            assert db.get(ResearchTaskModel, calls[0]) is None
+            assert current["research_plan"]["task_graph"][0]["status"] == "running"
+            assert "agent_execution_status" not in current
+            assert "agent_task_results" not in current
+
+
+def test_controller_stale_merge_settles_with_bound_result_and_returns_it(db, monkeypatch):
+    current = state()
+    current["research_plan"]["task_graph"] = [{"operation": "search", "status": "pending"}]
+    settlements = []
+
+    def change_source_after_execution_started(working):
+        working["candidate_papers"] = [{"paper_id": "stale-candidate"}]
+        current["required_reference_count"] = 99
+        current["max_papers_explicit"] = True
+
+    with budget_scope(current):
+        ledger = current["agent_execution_budget"]
+        with durable_scope(db, "s", current, ledger) as runtime:
+            fail_task = runtime.fail_task
+
+            def record_stale(task_id, terminal, task_ledger, *, result):
+                assert task_ledger is ledger
+                assert current["agent_execution_status"] == "running"
+                assert current["research_plan"]["task_graph"][0]["status"] == "running"
+                assert "agent_task_results" not in current
+                settlements.append((task_id, terminal, result))
+                return fail_task(task_id, terminal, task_ledger, result=result)
+
+            monkeypatch.setattr(runtime, "fail_task", record_stale)
+            result = AgentController().execute(
+                role=AgentRole.SEARCH, operation="search_and_rank", objective="search",
+                state=current, handler=change_source_after_execution_started,
+            )
+            raw = result.model_dump(mode="json")
+            assert result.status == AgentTaskStatus.STALE
+            assert result.error == "source_state_changed_before_commit"
+            assert settlements == [(result.task_id, "stale", raw)]
+            assert current["agent_execution_status"] == "stale"
+            assert current["research_plan"]["task_graph"][0]["status"] == "invalidated"
+            assert current["agent_task_results"] == [raw]
+            assert "candidate_papers" not in current
+            assert current["required_reference_count"] == 99
+            assert ledger["actions_reserved"] == 1
+            assert ledger["actions_committed"] == 0
+
+    with Session(db.bind) as reopened:
+        task_row = reopened.get(ResearchTaskModel, result.task_id)
+        assert task_row.status == "stale"
+        assert json.loads(task_row.result_json) == raw
+
+
 def test_two_workers_cannot_acquire_same_live_session(db):
     a = ResearchRuntimeRepository(db, "s")
     a.acquire({}, {})

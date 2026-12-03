@@ -424,6 +424,9 @@ def test_incremental_search_queries_only_new_year_window_and_merges_candidates(m
 
 
 def test_incremental_detail_and_card_steps_reuse_existing_work(monkeypatch):
+    from app.agent.extraction_reuse import extraction_fingerprint
+    from app.core.config import get_settings
+
     old = _paper(paper_id="old", title="Classroom Behavior Analysis", year=2025)
     new = _paper(paper_id="new", title="Classroom Behavior Sequence Analysis", year=2022)
     fetched = []
@@ -465,8 +468,17 @@ def test_incremental_detail_and_card_steps_reuse_existing_work(monkeypatch):
     new = admitted_paper(state, **new)
     state["ranked_papers"] = [old, new]
     state["paper_details"] = [old]
-    state["paper_cards"] = [{**state["paper_cards"][0], "relation_type": "direct",
-                             "eligible_deliverables": old["_eligible_deliverables"]}]
+    source = old["abstract"]
+    cached_card = {
+        **state["paper_cards"][0],
+        "relation_type": "direct",
+        "eligible_deliverables": old["_eligible_deliverables"],
+        "evidence_spans": [{"evidence_id": "old:e1", "source_type": "abstract",
+                            "text": source, "char_start": 0, "char_end": len(source)}],
+    }
+    state["paper_cards"] = [cached_card]
+    fingerprint = extraction_fingerprint(old, None, state["topic"], get_settings())
+    state["extraction_cache"] = {fingerprint: cached_card}
     fetch_detail_node(state)
     extract_card_node(state, llm=None)
 
@@ -532,6 +544,29 @@ def test_standalone_search_returns_paper_list(monkeypatch):
     assert "final_answer" in step_names
     assert result["intent"] == "search_papers"
     assert result["references"] == []
+
+
+@pytest.mark.parametrize("has_results", [True, False])
+def test_standalone_search_final_answer_failure_is_public_safe(monkeypatch, has_results):
+    internal_error = "INTERNAL_FINAL_ANSWER_ERROR"
+
+    def fail_assembly(_state):
+        raise ValueError(internal_error)
+
+    monkeypatch.setattr(
+        "app.tools.search_papers.search_papers",
+        lambda **kwargs: [_paper(paper_id="p-search-1")] if has_results else [],
+    )
+    monkeypatch.setattr("app.agent.graph._get_llm", lambda: WorkflowLLM("search_and_rank", "request_finish"))
+    monkeypatch.setattr("app.agent.nodes.synthesis.final_answer._assemble_answer", fail_assembly)
+
+    result = run_research_agent("帮我找几篇关于目标检测的论文", current_year=2026)
+
+    assert result["status"] == result["execution_status"] == "failed"
+    assert result["body"] == ""
+    assert result["errors"][-1]["code"] == "final_answer_failed"
+    assert "生成结果时发生内部错误" in result["answer"]
+    assert internal_error not in str(result)
 
 
 def test_search_refines_keywords_after_low_recall(monkeypatch):
@@ -990,7 +1025,7 @@ def test_search_node_keeps_chinese_keyword_when_first_keyword_is_english(monkeyp
 def test_search_node_calls_cnki_once_with_pure_chinese_core_query(monkeypatch):
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), "default_search_sources", "arxiv,semantic_scholar,openalex,crossref,cnki")
-    monkeypatch.setattr(get_settings(), "cnki_enabled", True)
+    monkeypatch.setattr(get_settings().cnki, "enabled", True)
     from app.agent.nodes import search_node
 
     calls: list[tuple[str, list[str]]] = []
@@ -1027,7 +1062,7 @@ def test_search_node_upgrades_cnki_with_topic_anchor_keyword(monkeypatch):
     """同一批内含主题核心词的锚点词应独占 CNKI 检索位。"""
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), "default_search_sources", "arxiv,semantic_scholar,openalex,crossref,cnki")
-    monkeypatch.setattr(get_settings(), "cnki_enabled", True)
+    monkeypatch.setattr(get_settings().cnki, "enabled", True)
     from app.agent.nodes import search_node
 
     calls: list[tuple[str, list[str]]] = []
@@ -1061,7 +1096,7 @@ def test_search_node_cnki_anchor_upgrade_works_across_rounds(monkeypatch):
     """锚点词出现在后续 refine 轮次时，仍应允许一次 CNKI 升级检索。"""
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), "default_search_sources", "arxiv,semantic_scholar,openalex,crossref,cnki")
-    monkeypatch.setattr(get_settings(), "cnki_enabled", True)
+    monkeypatch.setattr(get_settings().cnki, "enabled", True)
     from app.agent.nodes import search_node
 
     calls: list[tuple[str, list[str]]] = []
@@ -1252,7 +1287,7 @@ def test_search_node_keeps_wide_classroom_behavior_log_query_and_routes_cnki(mon
     """课堂行为日志场景：主题召回不被范围精确词降级，宽查询仍保留。"""
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), "default_search_sources", "arxiv,semantic_scholar,openalex,crossref,cnki")
-    monkeypatch.setattr(get_settings(), "cnki_enabled", True)
+    monkeypatch.setattr(get_settings().cnki, "enabled", True)
     from app.agent.nodes import search_node
 
     calls: list[tuple[str, list[str]]] = []

@@ -13,39 +13,41 @@
 from __future__ import annotations
 
 import re
-import copy
-
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional
 
+from app.agent.action_handlers import ActionHandlerContext, build_action_handlers
+from app.agent.action_handlers.finish import evaluate_finish_condition
 from app.agent.orchestration import normalize_orchestration_mode, normalize_retrieval_profile
 from app.agent.execution import AgentCancelledError
 from app.agent.execution_budget import research_budget
 from app.agent.execution import checkpoint as _checkpoint
 from app.agent.execution import get_llm as _get_llm
+# WHY: 动作处理器在调用时从 graph 读取节点，保留现有运行时替换入口。
 from app.agent.nodes import (
     append_step,
     citation_check_node,
     claim_evidence_gate_node,
-    claim_plan_node,
-    cluster_node,
-    download_pdf_node,
-    fetch_detail_node,
+    claim_plan_node as claim_plan_node,
+    cluster_node as cluster_node,
+    download_pdf_node as download_pdf_node,
+    fetch_detail_node as fetch_detail_node,
     final_answer_node,
-    extract_card_node,
+    extract_card_node as extract_card_node,
     generate_deliverables_node,
-    global_evidence_gate_node,
-    parse_pdf_node,
-    search_node,
-    rank_node,
+    global_evidence_gate_node as global_evidence_gate_node,
+    parse_pdf_node as parse_pdf_node,
+    search_node as search_node,
+    rank_node as rank_node,
     plan_node,
-    validate_routes_node,
+    validate_routes_node as validate_routes_node,
     verify_claims_node,
 )
 from app.agent.recovery.recovery_loop import run_route_evidence_recovery as _run_route_evidence_recovery
 from app.agent.retrieval_loop import (
     search_rank_with_refinement as _search_rank_with_refinement,
 )
-from app.agent.router import should_parse_pdf
+from app.agent.router import should_parse_pdf as should_parse_pdf
 from app.agent.state import ResearchAgentState
 from app.core.config import get_settings
 from app.core.logger import get_logger
@@ -118,326 +120,18 @@ def build_research_actions(
         "paper_details", "paper_cards", "claim_plans", "validated_routes",
     )}) if local_verification else None
 
-    def _search(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        _search_rank_with_refinement(
-            current,
-            llm=_role_llm(llm, "search"),
-            should_cancel=should_cancel,
-            progress_callback=progress_callback,
-            total_steps=max(1, int(settings.agent_main_max_rounds)),
-        )
-
-    def _targeted_search(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        from app.agent.recovery.delegation_recovery import search_once
-        from app.agent.recovery.evidence_recovery import targeted_search_kind
-        from app.agent.recovery.metadata_recovery import search_metadata_round
-
-        if targeted_search_kind(current) == "metadata":
-            search_metadata_round(current, search=lambda value: _search(value, {}))
-            return
-        if _arguments.get("queries"):
-            current["recovery_decision"]={**(current.get("recovery_decision") or {}),
-                "queries":list(_arguments["queries"]),"gap_ids":list(_arguments.get("gap_ids") or []),
-                "reason":str(_arguments.get("purpose") or (current.get("recovery_decision") or {}).get("reason") or "定向补证")}
-        citation_repair = targeted_search_kind(current) == "citation"
-        # WHY: 引用缺口仍复用检索角色的互补查询精化，不能退化为重复上一批关键词。
-        search_once(current,
-            search=(lambda value, **kwargs: _search(value, {})) if citation_repair else search_node,
-            rank=(lambda value: None) if citation_repair else (lambda value: rank_node(value, llm=_role_llm(llm, "search"))),
-            should_cancel=should_cancel)
-
-    def _diagnose(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        from app.agent.nodes import diagnose_evidence_gaps_node, recovery_controller_node
-        from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
-
-        diagnostic_llm = (
-            None if "candidate_routes" in current and route_recovery_stop_reason(current)
-            else _role_llm(llm, "analysis")
-        )
-        diagnose_evidence_gaps_node(current, llm=diagnostic_llm)
-        recovery_controller_node(current)
-        if "candidate_routes" in current and current.get("recovery_decision"):
-            from app.agent.recovery.recovery_loop import _record_route_evidence_deficits
-
-            current["evidence_recovery_status"] = current["recovery_decision"]["status"]
-            _record_route_evidence_deficits(current)
-        from app.agent.recovery.quality_feedback import diagnose_quality_recovery
-        diagnose_quality_recovery(current)
-
-    def _revise_scope(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        from app.agent.nodes import scope_revision_node
-        from app.agent.recovery.recovery_loop import refresh_recovery_queries_from_framework
-        from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
-        from app.agent.recovery.generation_recovery import recovery_action_count
-        from app.agent.execution_budget import consume
-        if (route_recovery_stop_reason(current)
-                or int(current.get("scope_revision_count") or 0) >= settings.evidence_recovery_max_scope_revisions
-                or (current.get("recovery_decision") or {}).get("action") != "SCOPE_REVISION"):
-            raise ValueError("scope revision is not authorized")
-        consume("recovery")
-        current["recovery_action_count"] = recovery_action_count(current) + 1
-        scope_revision_node(current, llm=_role_llm(llm, "analysis"))
-        if not current.get("scope_revision_failed"):
-            refresh_recovery_queries_from_framework(current)
-            current.pop("recovery_decision", None)
-
-    def _fetch(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        pending = current.get("pending_evidence_recovery") or {}
-        if pending.get("refresh_paper_ids"):
-            from app.agent.recovery.prewriting_recovery import charge_prewriting_recovery
-
-            charge_prewriting_recovery(current)
-            current["incremental_retrieval"] = True
-        fetch_detail_node(current, should_cancel=should_cancel, **(
-            {"llm": _role_llm(llm, "search")} if (current.get("retrieval_profile") or {}).get("mode") == "hybrid" else {}
-        ))
-        from app.agent.recovery.metadata_recovery import record_metadata_fetch
-
-        record_metadata_fetch(current)
-        pending = current.get("pending_evidence_recovery") or {}
-        if pending.get("kind") in {"route", "prewriting"}:
-            pending["metadata_checked"] = True
-        if settings.enable_pdf_pipeline:
-            download_pdf_node(current, should_cancel=should_cancel)
-            if should_parse_pdf(current):
-                parse_pdf_node(current, should_cancel=should_cancel)
-
-    def _extract(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        card_llm = _role_llm(llm, "analysis")
-        extract_card_node(current, llm=card_llm, should_cancel=should_cancel)
-        pending = current.get("pending_evidence_recovery") or {}
-        if pending.get("kind") in {"route", "prewriting"}:
-            pending["cards_extracted"] = True
-
-    def _validate_routes(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        validate_routes_node(current, llm=_role_llm(llm, "analysis"))
-        evidence_first = "candidate_routes" in current
-        if not evidence_first and not any(route.get("paper_ids") for route in (current.get("validated_routes") or [])):
-            # WHY: 恢复动作可能强制先重验路线；没有可写路线时，仍须在同一
-            # 授权动作内建立证据驱动的回退分类，随后才能重建主张授权。
-            cluster_node(
-                current,
-                llm=_role_llm(llm, "analysis") if settings.enable_llm_clustering else None,
-            )
-        from app.agent.recovery.delegation_recovery import settle_after_analysis
-        if (current.get("pending_evidence_recovery") or {}).get("kind") != "prewriting":
-            settle_after_analysis(current)
-        if evidence_first:
-            # WHY: 新证据一轮结算后，恢复决策必须基于新报告和已执行查询重算。
-            current.pop("recovery_decision", None)
-
-    def _cluster(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        from app.agent.candidate_routes import build_candidate_routes, uses_candidate_routes
-
-        if "candidate_routes" in current:
-            return
-        cluster_node(
-            current,
-            llm=_role_llm(llm, "analysis") if settings.enable_llm_clustering else None,
-        )
-        if uses_candidate_routes(current):
-            current["candidate_taxonomy"] = current.get("dynamic_taxonomy") or {}
-            current["candidate_routes"] = build_candidate_routes(current)
-            current.pop("route_validation_report", None)
-            current.pop("evidence_gap_report", None)
-            current.pop("recovery_decision", None)
-
-    def _claims(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        from app.agent.recovery.prewriting_recovery import charge_prewriting_recovery, settle_prewriting_analysis
-
-        pending = current.get("pending_evidence_recovery") or {}
-        if pending.get("kind") == "prewriting" and pending.get("no_new_materials"):
-            settle_prewriting_analysis(current)
-            return
-        refill = (current.get("prewriting_recovery") or {}).get("phase") == "refill"
-        if refill:
-            charge_prewriting_recovery(current)
-            claim_evidence_gate_node(current, llm=_role_llm(llm, "analysis"), refill_only=True)
-        else:
-            claim_plan_node(current, llm=_role_llm(llm, "analysis"))
-            _run_claim_evidence_gate(current)
-        from app.agent.delivery import supplement_draft_plans
-        supplement_draft_plans(current)
-        if current.get("paper_details") and settings.enable_global_evidence_gate:
-            global_evidence_gate_node(current)
-        if (current.get("pending_evidence_recovery") or {}).get("kind") == "quality":
-            from app.agent.recovery.delegation_recovery import settle_after_analysis
-            settle_after_analysis(current)
-        settle_prewriting_analysis(current)
-
-    def _write(current: ResearchAgentState, arguments: dict[str, Any]) -> None:
-        from app.agent.recovery.generation_recovery import input_fingerprint
-        if arguments.get("section_ids"):
-            from app.agent.recovery.generation_recovery import resolve_rewrite_sections
-            arguments = {**arguments, "section_ids": resolve_rewrite_sections(current, arguments["section_ids"])}
-        previous = copy.deepcopy(current)
-        # WHY: 保留版本比较到独立分析结束；快照只能由服务加载，不进入模型上下文。
-        if previous.get("review") and not current.get("pending_generation_previous"):
-            current["pending_generation_previous"] = {
-                "products": _snapshot_generation_products(previous),
-                "operation": "rewrite_sections" if arguments.get("section_ids") else "generate_deliverables",
-                "input_fingerprint": input_fingerprint(previous),
-            }
-        current.pop("citation_source_text", None)
-        current.pop("citation_rendered_text", None)
-        # WHY: 清除上轮就绪/隔离诊断再写；已有草稿仅用于验证后质量比较。
-        for key in ("generation_readiness", "deliverable_readiness", "generation_blocked", "generation_quality",
-                    "writer_section_diagnostics", "writer_diagnostics", "quarantined_draft"):
-            current.pop(key, None)
-        if arguments.get("section_ids"):
-            current["target_section_ids"] = list(arguments["section_ids"])
-        current.pop("quality_gate", None)
-        current["writer_attempt_issues"] = []
-        _generate_deliverables_or_block(current, should_cancel=should_cancel, llm=_role_llm(llm, 'writing'))
-        from app.services.writer_support import substantive
-        if (current.get('writer_attempt_issues') or current.get('writer_candidates')) and not substantive(current.get('review')) and substantive(previous.get('review')):
-            issues = copy.deepcopy(current.get('writer_attempt_issues') or [])
-            for key, value in _snapshot_generation_products(previous).items():
-                current[key] = value
-            current['writer_attempt_issues'] = issues
-            current['pending_result_validation'] = False
-            return
-        if current.get("review") and current.get("writing_plans"):
-            citation_check_node(current, llm=None)
-        from app.services.writer_support import substantive
-        # WHY: 旧写作适配器无候选诊断时仍交Check，不能凭缺少新字段绕过既有核验。
-        legacy_candidate = (not current.get('writer_candidates') and not current.get('writer_attempt_issues')
-                            and bool(current.get('writing_plans')) and bool(str(current.get('review') or '').strip()))
-        current['pending_result_validation'] = substantive(current.get('review')) or legacy_candidate
-        if not current['pending_result_validation']:
-            from app.services.writer_support import writer_issues
-            current['quality_gate'] = {'passed': False, 'draft_available': False, 'draft_released': False,
-                'phase': 'writing', 'blocking_issues': [{'code': i['code'], 'message': i['reason']}
-                    for i in writer_issues(current)], 'recovery_options': ['修复输入或重写后重新核验']}
-            current['generation_blocked'] = True
-        # 候选稿不产生最终验证指纹；Main 必须另行委派 Check 核验。
-
-    def _validate_result(current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
-        from app.agent.checking import check_input_fingerprint, build_check_report
-        fingerprint = check_input_fingerprint(current)
-        verify_kwargs = None
-        if local_verification and local_source == _stable_hash({key: current.get(key) for key in (
-            "paper_details", "paper_cards", "claim_plans", "validated_routes",
-        )}):
-            verify_kwargs = local_verification
-        from app.agent.execution_budget import is_control_exception
-        # WHY: 检查失败不能复用上一轮的通过报告；局部复验的prior已由显式参数提供。
-        current.pop("claim_verification", None)
-        current.pop("generation_quality", None)
-        try:
-            _verify_generated_draft(current, **({"verify_claims_kwargs": verify_kwargs} if verify_kwargs else {}),
-                                    read_only=True, llm=_role_llm(llm, "check"))
-            build_check_report(current, fingerprint)
-        except Exception as exc:
-            if is_control_exception(exc):
-                raise
-            build_check_report(current, fingerprint, failure=type(exc).__name__ + ": " + str(exc)[:240])
-
-    handlers = {
-        "search_and_rank": _search,
-        "targeted_search": _targeted_search,
-        "fetch_metadata": _fetch,
-        "extract_paper_cards": _extract,
-        "validate_routes": _validate_routes,
-        "cluster_papers": _cluster,
-        "plan_claims": _claims,
-        "diagnose_evidence_gaps": _diagnose,
-        "revise_scope": _revise_scope,
-        "generate_deliverables": _write,
-        "rewrite_sections": _write,
-        "validate_result": _validate_result,
-    }
-
-    def _finish(current: ResearchAgentState) -> bool:
-        if current.get("intent") == "search_papers":
-            from app.agent.focus_coverage import required_focus_coverage
-            from app.agent.nodes.base import _paper_identity_key
-            from app.utils.search_constraints import search_count_bounds, exact_search_title
-
-            papers = list(current.get("ranked_papers") or [])
-            requested_title = exact_search_title(current)
-            if requested_title:
-                # WHY: 指定题名是交付边界，候选相关度不能把相邻论文变成同名命中。
-                normalize_title = lambda value: " ".join(str(value or "").split()).casefold()
-                papers = [paper for paper in papers if normalize_title(paper.get("title")) == normalize_title(requested_title)]
-                current["ranked_papers"] = papers
-            bounds = search_count_bounds(current)
-            if bounds["maximum"] is not None:
-                # WHY: 上限针对去重后的最终返回列表，完整候选池仍保留供溯源审查。
-                unique = {}
-                for paper in papers:
-                    unique.setdefault(_paper_identity_key(paper), paper)
-                papers = list(unique.values())[:bounds["maximum"]]
-                current["ranked_papers"] = papers
-            actual = len({_paper_identity_key(paper) for paper in papers})
-            requested = bounds["minimum"]
-            coverage = required_focus_coverage(current.get("research_semantic_frame") or {}, papers)
-            issues = []
-            if not actual:
-                issues.append("未检索到符合当前范围的论文")
-            if requested and actual < requested:
-                issues.append(f"要求返回至少 {requested} 篇，当前只有 {actual} 篇有效论文")
-            missing_focuses = [str(item) for item in coverage.get("missing_focuses") or [] if str(item).strip()]
-            if missing_focuses:
-                issues.append("以下研究重点尚无匹配论文：" + "、".join(missing_focuses))
-            current["search_result_quality"] = {
-                "passed": not issues,
-                "requested": requested,
-                "maximum": bounds["maximum"],
-                "exact_title": requested_title,
-                "actual": actual,
-                "issues": issues,
-                "warnings": ["部分检索源失败，结果可能不完整"] if current.get("search_failed") else [],
-            }
-            # WHY: 检索任务没有正文，写作门禁和旧会话草稿状态不能决定论文列表的发布。
-            current.pop("quality_gate", None)
-            current["result_status"] = "blocked" if not actual else "partial" if issues else "completed"
-            if not actual:
-                current.setdefault("errors", []).append({"code": "search_results_empty", "message": ""})
-            final_answer_node(current)
-            return True
-        from app.agent.delivery import draft_first, draft_preflight, published_delivery
-        if draft_first(current):
-            if draft_preflight(current)["ready"]:
-                from app.agent.controller import AgentController
-                AgentController().publish_draft(current)
-            published=published_delivery(current)
-            if published:
-                # WHY: 新候选失败不能阻止Main结束并交付此前仍有效的版本。
-                current["result_status"]="completed" if published["grade"]=="final" else "partial"
-                return True
-        if not str(current.get("review") or "").strip():
-            return False
-        if current.get("pending_result_validation"):
-            return False
-        # 只有当前正文已经过验证时才允许交付；模型不能用 finish 跳过验证。
-        if not current.get("quality_gate"):
-            return False
-        if current.get("autonomous_verified_fingerprint") != _draft_fingerprint(current):
-            return False
-        # WHY: validate_result 已对同一指纹运行最终门禁；再次调用会重复写入
-        # 质量诊断，且可能使恢复轮的事件和计数不再幂等。
-        from app.agent.checking import check_is_current
-        if current.get("check_protocol_version") and not check_is_current(current):
-            return False
-        if (current.get("check_report") or {}).get("execution_status", "completed") != "completed":
-            return False
-        status = derive_result_status(current)
-        if status == "success":
-            current["result_status"] = "completed"
-            final_answer_node(current, prevalidated=True)
-            return True
-        quality = current.get("quality_gate") or {}
-        from app.agent.recovery.generation_recovery import draft_has_unsafe_quality
-        if status == "partial" and quality.get("draft_released") and not draft_has_unsafe_quality(current):
-            current["result_status"] = "partial"
-            final_answer_node(current, prevalidated=True)
-            return True
-        return False
-
+    ctx = ActionHandlerContext(
+        llm=llm,
+        settings=settings,
+        should_cancel=should_cancel,
+        progress_callback=progress_callback,
+        local_verification=local_verification,
+        local_source=local_source,
+    )
+    handlers = build_action_handlers(ctx)
     from app.agent.registry.agent_registry import validate_registry
     validate_registry(handlers)
-    return handlers, _finish
+    return handlers, partial(evaluate_finish_condition, ctx)
 
 
 def _run_autonomous_pipeline(

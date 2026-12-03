@@ -177,4 +177,15 @@ def test_sqlite_card_coverage_migration_is_additive_and_idempotent(monkeypatch):
     assert "extraction_coverage" in {c["name"] for c in inspect(engine).get_columns("paper_cards")}
     with engine.connect() as connection:
         assert connection.exec_driver_sql("SELECT paper_id, extraction_coverage FROM paper_cards").one() == ("existing", "")
+    # WHY: 这段 ALTER TABLE 迁移此前没有任何可审计的版本记录；两次调用（幂等性）
+    # 之后，research_schema_versions 里应当恰好留下一条 component 记录，而不是
+    # 每次调用都重复插入或丢失记录。
+    from sqlalchemy import select
+    from app.database.architecture_migrations import versions
+    with engine.connect() as connection:
+        rows = connection.execute(
+            select(versions).where(versions.c.component == "evidence_card_columns")
+        ).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["version"] == database._EVIDENCE_CARD_MIGRATION_VERSION
     engine.dispose()

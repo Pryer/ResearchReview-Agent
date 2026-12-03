@@ -20,7 +20,7 @@ from app.schemas.route_validation_schema import (
 logger = get_logger(__name__)
 
 # 策略默认值集中于 app.core.config.ReviewThresholdPolicy；保留这些名称兼容旧模块导入。
-from app.core.config import get_review_threshold_policy
+from app.core.config import ReviewThresholdPolicy, get_review_threshold_policy
 
 _ANCHOR_TYPES = {"semantic", "method", "task"}
 
@@ -1170,6 +1170,75 @@ def _split_into_clusters(
     return [cluster for cluster in clusters if cluster]
 
 
+def _evaluate_single_route(
+    route: dict[str, Any],
+    route_features: dict[str, RoutePaperMatchFeatures],
+    anchor_reports: dict[str, dict[str, Any]],
+    card_map: dict[str, dict[str, Any]],
+    policy: ReviewThresholdPolicy,
+) -> dict[str, Any]:
+    """评估单条路线，提供判定、分数与通过验证的路线记录。"""
+    route_id = str(route.get("route_id") or "")
+    core_ids = [pid for pid, features in route_features.items() if features.match_level == "core"]
+    supporting_ids = [
+        pid for pid, features in route_features.items()
+        if features.match_level == "supporting"
+    ]
+    validity = assess_route_validity(route, anchor_reports.get(route_id))
+    sufficiency = assess_evidence_sufficiency(
+        core_ids, supporting_ids, card_map,
+        minimum_core_evidence=policy.route_min_core_evidence,
+    )
+    status, action, reason = _decision(
+        validity, sufficiency, list(route_features.values())
+    )
+    decision = {
+        "route_id": route_id,
+        "route_name": route.get("name"),
+        "status": status.value,
+        "diagnosis": (
+            "STRONG_ROUTE" if status == RouteStatus.KEEP
+            else "INSUFFICIENT_EVIDENCE" if action == RouteAction.TARGETED_SEARCH
+            else "ROUTE_REVISION_REQUIRED" if action == RouteAction.ROUTE_REVISION
+            else "INVALID_ROUTE"
+        ),
+        "action": action.value,
+        "reason": reason,
+        "route_validity": validity.model_dump(mode="json"),
+        "evidence_sufficiency": sufficiency.model_dump(mode="json"),
+        "scores": {
+            "paper_count": len(core_ids) + len(supporting_ids),
+            "core_paper_count": len(core_ids),
+            "supporting_paper_count": len(supporting_ids),
+            "route_validity": validity.score,
+            "evidence_sufficiency": sufficiency.score,
+        },
+    }
+    route_score = {
+        "route_id": route_id,
+        "route_name": route.get("name"),
+        "core_paper_ids": core_ids,
+        "supporting_paper_ids": supporting_ids,
+        **decision["scores"],
+    }
+    validated_route = None
+    if status != RouteStatus.DROP:
+        validated_route = {
+            **route,
+            "status": status.value,
+            "paper_ids": _unique([*core_ids, *supporting_ids], limit=10000),
+            "core_paper_ids": core_ids,
+            "supporting_paper_ids": supporting_ids,
+            "route_validity": decision["route_validity"],
+            "evidence_sufficiency": decision["evidence_sufficiency"],
+        }
+    return {
+        "decision": decision,
+        "route_score": route_score,
+        "validated_route": validated_route,
+    }
+
+
 def validate_route_evidence(
     provisional_routes: list[dict[str, Any]],
     paper_cards: list[dict[str, Any]],
@@ -1225,59 +1294,11 @@ def validate_route_evidence(
     for route in routes:
         route_id = str(route.get("route_id") or "")
         route_features = per_route_features[route_id]
-        core_ids = [pid for pid, features in route_features.items() if features.match_level == "core"]
-        supporting_ids = [
-            pid for pid, features in route_features.items()
-            if features.match_level == "supporting"
-        ]
-        validity = assess_route_validity(route, anchor_reports.get(route_id))
-        sufficiency = assess_evidence_sufficiency(
-            core_ids, supporting_ids, card_map,
-            minimum_core_evidence=policy.route_min_core_evidence,
-        )
-        status, action, reason = _decision(
-            validity, sufficiency, list(route_features.values())
-        )
-        decision = {
-            "route_id": route_id,
-            "route_name": route.get("name"),
-            "status": status.value,
-            "diagnosis": (
-                "STRONG_ROUTE" if status == RouteStatus.KEEP
-                else "INSUFFICIENT_EVIDENCE" if action == RouteAction.TARGETED_SEARCH
-                else "ROUTE_REVISION_REQUIRED" if action == RouteAction.ROUTE_REVISION
-                else "INVALID_ROUTE"
-            ),
-            "action": action.value,
-            "reason": reason,
-            "route_validity": validity.model_dump(mode="json"),
-            "evidence_sufficiency": sufficiency.model_dump(mode="json"),
-            "scores": {
-                "paper_count": len(core_ids) + len(supporting_ids),
-                "core_paper_count": len(core_ids),
-                "supporting_paper_count": len(supporting_ids),
-                "route_validity": validity.score,
-                "evidence_sufficiency": sufficiency.score,
-            },
-        }
-        decisions.append(decision)
-        route_scores.append({
-            "route_id": route_id,
-            "route_name": route.get("name"),
-            "core_paper_ids": core_ids,
-            "supporting_paper_ids": supporting_ids,
-            **decision["scores"],
-        })
-        if status != RouteStatus.DROP:
-            validated_routes.append({
-                **route,
-                "status": status.value,
-                "paper_ids": _unique([*core_ids, *supporting_ids], limit=10000),
-                "core_paper_ids": core_ids,
-                "supporting_paper_ids": supporting_ids,
-                "route_validity": decision["route_validity"],
-                "evidence_sufficiency": decision["evidence_sufficiency"],
-            })
+        result = _evaluate_single_route(route, route_features, anchor_reports, card_map, policy)
+        decisions.append(result["decision"])
+        route_scores.append(result["route_score"])
+        if result["validated_route"] is not None:
+            validated_routes.append(result["validated_route"])
 
     initial_drop_count = sum(item["status"] == RouteStatus.DROP.value for item in decisions)
     initial_keep_count = sum(item["status"] == RouteStatus.KEEP.value for item in decisions)

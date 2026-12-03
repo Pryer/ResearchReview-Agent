@@ -25,20 +25,13 @@ from app.core.retry_policy import (
 )
 from app.schemas.paper_schema import PaperMetadata
 from app.utils.title_cleaner import clean_abstract, clean_title
+# WHY: 五个检索客户端（arxiv/crossref/openalex/semantic_scholar/cnki）此前
+# 各自逐字重复定义了这个诊断记录函数；下沉到 app.clients.diagnostics 后用
+# 别名导入保持调用点不变。
+from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
 
 logger = get_logger(__name__)
 settings = get_settings()
-
-
-def _record_search_diagnostic(
-    outcome: str, *, error_code: str | None = None, message: str | None = None
-) -> None:
-    try:
-        from app.tools.search_papers import record_client_diagnostic
-
-        record_client_diagnostic(outcome, error_code=error_code, message=message)
-    except Exception:
-        pass
 
 
 CROSSREF_API_URL = "https://api.crossref.org/works"

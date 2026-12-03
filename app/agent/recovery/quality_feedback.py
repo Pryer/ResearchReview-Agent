@@ -7,6 +7,62 @@ import re
 from typing import Any
 
 
+CHECK_REPORT_REF_PREFIX = "state://check-report/"
+
+
+def blocking_claim_page(
+    state: dict[str, Any], report: dict[str, Any], *, offset: int = 0, limit: int = 3,
+) -> dict[str, Any]:
+    """从已确认当前的 Check 报告生成有界的阻断主张入口。"""
+    from app.services.evidence_support import independent_spans
+
+    groups = {}
+    for issue in report.get("issues") or []:
+        claim_id = issue.get("claim_id")
+        if claim_id and (issue.get("blocks_final") or issue.get("blocks_draft")):
+            groups.setdefault(claim_id, []).append(issue)
+
+    page = list(groups.items())[offset:offset + limit]
+    evidence_ids = {
+        evidence_id for _, issues in page for issue in issues
+        for evidence_id in (issue.get("evidence_ids") or [])
+    }
+    manifest = (state.get("artifact_manifest") or {}).get("paper_cards") or {}
+    refs = {str(item["paper_id"]): item["ref"] for item in manifest.get("items", [])
+            if item.get("paper_id") and item.get("ref")}
+    evidence = {}
+    if evidence_ids:
+        for card in state.get("paper_cards") or []:
+            paper_id = str(card.get("paper_id") or "")
+            if not paper_id:
+                continue
+            relevant_spans = [span for span in (card.get("evidence_spans") or [])
+                              if isinstance(span, dict) and span.get("evidence_id") in evidence_ids]
+            for span in independent_spans({"evidence_spans": relevant_spans}):
+                evidence_id = span["evidence_id"]
+                evidence[evidence_id] = {
+                    "evidence_id": evidence_id,
+                    "source_ref": refs.get(paper_id, f"state://paper-card/{paper_id}"),
+                }
+
+    claims = []
+    for claim_id, issues in page:
+        primary = next((issue for issue in issues if issue.get("blocks_draft")), issues[0])
+        source = next((evidence[evidence_id] for issue in (primary, *issues)
+                       for evidence_id in (issue.get("evidence_ids") or []) if evidence_id in evidence), None)
+        # WHY: 这是 Check 检查过的来源入口；即使有原文，也不能当作支持该主张的授权。
+        claims.append({
+            "claim_id": claim_id, "section_id": primary.get("section_id") or "",
+            "code": primary.get("code") or "", "reason": str(primary.get("reason") or "")[:120],
+            "reviewed_evidence": source,
+        })
+
+    total = len(groups)
+    next_offset = offset + len(claims)
+    return {"report_ref": CHECK_REPORT_REF_PREFIX + report["report_id"], "claims": claims,
+            "total": total, "next_offset": next_offset if next_offset < total else None}
+
+
 def candidate_usability(state: dict[str, Any]) -> dict[str, Any]:
     review = str(state.get("review") or "").strip()
     problems = [str(error)[:180]
@@ -21,7 +77,7 @@ def candidate_usability(state: dict[str, Any]) -> dict[str, Any]:
             "pending_validation": bool(state.get("pending_result_validation"))}
 
 
-def quality_feedback(state: dict[str, Any], *, limit: int = 3) -> dict[str, Any]:
+def quality_feedback(state: dict[str, Any], *, limit: int = 3, include_blocking_claims: bool = False) -> dict[str, Any]:
     gate = state.get("quality_gate") or {}
     report = state.get("claim_verification") or {}
     if not any(state.get(k) for k in ("review", "quality_gate", "claim_verification", "deliverable_validation")):
@@ -40,6 +96,11 @@ def quality_feedback(state: dict[str, Any], *, limit: int = 3) -> dict[str, Any]
     from app.agent.checking import check_is_current
     check = state.get("check_report") or {}
     current_check = bool(check) and check_is_current(state)
+    blocking = {}
+    if include_blocking_claims and current_check and not pending and check.get("report_id"):
+        page = blocking_claim_page(state, check, limit=limit)
+        if page["total"]:
+            blocking["blocking_claims"] = page
     recommendations = ["validate_result"] if pending else []
     decision = state.get("quality_recovery_decision") or {}
     mapping = {"REWRITE_SECTIONS": "rewrite_sections", "REBUILD_CLAIMS": "plan_claims",
@@ -76,6 +137,7 @@ def quality_feedback(state: dict[str, Any], *, limit: int = 3) -> dict[str, Any]
                 ("valid", "factual_claims", "supported", "unsupported", "unverified", "support_rate") if k in report},
             "blocking_issues": [{"code": str(i.get("code") or ""), "message": str(i.get("message") or "")[:200]}
                                 for i in gate.get("blocking_issues") or [] if isinstance(i, dict)][:3],
+            **blocking,
             "weak_claim_count": len(weak), "weak_claims": weak[:limit],
             "suggested_actions": list(dict.fromkeys(recommendations)),
             "recovery_reason": str(decision.get("reason") or "")[:200]}

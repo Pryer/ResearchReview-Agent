@@ -215,7 +215,7 @@ def test_cnki_keeps_result_page_metadata_when_detail_enrichment_fails(monkeypatc
     from selenium.common.exceptions import WebDriverException
     from app.clients import cnki_client
 
-    monkeypatch.setattr(cnki_client.settings, "cnki_enabled", True)
+    monkeypatch.setattr(cnki_client.settings.cnki, "enabled", True)
 
     class FakeDriver:
         def quit(self):
@@ -237,7 +237,7 @@ def test_cnki_keeps_result_page_metadata_when_detail_enrichment_fails(monkeypatc
         "parse_detail",
         lambda *args, **kwargs: (_ for _ in ()).throw(WebDriverException("timeout")),
     )
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_limit", 1)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_limit", 1)
     from app.core.circuit_breaker import get_circuit_breaker
     get_circuit_breaker("cnki").reset()
 

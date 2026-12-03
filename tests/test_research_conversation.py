@@ -2219,3 +2219,195 @@ def test_zero_usable_count_does_not_fall_back_to_raw_card_count():
     clarification = ResearchConversationService._quality_clarification(result)
     assert clarification["available"] == 0
     assert clarification["evidence_pool_available"] == 2
+
+
+def test_multibranch_start_turn_persists_and_dispatches_combined_scope(monkeypatch):
+    original = "调研课堂行为分析并生成研究背景"
+    session_id = "multibranch-dispatch"
+    ambiguity = json.loads(AmbiguousLLM().complete("结构化约束"))
+    ambiguity["recommended_strategy"] = "multi_branch"
+    monkeypatch.setattr(
+        "app.services.research_conversation_service.analyze_topic_ambiguity",
+        lambda query, llm: {
+            "research_request": {"topic": "课堂行为分析", "task_type": "generate_review"},
+            "ambiguity": ambiguity,
+            "needs_clarification": False,
+        },
+    )
+
+    with _db_session() as db:
+        repo = ResearchSessionRepository(db)
+        calls = []
+
+        def run(query, initial_state):
+            saved = repo.get(session_id)
+            assert saved["status"] == "running"
+            assert saved["original_query"] == original
+            scope = saved["state"]["selected_scope"]
+            assert scope == initial_state["selected_scope"]
+            assert scope["scope_id"] == "multi_branch"
+            assert scope["include_terms"] == ["概念甲", "概念乙"]
+            assert scope["seed_queries"] == ["topic perspective a", "topic perspective b"]
+            assert scope["exclude_terms"] == []
+            assert initial_state["intent_context_role"] == "working_query"
+            assert query.startswith(original)
+            assert "跨分支综合" in query
+            assert "概念甲、概念乙" in query
+            assert "topic perspective a；topic perspective b" in query
+            calls.append(query)
+            return {"answer": "完成", "intent": "generate_review"}
+
+        service = ResearchConversationService(db, llm=ClearTopicLLM(), agent_runner=run)
+        result = service.handle(AgentRequest(session_id=session_id, user_query=original))
+
+        assert result["status"] == "completed"
+        assert len(calls) == 1
+        saved = repo.get(session_id)
+        assert saved["status"] == "completed"
+        assert saved["original_query"] == original
+
+
+def test_profile_reasks_until_ready_then_dispatches_trusted_scope(monkeypatch):
+    session_id = "profile-reask-selected-scope"
+    original = "帮我生成图神经网络论文的相关工作"
+    scope = {"scope_id": "confirmed", "label": "金融欺诈检测"}
+
+    with _db_session() as db:
+        repo = ResearchSessionRepository(db)
+        calls = []
+        progress = []
+
+        def run(query, initial_state, progress_callback):
+            calls.append((query, initial_state))
+            assert repo.get(session_id)["status"] == "running"
+            return {"answer": "完成", "intent": "generate_related_work"}
+
+        service = ResearchConversationService(
+            db, llm=ClearTopicLLM(), agent_runner=run,
+            progress_callback=lambda stage, current, total: progress.append(stage),
+        )
+        first = service.handle(AgentRequest(session_id=session_id, user_query=original))
+        assert first["status"] == "needs_clarification"
+        assert first["clarification"]["kind"] == "user_paper_profile"
+
+        incomplete = "我还没想好"
+        second = service.handle(AgentRequest(
+            session_id=session_id, user_query=incomplete, clarification_answer=incomplete,
+        ))
+        assert second["status"] == "needs_clarification"
+        assert second["clarification"]["missing_inputs"]
+        assert calls == []
+        saved = repo.get(session_id)
+        assert saved["status"] == "needs_clarification"
+        assert saved["original_query"] == original
+        assert saved["clarification"] == second["clarification"]
+        assert [
+            (item["role"], item["content"], item["type"])
+            for item in saved["state"]["conversation_history"][-2:]
+        ] == [
+            ("user", incomplete, "clarification_answer"),
+            ("assistant", second["answer"], "clarification"),
+        ]
+
+        # selected_scope is trusted session state, so provide it through the stored conversation.
+        repo.save(
+            session_id=session_id, status=saved["status"], original_query=original,
+            state={**saved["state"], "selected_scope": scope}, clarification=saved["clarification"],
+        )
+        db.commit()
+        monkeypatch.setattr(
+            "app.services.research_conversation_service.analyze_topic_ambiguity",
+            lambda query, llm: {
+                "research_request": {"topic": "金融欺诈检测", "task_type": "generate_related_work"},
+                "ambiguity": {"scopes": [], "question": "请选择另一个范围"},
+                "needs_clarification": True,
+            },
+        )
+        answer = "我的论文采用图神经网络检测金融交易欺诈，重点解决类别不平衡问题"
+        result = service.handle(AgentRequest(
+            session_id=session_id, user_query=answer, clarification_answer=answer,
+        ))
+
+        assert result["status"] == "completed"
+        assert len(calls) == 1
+        query, state = calls[0]
+        assert query == original
+        assert state["selected_scope"] == scope
+        assert state["user_paper_profile"]["proposed_method"] == "图神经网络"
+        assert "preflight:clarification_ready" not in progress
+        assert repo.get(session_id)["status"] == "completed"
+
+
+def test_main_agent_clarification_commits_running_before_resume(monkeypatch):
+    session_id = "main-agent-clarification-order"
+    original = "调研课堂行为分析论文"
+    question = "你需要多少篇参考文献？"
+    answer = "引用不少于5篇"
+
+    with _db_session() as db:
+        repo = ResearchSessionRepository(db)
+        repo.save(
+            session_id=session_id, status="needs_clarification", original_query=original,
+            clarification={"kind": "main_agent", "needed": True, "question": question},
+            state={
+                "conversation_history": [
+                    {"role": "user", "content": original, "type": "research_request"},
+                    {"role": "assistant", "content": question, "type": "clarification"},
+                ],
+                "editable_research_state": {
+                    "intent": "generate_review", "topic": "课堂行为分析",
+                    "user_operation_sequence": 7, "user_clarifications": ["侧重课堂视频"],
+                    "research_request": {"topic": "课堂行为分析"},
+                    "result_status": "needs_clarification", "autonomous_verified_fingerprint": "old",
+                },
+            },
+        )
+        db.commit()
+
+        service = ResearchConversationService(db, llm=ClearTopicLLM())
+        calls = []
+        save = service.repo.save
+        commit = db.commit
+
+        def trace_save(**kwargs):
+            calls.append(("save", kwargs["status"]))
+            if kwargs["status"] == "running":
+                assert kwargs["session_id"] == session_id
+                assert kwargs["original_query"] == original
+                assert "clarification" not in kwargs
+                item = kwargs["state"]["conversation_history"][-1]
+                assert (item["role"], item["content"], item["type"]) == (
+                    "user", answer, "clarification_answer",
+                )
+            return save(**kwargs)
+
+        def trace_commit():
+            calls.append(("commit", None))
+            return commit()
+
+        def resume(editable, *, should_cancel, progress_callback):
+            assert calls[-2:] == [("save", "running"), ("commit", None)]
+            calls.append(("resume", None))
+            assert repo.get(session_id)["status"] == "running"
+            assert editable["session_id"] == session_id
+            assert editable["user_operation_sequence"] == 8
+            assert editable["user_clarifications"] == ["侧重课堂视频", answer]
+            assert editable["required_reference_count"] == 5
+            assert editable["research_request"]["required_reference_count"] == 5
+            assert "result_status" not in editable
+            assert "autonomous_verified_fingerprint" not in editable
+            return {"answer": "完成", "intent": "generate_review"}
+
+        monkeypatch.setattr(service.repo, "save", trace_save)
+        monkeypatch.setattr(db, "commit", trace_commit)
+        monkeypatch.setattr("app.agent.graph._run_autonomous_pipeline", resume)
+
+        result = service.handle(AgentRequest(
+            session_id=session_id, user_query=answer, clarification_answer=answer,
+        ))
+
+        assert result["status"] == "completed"
+        assert calls.count(("save", "running")) == calls.count(("resume", None)) == 1
+        resumed = calls.index(("resume", None))
+        assert calls[resumed + 1:resumed + 3] == [("save", "completed"), ("commit", None)]
+        assert repo.get(session_id)["status"] == "completed"

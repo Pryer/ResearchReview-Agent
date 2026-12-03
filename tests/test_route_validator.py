@@ -647,3 +647,126 @@ def test_unique_owner_chain_keeps_every_route_section_above_the_evidence_floor()
     )
     # 独占归属：重叠论文不同时进入两个小节的授权集合
     assert "p_shared" not in recognition_section.supporting_paper_ids
+
+
+def test_validate_route_evidence_decision_snapshot(monkeypatch):
+    from app.agent.route_validator import validate_route_evidence
+    from app.core.config import ReviewThresholdPolicy
+
+    policy = ReviewThresholdPolicy(
+        route_min_core_evidence=2, route_drop_ratio_guard=0.30, route_min_keep_rate=0.0,
+    )
+    monkeypatch.setattr("app.agent.route_validator.get_review_threshold_policy", lambda: policy)
+    keep = _route_with(
+        "keep", "课堂行为识别", "如何识别课堂行为？", ["课堂行为识别", "视觉模型"],
+    )
+    keep.update(classification_axis="method", method_concepts=["视觉模型"])
+    weak = _route_with(
+        "weak", "学习投入度测量", "如何测量学习投入度？", ["学习投入度", "心理测量"],
+    )
+    drop = {"route_id": "drop", "name": "未定义方向"}
+    cards = [
+        _behavior_card("p2", "课堂行为识别 视觉模型"),
+        _behavior_card("p1", "课堂行为识别 视觉模型"),
+        {**_behavior_card("support", "课堂行为识别 视觉模型"), "method": "原始数据统计"},
+        _behavior_card("weak1", "学习投入度 心理测量"),
+    ]
+
+    report = validate_route_evidence([keep, weak, drop], cards, preserve_definitions=True)
+
+    decisions = report["decisions"]
+    assert [
+        (d["route_id"], d["route_name"], d["status"], d["diagnosis"], d["action"], d["reason"])
+        for d in decisions
+    ] == [
+        ("keep", "课堂行为识别", "KEEP", "STRONG_ROUTE", "KEEP",
+         "route is structurally valid and sufficiently supported"),
+        ("weak", "学习投入度测量", "WEAK", "INSUFFICIENT_EVIDENCE", "TARGETED_SEARCH",
+         "valid route with insufficient evidence"),
+        ("drop", "未定义方向", "DROP", "INVALID_ROUTE", "DROP",
+         "low validity, low compatibility, and insufficient evidence"),
+    ]
+    assert [
+        (d["route_validity"]["structurally_valid"], d["evidence_sufficiency"]["sufficient"])
+        for d in decisions
+    ] == [(True, True), (True, False), (False, False)]
+    expected_members = [
+        (["p2", "p1"], ["support"]),
+        (["weak1"], []),
+        ([], []),
+    ]
+    for decision, score, (core_ids, supporting_ids), sufficiency in zip(
+        decisions, report["route_scores"], expected_members, [1.0, 0.5, 0.0], strict=True,
+    ):
+        assert decision["scores"] == {
+            "paper_count": len(core_ids) + len(supporting_ids),
+            "core_paper_count": len(core_ids),
+            "supporting_paper_count": len(supporting_ids),
+            "route_validity": decision["route_validity"]["score"],
+            "evidence_sufficiency": sufficiency,
+        }
+        assert score == {
+            "route_id": decision["route_id"],
+            "route_name": decision["route_name"],
+            "core_paper_ids": core_ids,
+            "supporting_paper_ids": supporting_ids,
+            **decision["scores"],
+        }
+    assert [
+        (route["route_id"], route["status"], route["paper_ids"])
+        for route in report["validated_routes"]
+    ] == [
+        ("keep", "KEEP", ["p2", "p1", "support"]),
+        ("weak", "WEAK", ["weak1"]),
+    ]
+    assert report["coverage"]["initial_drop_ratio"] == 1 / 3
+    assert report["coverage"]["route_validator_recheck"] is True
+    assert report["assignment_map"]["support"] == {"type": "ambiguous_uncertain", "best_route": "keep"}
+
+
+def test_validate_route_evidence_guard_restores_coherent_drop(monkeypatch):
+    from app.agent import route_validator
+    from app.core.config import ReviewThresholdPolicy
+    from app.schemas.route_validation_schema import RouteAction, RouteStatus
+
+    policy = ReviewThresholdPolicy(route_min_core_evidence=2, route_drop_ratio_guard=0.60)
+    monkeypatch.setattr(route_validator, "get_review_threshold_policy", lambda: policy)
+    # WHY: 当前判定只会 DROP 定义不完整的路线。模拟上游误判以覆盖兜底救回分支。
+    decide = route_validator._decision
+
+    def simulate_false_drop(validity, sufficiency, pair_features):
+        if validity.structurally_valid:
+            return RouteStatus.DROP, RouteAction.DROP, "simulated upstream false drop"
+        return decide(validity, sufficiency, pair_features)
+
+    monkeypatch.setattr(route_validator, "_decision", simulate_false_drop)
+    coherent = _route_with(
+        "coherent", "课堂行为识别", "如何识别课堂行为？", ["课堂行为识别", "视觉模型"],
+    )
+    routes = [{"route_id": "invalid-a"}, coherent, {"route_id": "invalid-b"}]
+    cards = [_behavior_card("core", "课堂行为识别 视觉模型")]
+
+    report = route_validator.validate_route_evidence(routes, cards, preserve_definitions=True)
+
+    assert [item["status"] for item in report["decisions"]] == ["DROP", "WEAK", "DROP"]
+    assert report["coverage"]["initial_drop_ratio"] == 1.0
+    assert report["coverage"]["route_validator_recheck"] is True
+    decision = report["decisions"][1]
+    score = report["route_scores"][1]
+    assert (decision["action"], decision["diagnosis"], decision["reason"]) == (
+        "TARGETED_SEARCH", "VALIDATOR_RECHECK_REQUIRED",
+        "systemic DROP guard preserved a coherent route for recovery",
+    )
+    assert score["route_id"] == "coherent"
+    assert score["core_paper_ids"] == ["core"]
+    assert score["supporting_paper_ids"] == []
+    assert report["validated_routes"] == [{
+        **report["prepared_routes"][1],
+        "status": "WEAK",
+        "paper_ids": ["core"],
+        "core_paper_ids": ["core"],
+        "supporting_paper_ids": [],
+        "route_validity": decision["route_validity"],
+        "evidence_sufficiency": decision["evidence_sufficiency"],
+    }]
+    assert report["assignment_map"] == {"core": {"type": "single_route", "primary_route": "coherent"}}

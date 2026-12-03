@@ -39,6 +39,7 @@ ResearchReview-Agent/
 │   │   ├── state.py           # ResearchAgentState TypedDict 定义
 │   │   ├── task_main.py           # 任务级Main、Profile委派、原生工具与JSON协议
 │   │   ├── action_registry.py # 注册动作、参数 schema 与可用性
+│   │   ├── action_handlers/   # 检索、分析、综合、写作、核验与结束动作
 │   │   ├── controller.py      # 授权、任务生命周期、版本复核与提交
 │   │   ├── action_contracts.py / task_context.py # 动作读写白名单、类型校验与输入投影
 │   │   ├── result_merger.py   # 结果身份、指纹复核及受限补丁合并
@@ -68,6 +69,7 @@ ResearchReview-Agent/
 │   ├── services/              # 业务服务层
 │   │   ├── research_job_service.py        # 后台任务队列、重启恢复、取消
 │   │   ├── research_conversation_service.py  # 多轮会话（澄清、论文集合、版本与修订历史）
+│   │   ├── quality_decision_handlers.py     # 会话中的质量恢复决策与执行入口
 │   │   ├── research_execution_service.py / durable_execution_service.py # 资料、预算和租约作用域
 │   │   ├── research_artifact_service.py # 会话级不可变资料、分片与恢复
 │   │   ├── research_memory_service.py # 截断前历史归档、迁移与增量摘要游标

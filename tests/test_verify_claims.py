@@ -1132,3 +1132,123 @@ def test_malformed_result_does_not_discard_other_valid_verdicts():
     assert report["semantic_verification"]["completed"] == 1
     assert report["semantic_verification"]["not_completed"] == 1
     assert len(cache) == 1
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_identity_failure_stops_before_verifier_and_preserves_existing_evidence_report(monkeypatch, read_only):
+    from app.agent.nodes.verification import verify_claims_node
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("numeric citations without a matched source must not enter verification")
+
+    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", unexpected)
+    monkeypatch.setattr("app.tools.validate_deliverable.validate_final_review_integrity", unexpected)
+    original = "该方法达到 80% accuracy [1]。"
+    prior = {"valid": True, "supported": 1}
+    evidence_quality = {"evidence_summary": {"total_papers": 1}, "limitations": ["既有报告"]}
+    state = {
+        "review": original,
+        "citation_source_text": "不匹配的旧来源 [p1]。",
+        "citation_rendered_text": "另一份原稿 [1]。",
+        "paper_cards": [_card()],
+        "writing_plans": [{}],
+        "claim_verification": prior,
+        "evidence_quality_report": evidence_quality,
+    }
+
+    assert verify_claims_node(state, read_only=read_only) is state
+    assert state["review"] == original
+    assert ("citation_source_text" in state) is read_only
+    assert state["claim_verification"] == {
+        "status": "identity_unverified", "valid": False, "prior_report": prior,
+    }
+    assert state["generation_quality"] == {
+        "passed": False, "reason": "citation_identity_unverified", "verification_coverage": 0.0,
+    }
+    assert state["evidence_quality_report"] is evidence_quality
+    assert state["steps"][-1]["error"] == "citation_identity_unverified"
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_identity_failure_provides_missing_evidence_quality_report(monkeypatch, read_only):
+    from app.agent.nodes.verification import verify_claims_node
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("evidence-pool statistics do not require claim verification")
+
+    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", unexpected)
+    state = {
+        "review": "该方法达到 80% accuracy [1]。",
+        "paper_cards": [_card()],
+        "writing_plans": [{}],
+    }
+
+    assert verify_claims_node(state, read_only=read_only) is state
+    assert state["claim_verification"]["status"] == "identity_unverified"
+    assert state["generation_quality"]["passed"] is False
+    quality = state["evidence_quality_report"]
+    assert quality["evidence_summary"]["total_papers"] == 1
+    assert isinstance(quality["limitations"], list)
+    assert state["steps"][-1]["error"] == "citation_identity_unverified"
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+def test_verification_node_preparation_snapshot(monkeypatch, read_only):
+    from app.agent.nodes.verification import verify_claims_node
+
+    calls = []
+
+    def fake_verify(text, cards, **kwargs):
+        calls.append((text, cards, kwargs))
+        kwargs["entailment_cache"]["new"] = {"status": "supported"}
+        return {
+            "valid": True, "support_rate": 1.0, "claims": [],
+            "evidence_summary": {"total_papers": len(cards)}, "evidence_limitations": ["示例限制"],
+        }
+
+    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", fake_verify)
+    original = "课堂行为识别研究〔p1〕。"
+    cache = {"old": {"status": "supported"}}
+    previous = {"claims": [{"claim_id": "c001u01"}]}
+    alternate = {"claims": [{"claim_id": "c002u01"}]}
+    state = {
+        "related_work": original,
+        "introduction": "这是另一部分。",
+        "paper_cards": [_card()],
+        "writing_plans": [],
+        "required_concepts": [["课堂行为", "classroom behavior", "classroom activity"]],
+        "claim_verification_cache": cache,
+        "claim_verification": previous,
+    }
+    scope = {
+        "scope": "local", "prior_report": alternate,
+        "target_sentence_indices": [1], "target_claim_ids": ["c003u01"],
+    }
+
+    verify_claims_node(
+        state,
+        read_only=read_only,
+        verification_scope=scope if read_only else "full",
+        target_sentence_indices=[2] if read_only else None,
+    )
+
+    expected_text = original if read_only else "课堂行为识别研究[p1]。"
+    assert len(calls) == 1
+    text, cards, kwargs = calls[0]
+    assert text == state["related_work"] == expected_text
+    assert state["introduction"] == "这是另一部分。"
+    assert cards is state["paper_cards"]
+    assert kwargs["concept_aliases"] == {"课堂行为": ["classroom behavior", "classroom activity"]}
+    assert kwargs["target_sentence_indices"] == ([2] if read_only else None)
+    assert kwargs["target_claim_ids"] == (["c003u01"] if read_only else None)
+    assert kwargs["verification_scope"] == (
+        {**scope, "mode": "local", "previous_report": alternate}
+        if read_only else {"mode": "full", "previous_report": previous}
+    )
+    assert "previous_report" not in scope
+    assert "new" not in cache
+    assert state["claim_verification_cache"]["new"] == {"status": "supported"}
+    assert state["generation_quality"]["passed"] is True
+    assert state["evidence_quality_report"] == {
+        "evidence_summary": {"total_papers": 1}, "limitations": ["示例限制"],
+    }

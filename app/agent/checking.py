@@ -47,6 +47,31 @@ def build_check_report(state, fingerprint, *, failure=""):
                           or (int(verification.get("factual_claims") or 0) > 0
                               and float(verification.get("verification_coverage", 1.0)) < 1.0))))
     issues = []
+    # WHY: app/agent/decorators.py 的节点级 @requires/@provides 是"诊断性契约"——
+    # 部分节点在缺字段时仍有受支持的降级路径（如 retrieval_target 缺失时回退到
+    # max_papers），因此不能像 action_contracts.py 那样直接阻断执行，只把违例
+    # 写入 state["contract_violations"]。此前没有任何读取点消费这个列表，写了
+    # 等于没写。这里把它们按 (node, missing_fields) 去重后并入 Check 报告，作为
+    # 非阻断的 warning issue，使其至少在最终审计结论里可见；不改变 passed /
+    # draft_released，真正需要阻断的缺口仍然只能靠 action 级契约或专门的质量
+    # 门禁规则。
+    seen_contract_violations: set[tuple[str, tuple[str, ...]]] = set()
+    for violation in state.get("contract_violations") or []:
+        node_name = str(violation.get("node") or "")
+        missing_fields = tuple(sorted(str(field) for field in violation.get("missing_fields") or []))
+        key = (node_name, missing_fields)
+        if key in seen_contract_violations:
+            continue
+        seen_contract_violations.add(key)
+        issues.append(ResultIssue(
+            code="node_contract_violation",
+            severity="warning",
+            reason=f"节点 {node_name or '未知'} 执行时缺少声明的必需字段："
+                   f"{'、'.join(missing_fields) if missing_fields else '未知字段'}"
+                   "（已按受支持的降级路径继续执行，非阻断）",
+            recoverable=True,
+            issue_type="diagnostic",
+        ))
     strength_issues = claim_source_strength_violations(state.get("claim_plans") or [], state.get("paper_cards") or [])
     if strength_issues:
         issues.extend(ResultIssue(code="claim_source_independence_overstated", **item) for item in strength_issues)

@@ -72,10 +72,11 @@ _ACTION_SPECS = (
     ActionSpec("validate_result", "独立核验主张、引用和交付要求，返回版本绑定报告", AgentRole.CHECK,
                required_fields=("review",), output_fields=("quality_gate", "claim_verification", "check_report"),
                tool_dependencies=('artifact_read', 'artifact_write', 'candidate_read', 'llm_completion')),
-    ActionSpec("recall_context", "按证据 ID 或来源引用回查本 Agent 已归档观察；历史不授予当前证据权限", None,
+    ActionSpec("recall_context", "按证据或来源回查归档观察，或用当前 Check 报告引用分页查看阻断主张；回查不授予证据权限", None,
                parameters={"type": "object", "properties": {
                    "evidence_id": {"type": "string", "minLength": 1, "maxLength": 256},
                    "limit": {"type": "integer", "minimum": 1, "maximum": 8},
+                   "offset": {"type": "integer", "minimum": 0, "description": "仅当前 Check 报告可分页，使用上一页的 next_offset"},
                }, "required": ["evidence_id"], "additionalProperties": False}),
     ActionSpec("search_research_memory", "按当前任务查询本会话研究摘要和失败经验；结果不是当前证据授权", None,
                parameters={"type": "object", "properties": {
@@ -336,6 +337,12 @@ def validate_arguments(name: str, arguments: dict[str, Any]) -> None:
             raise ValueError("evidence_id must contain 1 to 256 characters")
         if "limit" in arguments and (type(arguments["limit"]) is not int or not 1 <= arguments["limit"] <= get_settings().agent_context_recall_limit):
             raise ValueError("history limit exceeds configured recall allowance")
+        if "offset" in arguments:
+            from app.agent.recovery.quality_feedback import CHECK_REPORT_REF_PREFIX
+
+            if (not arguments["evidence_id"].startswith(CHECK_REPORT_REF_PREFIX)
+                    or type(arguments["offset"]) is not int or arguments["offset"] < 0):
+                raise ValueError("offset must be a nonnegative integer for a Check report reference")
     if name == "search_research_memory":
         if not isinstance(arguments["query"], str) or not arguments["query"].strip() or len(arguments["query"]) > 600:
             raise ValueError("memory query must contain 1 to 600 characters")

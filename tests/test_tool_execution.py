@@ -263,15 +263,23 @@ def test_boundaries_and_registry_dependencies_cannot_disappear_silently(monkeypa
                    and any(isinstance(d, ast.Call) and isinstance(d.func, ast.Name)
                            and d.func.id == 'research_tool' for d in node.decorator_list)}
         assert expected <= guarded, path
-    # WHY: Handler组合根只能组合业务能力，禁止绕回裸HTTP/Provider客户端。
-    graph = ast.parse(Path('app/agent/graph.py').read_text(encoding='utf-8-sig'))
+    # WHY: 组合根与业务处理器都必须通过工具边界，不能直接导入 HTTP/Provider 客户端。
+    graph_path = Path('app/agent/graph.py')
+    graph = ast.parse(graph_path.read_text(encoding='utf-8-sig'), filename=str(graph_path))
     build = next(node for node in graph.body if isinstance(node, ast.FunctionDef) and node.name == 'build_research_actions')
+    handler_paths = sorted(Path('app/agent/action_handlers').rglob('*.py'))
+    assert handler_paths, 'action_handlers must contain Python sources'
+    action_trees = {graph_path: build}
+    for path in handler_paths:
+        action_trees[path] = ast.parse(path.read_text(encoding='utf-8-sig'), filename=str(path))
+
     forbidden = {'requests', 'httpx', 'urllib', 'openai'}
-    for node in ast.walk(build):
-        if isinstance(node, ast.Import):
-            assert not any(alias.name.split('.')[0] in forbidden for alias in node.names)
-        if isinstance(node, ast.ImportFrom):
-            assert (node.module or '').split('.')[0] not in forbidden
+    for path, tree in action_trees.items():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert not any(alias.name.split('.')[0] in forbidden for alias in node.names), (path, node.lineno)
+            if isinstance(node, ast.ImportFrom):
+                assert (node.module or '').split('.')[0] not in forbidden, (path, node.lineno)
     validate_tool_registry()
     monkeypatch.setitem(ACTION_REGISTRY, 'plan_claims', replace(ACTION_REGISTRY['plan_claims'], tool_dependencies=('missing_tool',)))
     with pytest.raises(ValueError, match='unregistered tool'):

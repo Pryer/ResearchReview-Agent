@@ -342,7 +342,7 @@ def _agent_state(state: dict[str, Any]) -> AgentStateContext:
             **{"last_" + key: int(value) for key, value in (state.get("agent_context_last_usage") or {}).items()},
         },
         failure_reasons=_failure_reasons(state),
-        quality_feedback=quality_feedback(state),
+        quality_feedback=quality_feedback(state, include_blocking_claims=True),
         last_task_result={key: (state.get("agent_task_results") or [{}])[-1].get(key)
                           for key in ("role", "operation", "status", "outcome", "error", "check_report_ref")},
         gate_status=_gate_status(state),

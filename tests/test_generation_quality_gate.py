@@ -103,6 +103,50 @@ def test_search_answer_does_not_expose_internal_paper_id():
     assert "openalex:internal-123" not in answer
 
 
+@pytest.mark.parametrize(
+    "prior_errors",
+    [
+        pytest.param(["prior internal error"], id="string-errors"),
+        pytest.param(
+            ["prior internal error", {"code": "search_results_empty", "message": ""}],
+            id="mixed-errors",
+        ),
+    ],
+)
+def test_final_answer_failure_keeps_internal_errors_out_of_state(monkeypatch, caplog, prior_errors):
+    exception_message = "could not read C:/internal/cache/review.json"
+
+    def fail_assembly(_state):
+        raise RuntimeError(exception_message)
+
+    monkeypatch.setattr("app.agent.nodes.synthesis.final_answer._assemble_answer", fail_assembly)
+    state = {"errors": list(prior_errors)}
+
+    assert final_answer_node(state, prevalidated=True) is state
+    assert state["answer"] == "生成结果时发生内部错误，请重试或联系管理员。"
+    assert state["result_status"] == "failed"
+    assert state["errors"] == [
+        *prior_errors, {"code": "final_answer_failed", "message": state["answer"]}
+    ]
+    step = state["steps"][-1]
+    assert step["step_name"] == "final_answer"
+    assert step["status"] == "failed"
+    assert step["error"] == state["answer"]
+    assert exception_message not in str(state)
+    assert exception_message in caplog.text
+
+
+def test_final_answer_propagates_cancellation(monkeypatch):
+    from app.agent.execution import AgentCancelledError
+
+    def cancel_assembly(_state):
+        raise AgentCancelledError("cancelled")
+
+    monkeypatch.setattr("app.agent.nodes.synthesis.final_answer._assemble_answer", cancel_assembly)
+    with pytest.raises(AgentCancelledError):
+        final_answer_node({}, prevalidated=True)
+
+
 def test_global_citation_backfill_normalizes_evidence_ids(monkeypatch):
     """回填分支必须能调用引用归一化，并把 evidence_id 还原为 paper_id。"""
     plan = WritingPlan(

@@ -3,6 +3,8 @@
 import re
 
 
+FINAL_ANSWER_FAILURE_MESSAGE = "生成结果时发生内部错误，请重试或联系管理员。"
+
 _LABELS = {
     "AgentBoundaryViolation": "研究动作的结果未通过系统字段校验，任务已停止，请更新服务后从检查点恢复",
     "agent_budget_exhausted": "执行预算已耗尽",
@@ -11,6 +13,7 @@ _LABELS = {
     "agent_state_cycle": "研究状态反复往返，未产生持续进展，已停止重复执行",
     "agent_round_limit": "已达到最大决策轮数",
     "search_results_empty": "未检索到符合当前范围的论文",
+    "final_answer_failed": FINAL_ANSWER_FAILURE_MESSAGE.rstrip("。"),
     "required_recovery_action_unavailable": "已选定的恢复动作当前无法执行",
     "main_context_invalid": "研究上下文校验未通过",
     "invalid_agent_decision": "模型未返回当前允许的有效动作",
@@ -100,3 +103,38 @@ def public_hard_stop_reason(errors) -> str:
 def public_result_failure_reason(result) -> str:
     """后台任务和旧任务前端共用安全失败说明，原始诊断不会进入聊天。"""
     return public_stop_reason((result or {}).get("errors") or []) or "研究执行失败，请查看服务端诊断"
+
+
+def public_final_answer_result(result: dict | None) -> dict | None:
+    """清理已经落库的旧版最终答案异常，保留可展示的结果字段。"""
+    if not result:
+        return result
+    errors = result.get("errors") or []
+    if not any(isinstance(error, str) and error.startswith("final_answer: ") for error in errors):
+        return result
+
+    def redact_errors(items):
+        return [
+            {"code": "final_answer_failed", "message": FINAL_ANSWER_FAILURE_MESSAGE}
+            if isinstance(item, str) and item.startswith("final_answer: ") else item
+            for item in items
+        ]
+
+    public = {**result, "errors": redact_errors(errors)}
+    if str(public.get("answer") or "").startswith("执行过程中出现错误："):
+        public["answer"] = FINAL_ANSWER_FAILURE_MESSAGE
+    steps = []
+    for step in result.get("steps") or []:
+        if isinstance(step, dict) and step.get("step_name") == "final_answer":
+            step = dict(step)
+            if step.get("status") == "failed":
+                step["error"] = FINAL_ANSWER_FAILURE_MESSAGE
+            inputs = step.get("input_data")
+            if isinstance(inputs, dict) and isinstance(inputs.get("errors"), list):
+                step["input_data"] = {**inputs, "errors": redact_errors(inputs["errors"])}
+        steps.append(step)
+    if "steps" in public:
+        public["steps"] = steps
+    # WHY: 旧任务可编辑快照里的报告和轨迹可能还带有异常副本，读取时只投影公开结果。
+    public.pop("research_state", None)
+    return public

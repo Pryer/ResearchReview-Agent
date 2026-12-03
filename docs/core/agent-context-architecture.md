@@ -55,6 +55,16 @@ character and window limits. Compaction retains goals, unresolved work and failu
 ContextBudgetExceeded stops execution without weakening evidence rules.
 Terminal observations use archive=False after cancellation or loss of ownership.
 
+The Main status bar retains up to three blocking claims from the current Check
+report through compaction. Each entry carries the claim, section, reason, and an
+entry point to the evidence reviewed by Check when that evidence can be resolved
+in the current paper cards. A null `reviewed_evidence` marks a missing entry point.
+These references identify what was checked and carry no evidence authorization.
+Use `recall_context` with the page's `report_ref` as `evidence_id` and its
+`next_offset` as `offset` to read further claims. The report must still match the current
+candidate and its evidence. The response size and the full context budget remain
+bounded.
+
 ## Version and invalidation boundary
 
 Snapshot revision, business version, source fingerprint and execution profile have

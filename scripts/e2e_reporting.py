@@ -58,8 +58,14 @@ def configuration(settings):
              "card_extraction_chunk_tokens", "card_extraction_max_chunks", "card_chunk_top_k",
              "card_chunk_rerank_window", "card_chunk_enable_rerank", "card_vector_index_max_chunks",
              "paper_screening_abstract_chars", "paper_screening_batch_abstract_chars",
-             "enable_claim_verification", "claim_verification_max_context_chars", "cnki_enabled")
+             "enable_claim_verification", "claim_verification_max_context_chars")
     values = {name: getattr(settings, name) for name in names}
+    # WHY: CNKI 域已完成配置拆分阶段2真实迁移（settings.cnki_enabled 已改为
+    # settings.cnki.enabled，见 app/core/config.py 与 docs/ISSUES.md 第 4
+    # 条）；上面的 names 元组走的是扁平 getattr(settings, name)，不能再直接
+    # 放 "cnki_enabled" 这个已不存在的扁平属性名。显式取值，保持本报告导出
+    # 的 "cnki_enabled" 这个键名不变，不影响任何读取这份 manifest 的下游消费者。
+    values["cnki_enabled"] = settings.cnki.enabled
     values["sources"] = settings.search_sources_list
     values["cache_policy"] = "fresh_per_run"
     safe_settings = {key: value for key, value in settings.model_dump(mode="json").items()

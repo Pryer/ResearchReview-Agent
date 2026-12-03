@@ -81,7 +81,282 @@ def get_review_threshold_policy() -> ReviewThresholdPolicy:
         route_section_min_plain_chars=settings.route_section_min_plain_chars,
         claim_citation_consistency_rate=settings.claim_citation_consistency_rate,
     )
+
+
+# ============================================================
+# 只读分组配置视图（阶段1：配置拆分的零风险预演，见 docs/ISSUES.md 第 4 条）
+# ============================================================
+# WHY: 这些 frozen dataclass + Settings 上的 @property 不是真正的嵌套配置对象——
+# 底层仍然是同一批扁平字段（如 settings.cnki_enabled），环境变量名、.env 格式、
+# 现有调用点（settings.cnki_enabled）完全不受影响。每个 @property 在被访问时
+# 才读取当前字段值并重新构造视图，不做任何缓存，因此测试里常见的
+# `monkeypatch.setattr(settings, "cnki_enabled", False)` 这类写法在视图里也会
+# 立即生效。新代码可以选择用 `settings.cnki_view.enabled` 这种分组方式读取配置，
+# 旧代码无需改动。"路线验证与主张/证据阈值"域已经有等价的现成实现
+# （见上方 ReviewThresholdPolicy / get_review_threshold_policy），此处不重复。
+
+@dataclass(frozen=True)
+class AppConfigView:
+    name: str
+    debug: bool
+    host: str
+    port: int
+    api_key: str
+    cors_allowed_origins: List[str]
+    frontend_api_base_url: str
+
+
+@dataclass(frozen=True)
+class SemanticScholarConfigView:
+    api_key: str
+    min_interval_seconds: float
+    max_retries: int
+    max_retry_wait_seconds: float
+    cooldown_seconds: float
+    max_cooldown_seconds: float
+
+
+@dataclass(frozen=True)
+class ArxivConfigView:
+    cooldown_seconds: float
+    max_cooldown_seconds: float
+
+
+@dataclass(frozen=True)
+class CrossrefConfigView:
+    max_retries: int
+    max_retry_wait_seconds: float
+    cooldown_seconds: float
+    max_cooldown_seconds: float
+    mailto: str
+
+
+@dataclass(frozen=True)
+class OpenAlexConfigView:
+    max_retries: int
+    max_retry_wait_seconds: float
+    cooldown_seconds: float
+    max_cooldown_seconds: float
+
+
+@dataclass(frozen=True)
+class ExternalRetrievalApiConfigView:
+    """arXiv / Semantic Scholar / Crossref / OpenAlex 四个检索源客户端的配置。"""
+    semantic_scholar: SemanticScholarConfigView
+    arxiv: ArxivConfigView
+    crossref: CrossrefConfigView
+    openalex: OpenAlexConfigView
+
+
+# WHY: CNKI 域是配置拆分阶段2的真实迁移试点（见 docs/ISSUES.md 第 4 条）。
+# CNKIConfigView 这个只读视图 dataclass 已被下方真正的嵌套 CNKISettings
+# （定义在 pydantic_settings 导入之后）取代；两者字段名完全相同，不再需要
+# 重复维护一份影子定义。
+
+
+@dataclass(frozen=True)
+class DatabaseConfigView:
+    database_url: str
+    execution_report_enabled: bool
+    execution_report_dir: str
+    pdf_save_dir: str
+    parsed_save_dir: str
+    review_save_dir: str
+    pdf_layout_enabled: bool
+    library_import_dir: str
+
+
+@dataclass(frozen=True)
+class TaskSchedulingConfigView:
+    """检索数量/年份窗口、任务并发与论文重排相关配置。"""
+    default_max_papers: int
+    default_year_lookback: int
+    search_year_extension: int
+    max_year_lookback: int
+    search_sources: List[str]
+    agent_request_timeout: int
+    frontend_request_timeout: int
+    enable_pdf_pipeline: bool
+    enable_llm_clustering: bool
+    enable_claim_verification: bool
+    claim_verification_max_context_chars: int
+    enable_llm_citation_planning: bool
+    max_search_keywords: int
+    max_results_per_keyword: int
+    rerank_cnki_quota: int
+    rerank_candidate_min: int
+    rerank_candidate_max: int
+    rerank_batch_size: int
+    paper_screening_abstract_chars: int
+    paper_screening_batch_abstract_chars: int
+    search_source_max_workers: int
+    search_keyword_max_workers: int
+    research_job_max_workers: int
+    research_job_max_pending: int
+
+
+@dataclass(frozen=True)
+class RetrievalRankingConfigView:
+    """混合检索（embedding + rerank）配置。"""
+    ranking_mode: str
+    provider: str
+    dashscope_api_key: str
+    embedding_model: str
+    embedding_url: str
+    embedding_dimension: int
+    embedding_batch_size: int
+    rerank_model: str
+    rerank_url: str
+    rerank_batch_size: int
+    request_timeout: float
+    max_retries: int
+    model_request_limit: int
+    query_max: int
+    bm25_top_k: int
+    dense_top_k: int
+    rrf_k: int
+    cross_encoder_initial_k: int
+    cross_encoder_max_k: int
+    cache_dir: str
+    cache_version: str
+
+
+@dataclass(frozen=True)
+class LanguageBranchConfigView:
+    enabled: bool
+    zh_ratio: float
+    min_zh: int
+    min_en: int
+    affinity_enabled: bool
+    zh_ratio_zh_dominant: float
+    zh_ratio_en_dominant: float
+    zh_ratio_min: float
+    zh_ratio_max: float
+
+
+@dataclass(frozen=True)
+class PdfDownloadConfigView:
+    max_workers: int
+    retries: int
+    backoff_seconds: float
+    connect_timeout: int
+    max_mb: int
+
+
+@dataclass(frozen=True)
+class CardExtractionConfigView:
+    max_workers: int
+    chunk_tokens: int
+    max_chunks: int
+
+
+@dataclass(frozen=True)
+class CardChunkConfigView:
+    retrieval_mode: str
+    top_k: int
+    index_limit: int
+    rerank_window: int
+    enable_rerank: bool
+
+
+@dataclass(frozen=True)
+class CardVectorConfigView:
+    backend: str
+    database_url: str
+    tenant: str
+    index_max_chunks: int
+    db_failure_policy: str
+    connect_timeout: int
+    statement_timeout_ms: int
+    pool_size: int
+    prepared_statements: bool
+    build_lease_seconds: int
+
+
+@dataclass(frozen=True)
+class MetadataPdfVectorConfigView:
+    """详情抓取、PDF 下载、Paper Card 抽取与向量索引配置。"""
+    detail_fetch_max_workers: int
+    pdf_download: PdfDownloadConfigView
+    card_extraction: CardExtractionConfigView
+    card_chunk: CardChunkConfigView
+    card_vector: CardVectorConfigView
+
+
+@dataclass(frozen=True)
+class TaxonomyRefinementConfigView:
+    evidence_pool_reserve_ratio: float
+    taxonomy_induction_limit: int
+    taxonomy_induction_timeout: int
+    search_refinement_max_rounds: int
+
+
+@dataclass(frozen=True)
+class EvidenceRecoveryConfigView:
+    """路线验证后的证据恢复闭环与有界兜底发布策略。"""
+    enabled: bool
+    max_rounds: int
+    max_route_attempts: int
+    max_scope_revisions: int
+    min_new_evidence: int
+    min_coverage_gain: float
+    min_query_novelty: float
+    scope_gap_ratio: float
+    total_action_budget: int
+    reference_coverage_best_effort_enabled: bool
+    reference_coverage_best_effort_ratio: float
+    recovery_exhausted_best_effort_generation_enabled: bool
+
+
+@dataclass(frozen=True)
+class GlobalEvidenceGateConfigView:
+    enabled: bool
+    min_recency_ratio: float
+    route_balance_min_ratio: float
+    peer_review_ratio: float
+    min_results_per_keyword: int
+
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class CNKISettings(BaseSettings):
+    """知网（CNKI）Selenium 客户端配置（对应 app/clients/cnki_client.py）。
+
+    WHY: 这是配置拆分阶段2（真实迁移，见 docs/ISSUES.md 第 4 条）的试点域——
+    用 ``env_prefix="CNKI_"`` 让这个独立的 BaseSettings 子类在被 ``Settings``
+    实例化时（见下方 ``Settings.cnki`` 字段）自行从环境变量/.env 读取配置，
+    字段名与原有扁平环境变量名完全一致（如 ``enabled`` 字段读取
+    ``CNKI_ENABLED``，``max_pages`` 字段读取 ``CNKI_MAX_PAGES``），因此
+    `.env`/`.env.example`/部署脚本不需要任何改动。选择 CNKI 域作为试点是
+    因为其调用点高度集中（几乎全部在 app/clients/cnki_client.py 一个文件
+    内），迁移风险最可控。
+    """
+
+    model_config = SettingsConfigDict(
+        env_prefix="CNKI_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    enabled: bool = False
+    chromedriver_path: str = ""  # 留空则交给 Selenium Manager 自动下载
+    headless: bool = False
+    home_wait_seconds: float = 3.0
+    detail_enrichment_limit: int = 60
+    max_consecutive_detail_failures: int = 2
+    page_load_timeout_seconds: int = 30
+    detail_rank_before_enrichment: bool = True
+    detail_enrichment_demand_factor: float = 1.6
+    detail_enrichment_max: int = 120
+    detail_time_budget_seconds: float = 420.0
+    adaptive_year_paging: bool = True
+    year_boundary_pages: int = 2
+    max_pages: int = 15
+    max_results_ceiling: int = 300
+    paging_time_budget_seconds: float = 600.0
 
 
 class Settings(BaseSettings):
@@ -180,6 +455,9 @@ class Settings(BaseSettings):
     search_query_retry_seconds: int = Field(default=60, ge=0)
     agent_main_max_rounds: int = Field(default=96, ge=1)
     agent_architecture_version: Literal['v2'] = 'v2'
+    # WHY: 这两个策略开关尚无系统性的质量/成本/延迟对比评测，只有默认组合
+    # （deterministic / inherit）有完整端到端测试覆盖；已知局限见
+    # docs/ISSUES.md 第 2 条，切换前请先阅读。
     agent_v2_local_strategy: Literal['deterministic', 'react'] = 'deterministic'
     agent_v2_analysis_strategy: Literal['inherit', 'deterministic', 'react', 'plan_and_act'] = 'inherit'
     agent_subagent_max_rounds: int = Field(default=12, ge=1, le=64)
@@ -219,40 +497,13 @@ class Settings(BaseSettings):
     # 本地兜底冷却上限；更长的服务端 Retry-After 仍须遵守。
     # 冷却门直接跳过来源，不让研究线程等待整个冷却期。
     openalex_max_cooldown_seconds: float = 900.0
-    # CNKI（知网）Selenium 客户端
-    # WHY: 请求来源列表和旧会话配置不代表访问授权；必须由部署方单独显式启用。
-    cnki_enabled: bool = False
-    cnki_chromedriver_path: str = ""  # 留空则交给 Selenium Manager 自动下载
-    cnki_headless: bool = False
-    cnki_home_wait_seconds: float = 3.0
-    # 对本轮 CNKI 结果进行详情页增强，提取作者、摘要、关键词、来源和 DOI。
-    # 连续失败保护仍会在达到阈值后停止详情访问并保留结果页元数据。
-    cnki_detail_enrichment_limit: int = 60
-    cnki_max_consecutive_detail_failures: int = 2
-    cnki_page_load_timeout_seconds: int = 30
-    # 详情页增强是知网检索的主要耗时项，额度有限。开启后先翻页取全部结果页
-    # 元数据，再按检索式相关度挑出额度内的记录开详情页，使有限额度落在最相关
-    # 的文献上，而非结果页靠前（即最新）但未必相关的条目上。
-    cnki_detail_rank_before_enrichment: bool = True
-    # 额度按下游需求自适应：自适应翻页会让结果池远大于 detail 额度，固定 60
-    # 会使多数文献只有标题年份（access_level=metadata_only），无法进入写作
-    # 证据池。额度改为 max_results × 倍数，并受下面的上限与时长预算约束。
-    # 倍数 >1 是因为粗排选中的记录与最终排序入选集不完全重合。
-    cnki_detail_enrichment_demand_factor: float = 1.6
-    cnki_detail_enrichment_max: int = 120
-    # 详情增强专用时长预算，与翻页预算分开计量；触顶即停止增强并交付
-    # 已获得的结果页元数据，不影响已抓取的文献总量。
-    cnki_detail_time_budget_seconds: float = 420.0
-    # 知网结果页默认按发表时间倒序。开启自适应翻页后，不再按 max_results 换算
-    # 固定页数，而是持续翻页到年份窗口下界，让"近三年"这类请求拿全窗口内文献。
-    cnki_adaptive_year_paging: bool = True
-    # 连续多少整页均早于 start_year 才判定越过窗口下界。取 2 而非 1，容忍
-    # 知网排序偶发抖动与年份解析失败。
-    cnki_year_boundary_pages: int = 2
-    # 自适应翻页的硬上限：页数、总条数与总时长，任一触顶即停止。
-    cnki_max_pages: int = 15
-    cnki_max_results_ceiling: int = 300
-    cnki_paging_time_budget_seconds: float = 600.0
+    # ---------- CNKI（知网）Selenium 客户端：配置拆分阶段2真实迁移试点 ----------
+    # WHY: 原先这里是 16 个 cnki_* 扁平字段；现在真正嵌套为 CNKISettings 子
+    # 配置对象（定义见上方，env_prefix="CNKI_" 保证环境变量名不变）。字段
+    # 访问方式从 settings.cnki_enabled 变为 settings.cnki.enabled。详见
+    # docs/ISSUES.md 第 4 条。请求来源列表和旧会话配置不代表访问授权；
+    # 必须由部署方单独显式启用（CNKI_ENABLED=true）。
+    cnki: CNKISettings = Field(default_factory=CNKISettings)
 
     # ---------- 数据库 ----------
     database_url: str = "sqlite:///./data/research_review.db"
@@ -271,6 +522,10 @@ class Settings(BaseSettings):
     library_import_dir: str = "./data/imports"
 
     # ---------- Agent 参数 ----------
+    # 本大节字段数量多，用下列子分节注释标记逻辑分组，便于审阅与交叉影响
+    # 排查；这是纯注释边界，不改变任何字段名或环境变量名，也不是真正的
+    # 嵌套配置对象。已知局限见 docs/ISSUES.md。
+    # 子分节：检索与任务调度
     default_max_papers: int = 30
     default_year_lookback: int = 3
     search_year_extension: int = 1
@@ -296,6 +551,7 @@ class Settings(BaseSettings):
     rerank_batch_size: int = 12
     paper_screening_abstract_chars: int = Field(default=4000, ge=500, le=12000)
     paper_screening_batch_abstract_chars: int = Field(default=16000, ge=500, le=64000)
+    # 子分节：检索排序与重排（Retrieval & Ranking）
     # WHY: 业务任务统一使用混合检索；规则排序仅保留为离线评测基线。
     retrieval_ranking_mode: Literal["hybrid"] = "hybrid"
     retrieval_provider: str = "dashscope"
@@ -323,6 +579,7 @@ class Settings(BaseSettings):
     search_keyword_max_workers: int = 4
     research_job_max_workers: int = 2
     research_job_max_pending: int = 20
+    # 子分节：中英文双分支排名（Language Branch）
     # 中英文双分支排名：启用后中文/英文论文各自独立过滤、评分、重排后按配额合并。
     # 英文配额 = 1 - zh_ratio，由 branch_merge 内部推导，无需单独配置。
     language_branch_enabled: bool = True
@@ -337,6 +594,7 @@ class Settings(BaseSettings):
     language_branch_zh_ratio_en_dominant: float = 0.28
     language_branch_zh_ratio_min: float = 0.25
     language_branch_zh_ratio_max: float = 0.65
+    # 子分节：详情抓取、PDF 下载、卡片抽取与向量索引（Metadata/PDF/Vector）
     detail_fetch_max_workers: int = 8
     pdf_download_max_workers: int = 4
     card_extraction_max_workers: int = 5
@@ -363,6 +621,7 @@ class Settings(BaseSettings):
     pdf_download_backoff_seconds: float = 0.8
     pdf_download_connect_timeout: int = 15
     pdf_download_max_mb: int = 80
+    # 子分节：分类归纳与检索精化（Taxonomy & Refinement）
     # 证据池在最低引用数之上保留一定余量，用于抵消后续主题/证据筛除；
     # 不再默认把 generation_limit 全部制作成 Paper Card。
     evidence_pool_reserve_ratio: float = 0.5
@@ -370,6 +629,7 @@ class Settings(BaseSettings):
     taxonomy_induction_timeout: int = 120
     # 检索精化循环（search -> rank -> refine_search -> search）的最大重试轮数
     search_refinement_max_rounds: int = 2
+    # 子分节：证据恢复与兜底发布（Evidence Recovery & Best-effort Delivery）
     # 路线验证后的证据恢复闭环。LLM 只诊断和生成查询，以下预算由代码强制执行。
     enable_evidence_recovery: bool = True
     evidence_recovery_max_rounds: int = 3
@@ -388,6 +648,7 @@ class Settings(BaseSettings):
     # 所有有界恢复动作耗尽后，允许基于当前可用证据执行一次最终草稿生成。
     # 门禁结论和原始约束仍保留，结果只能作为明确标注的 partial 草稿发布。
     enable_recovery_exhausted_best_effort_generation: bool = True
+    # 子分节：路线验证与主张/证据阈值（Route Validation & Claim Thresholds）
     # Route Validator v2 使用离散特征规则而不是预先压成加权相似度。
     route_validator_min_core_evidence: int = 3
     route_validator_drop_ratio_guard: float = 0.60
@@ -499,6 +760,151 @@ class Settings(BaseSettings):
             and self.llm_backup_base_url
             and self.llm_backup_model
         )
+
+    # ---------- 阶段1：只读分组配置视图 ----------
+    # 每次访问都重新读取当前字段值构造视图，不缓存；monkeypatch 单个扁平字段
+    # 后，视图会立即反映新值。详见上方 AppConfigView 等 dataclass 定义处的说明。
+    @property
+    def app_view(self) -> AppConfigView:
+        return AppConfigView(name=self.app_name, debug=self.app_debug, host=self.app_host,
+            port=self.app_port, api_key=self.app_api_key, cors_allowed_origins=self.cors_allowed_origins_list,
+            frontend_api_base_url=self.frontend_api_base_url)
+
+    @property
+    def external_retrieval_api_view(self) -> ExternalRetrievalApiConfigView:
+        return ExternalRetrievalApiConfigView(
+            semantic_scholar=SemanticScholarConfigView(
+                api_key=self.semantic_scholar_api_key,
+                min_interval_seconds=self.semantic_scholar_min_interval_seconds,
+                max_retries=self.semantic_scholar_max_retries,
+                max_retry_wait_seconds=self.semantic_scholar_max_retry_wait_seconds,
+                cooldown_seconds=self.semantic_scholar_cooldown_seconds,
+                max_cooldown_seconds=self.semantic_scholar_max_cooldown_seconds),
+            arxiv=ArxivConfigView(cooldown_seconds=self.arxiv_cooldown_seconds,
+                max_cooldown_seconds=self.arxiv_max_cooldown_seconds),
+            crossref=CrossrefConfigView(max_retries=self.crossref_max_retries,
+                max_retry_wait_seconds=self.crossref_max_retry_wait_seconds,
+                cooldown_seconds=self.crossref_cooldown_seconds,
+                max_cooldown_seconds=self.crossref_max_cooldown_seconds,
+                mailto=self.crossref_mailto),
+            openalex=OpenAlexConfigView(max_retries=self.openalex_max_retries,
+                max_retry_wait_seconds=self.openalex_max_retry_wait_seconds,
+                cooldown_seconds=self.openalex_cooldown_seconds,
+                max_cooldown_seconds=self.openalex_max_cooldown_seconds),
+        )
+
+    @property
+    def cnki_view(self) -> CNKISettings:
+        """阶段1遗留的向后兼容别名；CNKI 域已完成阶段2真实迁移，
+        settings.cnki_view 与 settings.cnki 现在是同一个对象。"""
+        return self.cnki
+
+    @property
+    def database_view(self) -> DatabaseConfigView:
+        return DatabaseConfigView(database_url=self.database_url,
+            execution_report_enabled=self.execution_report_enabled,
+            execution_report_dir=self.execution_report_dir, pdf_save_dir=self.pdf_save_dir,
+            parsed_save_dir=self.parsed_save_dir, review_save_dir=self.review_save_dir,
+            pdf_layout_enabled=self.pdf_layout_enabled, library_import_dir=self.library_import_dir)
+
+    @property
+    def task_scheduling_view(self) -> TaskSchedulingConfigView:
+        return TaskSchedulingConfigView(default_max_papers=self.default_max_papers,
+            default_year_lookback=self.default_year_lookback,
+            search_year_extension=self.search_year_extension, max_year_lookback=self.max_year_lookback,
+            search_sources=self.search_sources_list, agent_request_timeout=self.agent_request_timeout,
+            frontend_request_timeout=self.frontend_request_timeout,
+            enable_pdf_pipeline=self.enable_pdf_pipeline, enable_llm_clustering=self.enable_llm_clustering,
+            enable_claim_verification=self.enable_claim_verification,
+            claim_verification_max_context_chars=self.claim_verification_max_context_chars,
+            enable_llm_citation_planning=self.enable_llm_citation_planning,
+            max_search_keywords=self.max_search_keywords, max_results_per_keyword=self.max_results_per_keyword,
+            rerank_cnki_quota=self.rerank_cnki_quota, rerank_candidate_min=self.rerank_candidate_min,
+            rerank_candidate_max=self.rerank_candidate_max, rerank_batch_size=self.rerank_batch_size,
+            paper_screening_abstract_chars=self.paper_screening_abstract_chars,
+            paper_screening_batch_abstract_chars=self.paper_screening_batch_abstract_chars,
+            search_source_max_workers=self.search_source_max_workers,
+            search_keyword_max_workers=self.search_keyword_max_workers,
+            research_job_max_workers=self.research_job_max_workers,
+            research_job_max_pending=self.research_job_max_pending)
+
+    @property
+    def retrieval_ranking_view(self) -> RetrievalRankingConfigView:
+        return RetrievalRankingConfigView(ranking_mode=self.retrieval_ranking_mode,
+            provider=self.retrieval_provider, dashscope_api_key=self.dashscope_api_key,
+            embedding_model=self.retrieval_embedding_model, embedding_url=self.retrieval_embedding_url,
+            embedding_dimension=self.retrieval_embedding_dimension,
+            embedding_batch_size=self.retrieval_embedding_batch_size,
+            rerank_model=self.retrieval_rerank_model, rerank_url=self.retrieval_rerank_url,
+            rerank_batch_size=self.retrieval_rerank_batch_size,
+            request_timeout=self.retrieval_request_timeout, max_retries=self.retrieval_max_retries,
+            model_request_limit=self.retrieval_model_request_limit, query_max=self.retrieval_query_max,
+            bm25_top_k=self.retrieval_bm25_top_k, dense_top_k=self.retrieval_dense_top_k,
+            rrf_k=self.retrieval_rrf_k, cross_encoder_initial_k=self.retrieval_cross_encoder_initial_k,
+            cross_encoder_max_k=self.retrieval_cross_encoder_max_k, cache_dir=self.retrieval_cache_dir,
+            cache_version=self.retrieval_cache_version)
+
+    @property
+    def language_branch_view(self) -> LanguageBranchConfigView:
+        return LanguageBranchConfigView(enabled=self.language_branch_enabled,
+            zh_ratio=self.language_branch_zh_ratio, min_zh=self.language_branch_min_zh,
+            min_en=self.language_branch_min_en, affinity_enabled=self.language_branch_affinity_enabled,
+            zh_ratio_zh_dominant=self.language_branch_zh_ratio_zh_dominant,
+            zh_ratio_en_dominant=self.language_branch_zh_ratio_en_dominant,
+            zh_ratio_min=self.language_branch_zh_ratio_min, zh_ratio_max=self.language_branch_zh_ratio_max)
+
+    @property
+    def metadata_pdf_vector_view(self) -> MetadataPdfVectorConfigView:
+        return MetadataPdfVectorConfigView(
+            detail_fetch_max_workers=self.detail_fetch_max_workers,
+            pdf_download=PdfDownloadConfigView(max_workers=self.pdf_download_max_workers,
+                retries=self.pdf_download_retries, backoff_seconds=self.pdf_download_backoff_seconds,
+                connect_timeout=self.pdf_download_connect_timeout, max_mb=self.pdf_download_max_mb),
+            card_extraction=CardExtractionConfigView(max_workers=self.card_extraction_max_workers,
+                chunk_tokens=self.card_extraction_chunk_tokens, max_chunks=self.card_extraction_max_chunks),
+            card_chunk=CardChunkConfigView(retrieval_mode=self.card_chunk_retrieval_mode,
+                top_k=self.card_chunk_top_k, index_limit=self.card_chunk_index_limit,
+                rerank_window=self.card_chunk_rerank_window, enable_rerank=self.card_chunk_enable_rerank),
+            card_vector=CardVectorConfigView(backend=self.card_vector_backend,
+                database_url=self.card_vector_database_url, tenant=self.card_vector_tenant,
+                index_max_chunks=self.card_vector_index_max_chunks,
+                db_failure_policy=self.card_vector_db_failure_policy,
+                connect_timeout=self.card_vector_connect_timeout,
+                statement_timeout_ms=self.card_vector_statement_timeout_ms,
+                pool_size=self.card_vector_pool_size,
+                prepared_statements=self.card_vector_prepared_statements,
+                build_lease_seconds=self.card_vector_build_lease_seconds),
+        )
+
+    @property
+    def taxonomy_refinement_view(self) -> TaxonomyRefinementConfigView:
+        return TaxonomyRefinementConfigView(evidence_pool_reserve_ratio=self.evidence_pool_reserve_ratio,
+            taxonomy_induction_limit=self.taxonomy_induction_limit,
+            taxonomy_induction_timeout=self.taxonomy_induction_timeout,
+            search_refinement_max_rounds=self.search_refinement_max_rounds)
+
+    @property
+    def evidence_recovery_view(self) -> EvidenceRecoveryConfigView:
+        return EvidenceRecoveryConfigView(enabled=self.enable_evidence_recovery,
+            max_rounds=self.evidence_recovery_max_rounds,
+            max_route_attempts=self.evidence_recovery_max_route_attempts,
+            max_scope_revisions=self.evidence_recovery_max_scope_revisions,
+            min_new_evidence=self.evidence_recovery_min_new_evidence,
+            min_coverage_gain=self.evidence_recovery_min_coverage_gain,
+            min_query_novelty=self.evidence_recovery_min_query_novelty,
+            scope_gap_ratio=self.evidence_recovery_scope_gap_ratio,
+            total_action_budget=self.recovery_total_action_budget,
+            reference_coverage_best_effort_enabled=self.enable_reference_coverage_best_effort_release,
+            reference_coverage_best_effort_ratio=self.reference_coverage_best_effort_ratio,
+            recovery_exhausted_best_effort_generation_enabled=self.enable_recovery_exhausted_best_effort_generation)
+
+    @property
+    def global_evidence_gate_view(self) -> GlobalEvidenceGateConfigView:
+        return GlobalEvidenceGateConfigView(enabled=self.enable_global_evidence_gate,
+            min_recency_ratio=self.global_gate_min_recency_ratio,
+            route_balance_min_ratio=self.global_gate_route_balance_min_ratio,
+            peer_review_ratio=self.global_gate_peer_review_ratio,
+            min_results_per_keyword=self.min_results_per_keyword)
 
     def ensure_dirs(self) -> None:
         """确保所有存储目录存在。"""

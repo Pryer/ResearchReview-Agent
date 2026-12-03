@@ -488,49 +488,26 @@ def verify_claims_node(
     """逐句检查生成主张；可选地只重验证目标句并合并上一轮结果。"""
     t0 = time.time()
     try:
-        from app.core.citation_syntax import extract_citation_ids, normalize_citation_syntax
         from app.core.config import get_review_threshold_policy
         from app.tools.verify_claims import verify_review_claims
         from app.tools.validate_deliverable import validate_final_review_integrity
-
-        generated_text = (
-            state.get("review")
-            or state.get("related_work")
-            or state.get("introduction")
-            or ""
+        from app.agent.nodes.verification_preparation import (
+            build_dynamic_concept_aliases,
+            check_citation_identity_or_fail,
+            collect_citable_paper_ids,
+            normalize_citation_syntax_in_place,
+            resolve_verifiable_text,
+            resolve_verification_scope,
         )
-        if generated_text == state.get("citation_rendered_text") and state.get("citation_source_text"):
-            generated_text = state["citation_source_text"]
-        elif any(value.isdigit() for value in extract_citation_ids(generated_text)):
-            # WHY: 旧会话只有数字正文而没有可证实的渲染前版本时，不能按
-            # 当前卡片顺序猜测论文。保持未验证，由质量门禁阻止正式交付。
-            if not read_only:
-                state.pop("citation_source_text", None)
-            prior = state.get("claim_verification")
-            state["claim_verification"] = {
-                "status": "identity_unverified", "valid": False,
-                "prior_report": prior if isinstance(prior, dict) else None,
-            }
-            state["generation_quality"] = {
-                "passed": False, "reason": "citation_identity_unverified",
-                "verification_coverage": 0.0,
-            }
+
+        generated_text, trusted_source = resolve_verifiable_text(state)
+        if not trusted_source and check_citation_identity_or_fail(state, generated_text, read_only):
             append_step(state, "verify_claims", "failed", error="citation_identity_unverified")
             return state
-        citable_ids = {
-            str(card.get("paper_id") or "")
-            for card in state.get("paper_cards") or []
-            if card.get("paper_id")
-        }
-        normalized_text = normalize_citation_syntax(generated_text, citable_ids)
-        if normalized_text != generated_text and not read_only:
-            generated_text = normalized_text
-            if state.get("review"):
-                state["review"] = normalized_text
-            elif state.get("related_work"):
-                state["related_work"] = normalized_text
-            elif state.get("introduction"):
-                state["introduction"] = normalized_text
+        citable_ids = collect_citable_paper_ids(state)
+        generated_text = normalize_citation_syntax_in_place(
+            state, generated_text, citable_ids, read_only
+        )
 
         def _integrity_errors(text: str) -> set[str]:
             if not state.get("writing_plans"):
@@ -540,51 +517,14 @@ def verify_claims_node(
             )
 
         current_integrity_errors = _integrity_errors(generated_text)
-        dynamic_aliases: dict[str, list[str]] = {}
-        for group in state.get("required_concepts") or []:
-            chinese = [
-                str(term) for term in group
-                if re.search(r"[\u4e00-\u9fff]", str(term))
-            ]
-            english = [
-                str(term) for term in group
-                if re.search(r"[A-Za-z]", str(term))
-            ]
-            for term in chinese:
-                if english:
-                    dynamic_aliases[term] = english
+        dynamic_aliases = build_dynamic_concept_aliases(state)
         entailment_cache = dict(state.get("claim_verification_cache") or {})
-        scope = verification_scope if isinstance(verification_scope, dict) else {}
-        scope_mode = (
-            verification_scope if isinstance(verification_scope, str)
-            else scope.get("mode") or scope.get("scope")
+        (
+            scope, scope_mode, previous_report, effective_sentence_targets,
+            effective_claim_targets, target_sentence_set,
+        ) = resolve_verification_scope(
+            state, verification_scope, target_sentence_indices, target_claim_ids
         )
-        previous_report = (
-            scope.get("previous_report")
-            or scope.get("prior_report")
-            or state.get("claim_verification")
-        )
-        effective_scope: dict[str, Any] = dict(scope)
-        if scope_mode:
-            effective_scope["mode"] = scope_mode
-        if previous_report:
-            effective_scope["previous_report"] = previous_report
-        effective_sentence_targets = target_sentence_indices
-        if effective_sentence_targets is None:
-            effective_sentence_targets = effective_scope.get("target_sentence_indices")
-        effective_claim_targets = target_claim_ids
-        if effective_claim_targets is None:
-            effective_claim_targets = effective_scope.get("target_claim_ids")
-        target_sentence_set = set()
-        for index in effective_sentence_targets or []:
-            try:
-                target_sentence_set.add(int(index))
-            except (TypeError, ValueError):
-                continue
-        for claim_id in effective_claim_targets or []:
-            match = re.match(r"^c(\d+)", str(claim_id or ""))
-            if match:
-                target_sentence_set.add(int(match.group(1)))
 
         def _run_verification(
             text: str,

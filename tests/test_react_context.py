@@ -9,6 +9,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.agent.context_builder import build_main_agent_context
+from app.agent.context_compaction import compact_main_context
 from tests.reference_v1.main_loop import MainAgentLoop
 from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 from app.agent.react_context import ContextBudgetExceeded, ReActContext, encode, estimate_tokens
@@ -203,6 +204,115 @@ def test_threshold_compaction_archives_history_and_keeps_constraints_refs_and_pa
         build_main_agent_context(current), system="fixed", tools=[], allowed_actions=[]
     )
     assert trajectory.data["epoch"] == 1
+
+
+def checked_blocking_claims(current):
+    from app.agent.checking import build_check_report, check_input_fingerprint
+
+    current.update(
+        review="待核验的合成稿。",
+        writing_version=1,
+        quality_gate={"passed": False},
+        paper_cards=[{"paper_id": "p1", "evidence_spans": [{
+            "evidence_id": "p1:e1", "text": "合成原文片段", "source_type": "full_text", "page": 2,
+        }]}],
+        claim_plans=[{"claims": [
+            {"claim_id": f"planned-{i}", "claim_text": f"常规计划 {i} " + "x" * 240,
+             "evidence_ids": ["p1:e1"]} for i in range(20)
+        ]}],
+        claim_verification={"verification_coverage": 1.0, "factual_claims": 5, "claims": [
+            {"claim_id": f"c{i:03}", "section_id": "method", "sentence": "待处理主张",
+             "support_status": "unsupported", "evidence_ids": ["p1:e1"] if i != 2 else ["missing:e1"],
+             "issues": ["缺少直接支持"]} for i in range(1, 6)
+        ]},
+    )
+    build_check_report(current, check_input_fingerprint(current))
+    return current
+
+
+def test_current_check_blockers_survive_status_and_epoch_compaction(store, monkeypatch):
+    current, trajectory = populated_trajectory()
+    checked_blocking_claims(current)
+    context = compact_main_context(build_main_agent_context(current), max_chars=4000)
+    assert not context.state.quality_feedback["weak_claims"]
+    monkeypatch.setattr(get_settings(), "agent_context_window_tokens", 24000)
+
+    messages = trajectory.request(context, system="fixed", tools=[], allowed_actions=["recall_context"])
+
+    assert trajectory.data["epoch"] == 1
+    page = json.loads(messages[-1]["content"])["state"]["quality_feedback"]["blocking_claims"]
+    assert [claim["claim_id"] for claim in page["claims"]] == ["c001", "c002", "c003"]
+    assert page["claims"][0]["reviewed_evidence"] == {
+        "evidence_id": "p1:e1", "source_ref": "state://paper-card/p1",
+    }
+    assert page["claims"][1]["reviewed_evidence"] is None
+    assert page["total"] == 5 and page["next_offset"] == 3
+    assert "合成原文片段" not in messages[-1]["content"]
+
+
+def test_recall_context_pages_current_check_blockers(store):
+    from app.agent.action_registry import validate_arguments
+    from app.agent.react_context import execute_context_recall
+
+    current = checked_blocking_claims(state())
+    trajectory = ReActContext(current)
+    page = build_main_agent_context(current).state.quality_feedback["blocking_claims"]
+    arguments = {"evidence_id": page["report_ref"], "offset": page["next_offset"], "limit": 2}
+    validate_arguments("recall_context", arguments)
+    trajectory.proposed(AgentDecision(action="recall_context", arguments=arguments))
+
+    result = execute_context_recall(trajectory, arguments)
+
+    assert result["status"] == "completed"
+    observation = json.loads(trajectory.data["messages"][-1]["content"])["observation"]
+    assert [claim["claim_id"] for claim in observation["history"]["claims"]] == ["c004", "c005"]
+    assert observation["history"]["next_offset"] is None
+    assert observation["evidence_refs"] == []
+    for invalid in ({"evidence_id": "p1:e1", "offset": 1}, {**arguments, "offset": -1}):
+        with pytest.raises(ValueError, match="offset"):
+            validate_arguments("recall_context", invalid)
+
+
+def test_blocking_claim_page_size_limit_keeps_remaining_claims_reachable(store, monkeypatch):
+    from app.services.context_history_service import recall_history
+
+    current = checked_blocking_claims(state())
+    page = build_main_agent_context(current).state.quality_feedback["blocking_claims"]
+    trajectory = ReActContext(current)
+    monkeypatch.setattr(get_settings(), "agent_context_tool_result_chars", 1024)
+    seen = []
+    offset = 0
+    for _ in range(page["total"]):
+        result = recall_history(current, trajectory, page["report_ref"], offset=offset)
+        history = result["history"]
+        assert len(encode(history)) <= 512
+        seen.extend(claim["claim_id"] for claim in history["claims"])
+        offset = history["next_offset"]
+        if offset is None:
+            break
+        assert offset == len(seen)
+    assert seen == ["c001", "c002", "c003", "c004", "c005"]
+
+
+@pytest.mark.parametrize("change", ["draft", "evidence", "pending", "other_report", "specialist"])
+def test_blocking_claim_recall_rejects_stale_or_out_of_scope_reports(store, change):
+    from app.services.context_history_service import recall_history
+
+    current = checked_blocking_claims(state())
+    report_ref = build_main_agent_context(current).state.quality_feedback["blocking_claims"]["report_ref"]
+    if change == "draft":
+        current["review"] = "更新后的候选稿。"
+    elif change == "evidence":
+        current["paper_cards"][0]["evidence_spans"][0]["text"] = "更新的证据。"
+    elif change == "pending":
+        current["pending_result_validation"] = True
+    elif change == "other_report":
+        report_ref = "state://check-report/other"
+    trajectory = ReActContext(current, namespace="analysis" if change == "specialist" else None)
+
+    if change in {"draft", "evidence", "pending"}:
+        assert "blocking_claims" not in build_main_agent_context(current).state.quality_feedback
+    assert recall_history(current, trajectory, report_ref)["error"] == "current_check_report_unavailable"
 
 
 @pytest.mark.parametrize("native", [False, True])

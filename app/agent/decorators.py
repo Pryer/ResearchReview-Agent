@@ -113,6 +113,13 @@ def node(
                 # 一些节点有受支持的降级输入（例如 retrieval_target 缺失时用
                 # max_papers）。保留执行能力，但把契约违例写入状态供审计，
                 # 不再只是日志里的一条无结构警告。
+                # WHY: 这是一个"诊断性契约"（diagnostic contract）——与
+                # app/agent/action_contracts.py 的"强制性契约"（enforced
+                # contract，validate_patch 会直接 raise 拒绝）故意不同，不要
+                # 把两者混为一谈。本函数写入的 contract_violations 由
+                # app/agent/checking.py:build_check_report 读取并作为非阻断
+                # 的 warning 并入 Check 报告，使其至少在最终审计结论里可见；
+                # 它不会、也不应该像 action 级契约那样阻断执行。
                 state.setdefault("contract_violations", []).append({
                     "node": metadata.name,
                     "missing_fields": sorted(missing),

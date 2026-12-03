@@ -12,6 +12,7 @@
 | 原文证据、来源身份与主张支持 | [证据模型](core/evidence-model.md) · [证据正确性](core/evidence-correctness.md) |
 | 写作前门禁、草稿交付与独立核验 | [质量门禁](core/quality-gates.md) · [草稿与增量检索](core/draft-delivery-and-incremental-retrieval.md) · [Check Agent](core/check-agent-and-feedback.md) |
 | 核验失败后的补证、修订和复验 | [Main 质量恢复](core/main-quality-feedback-loop.md) |
+| 已知局限与尚未完成的验证 | [已知开放问题](ISSUES.md) |
 
 ## 使用指南与参考
 

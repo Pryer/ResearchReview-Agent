@@ -7,7 +7,7 @@
 
 注意：
 - 依赖本机安装 Chrome，以及一个版本匹配的 chromedriver（见
-  ``settings.cnki_chromedriver_path``，留空则交给 Selenium Manager 自动下载）。
+  ``settings.cnki.chromedriver_path``，留空则交给 Selenium Manager 自动下载）。
 - 默认关闭，只有部署方确认授权并设置 ``CNKI_ENABLED=true`` 后才允许启动。
 - 不隐藏自动化身份，不绕过登录、验证码、机构访问或站点限流。
 - 每次检索独立创建并关闭 driver；调用方仍须遵守来源限流。
@@ -80,17 +80,13 @@ except ImportError:
 from app.core.config import get_settings
 from app.core.logger import get_logger
 from app.schemas.paper_schema import PaperMetadata
+# WHY: 五个检索客户端（arxiv/crossref/openalex/semantic_scholar/cnki）此前
+# 各自逐字重复定义了这个诊断记录函数；下沉到 app.clients.diagnostics 后用
+# 别名导入保持调用点不变。
+from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
 
 logger = get_logger(__name__)
 settings = get_settings()
-
-
-def _record_search_diagnostic(outcome: str, *, error_code: str | None = None, message: str | None = None) -> None:
-    try:
-        from app.tools.search_papers import record_client_diagnostic
-        record_client_diagnostic(outcome, error_code=error_code, message=message)
-    except Exception:
-        pass
 
 
 # WHY: chromedriver 与浏览器版本不匹配是确定性配置错误。熔断恢复后再次启动同一
@@ -175,7 +171,7 @@ def build_driver(
     chrome_binary: str | None = None,
     chromedriver: str | None = None,
 ) -> webdriver.Chrome:
-    if not settings.cnki_enabled:
+    if not settings.cnki.enabled:
         raise PermissionError("CNKI automation is disabled; confirm authorization before setting CNKI_ENABLED=true")
     options = Options()
     binary = chrome_binary or find_local_chrome()
@@ -203,8 +199,8 @@ def build_driver(
 
     # 限制页面导航时间。WebDriverWait 只能限制元素等待，无法限制 driver.get
     # 或新标签页导航；两者必须分别设置。
-    driver.set_page_load_timeout(max(5, settings.cnki_page_load_timeout_seconds))
-    driver.set_script_timeout(max(5, settings.cnki_page_load_timeout_seconds))
+    driver.set_page_load_timeout(max(5, settings.cnki.page_load_timeout_seconds))
+    driver.set_script_timeout(max(5, settings.cnki.page_load_timeout_seconds))
     
     return driver
 
@@ -906,11 +902,11 @@ def resolve_detail_enrichment_limit(max_results: int) -> int:
     ``cnki_detail_enrichment_limit`` 为 0 时整体关闭增强（沿用旧语义），
     否则作为额度下限。
     """
-    baseline = max(0, int(settings.cnki_detail_enrichment_limit or 0))
+    baseline = max(0, int(settings.cnki.detail_enrichment_limit or 0))
     if baseline <= 0:
         return 0
-    factor = max(1.0, float(settings.cnki_detail_enrichment_demand_factor or 1.0))
-    ceiling = max(1, int(settings.cnki_detail_enrichment_max or 1))
+    factor = max(1.0, float(settings.cnki.detail_enrichment_demand_factor or 1.0))
+    ceiling = max(1, int(settings.cnki.detail_enrichment_max or 1))
     demand = int(math.ceil(max(1, int(max_results)) * factor))
     return min(ceiling, max(baseline, demand))
 
@@ -946,7 +942,7 @@ def search_cnki(
         论文元数据列表；失败或熔断时返回空列表（不抛异常，与其它 client 一致）。
     """
     # WHY: 直接脚本调用不能绕过统一调度入口的禁用策略，且禁用不计来源故障。
-    if not settings.cnki_enabled:
+    if not settings.cnki.enabled:
         _record_search_diagnostic("skipped", error_code="SOURCE_DISABLED",
                                   message="CNKI 自动化访问未启用")
         return []
@@ -983,22 +979,22 @@ def search_cnki(
         return []
 
     max_results = max(1, max_results)
-    adaptive = bool(settings.cnki_adaptive_year_paging)
+    adaptive = bool(settings.cnki.adaptive_year_paging)
     if adaptive:
         # 自适应模式下 max_results 只作下界；真正的收敛条件是年份边界。
-        result_cap = max(max_results, int(settings.cnki_max_results_ceiling or max_results))
-        pages = max(1, int(settings.cnki_max_pages or 1))
-        boundary_pages_needed = max(1, int(settings.cnki_year_boundary_pages or 1))
-        time_budget = max(0.0, float(settings.cnki_paging_time_budget_seconds or 0))
+        result_cap = max(max_results, int(settings.cnki.max_results_ceiling or max_results))
+        pages = max(1, int(settings.cnki.max_pages or 1))
+        boundary_pages_needed = max(1, int(settings.cnki.year_boundary_pages or 1))
+        time_budget = max(0.0, float(settings.cnki.paging_time_budget_seconds or 0))
     else:
         result_cap = max_results
         pages = (max_results + RESULTS_PER_PAGE - 1) // RESULTS_PER_PAGE
         boundary_pages_needed = 0
         time_budget = 0.0
 
-    chromedriver = settings.cnki_chromedriver_path or None
-    headless = settings.cnki_headless
-    home_wait = settings.cnki_home_wait_seconds
+    chromedriver = settings.cnki.chromedriver_path or None
+    headless = settings.cnki.headless
+    home_wait = settings.cnki.home_wait_seconds
 
     logger.info(
         "CNKI search: query=%r pages<=%d adaptive=%s result_cap=%d headless=%s",
@@ -1009,9 +1005,9 @@ def search_cnki(
     papers: List[PaperMetadata] = []
     raws: list[dict] = []
     detail_limit = resolve_detail_enrichment_limit(max_results)
-    detail_time_budget = max(0.0, float(settings.cnki_detail_time_budget_seconds or 0))
-    max_detail_failures = max(1, int(settings.cnki_max_consecutive_detail_failures or 1))
-    rank_before_enrichment = bool(settings.cnki_detail_rank_before_enrichment)
+    detail_time_budget = max(0.0, float(settings.cnki.detail_time_budget_seconds or 0))
+    max_detail_failures = max(1, int(settings.cnki.max_consecutive_detail_failures or 1))
+    rank_before_enrichment = bool(settings.cnki.detail_rank_before_enrichment)
     consecutive_detail_failures = 0
     consecutive_pages_below_window = 0
     enriched_count = 0
@@ -1117,7 +1113,7 @@ def search_cnki(
             _DRIVER_INCOMPATIBLE.clear()
             _DRIVER_INCOMPATIBLE.update({
                 "reason": driver_issue,
-                "driver_path": str(settings.cnki_chromedriver_path or "auto"),
+                "driver_path": str(settings.cnki.chromedriver_path or "auto"),
             })
             logger.error("CNKI chromedriver incompatible: %s", driver_issue)
             _record_search_diagnostic(

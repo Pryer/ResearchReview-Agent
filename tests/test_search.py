@@ -179,6 +179,185 @@ def test_search_can_cancel_before_external_source_call():
         )
 
 
+@pytest.fixture
+def keyword_search_calls(monkeypatch):
+    from app.core.config import get_settings
+    from app.schemas.paper_schema import SourceDiagnostic
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "default_search_sources", "arxiv,openalex,crossref")
+    monkeypatch.setattr(settings, "max_search_keywords", 4)
+    monkeypatch.setattr(settings, "search_keyword_max_workers", 1)
+    monkeypatch.setattr(settings, "min_results_per_keyword", 3)
+    monkeypatch.setattr(settings, "max_results_per_keyword", 9)
+    monkeypatch.setattr("app.utils.date_utils.current_year", lambda: 2026)
+    calls = []
+
+    def fake_search(*, query, start_year, end_year, max_results, sources, diagnostics, **_kwargs):
+        calls.append((query, start_year, end_year, max_results, tuple(sources)))
+        diagnostics.append(SourceDiagnostic(source=sources[0], status="success", returned_count=1))
+        return [{
+            "paper_id": f"fixture:{query}",
+            "title": f"Fixture study on {query}",
+            "source": sources[0],
+            "year": end_year,
+        }]
+
+    monkeypatch.setattr("app.tools.search_papers.search_papers", fake_search)
+    return calls
+
+
+def test_search_node_keyword_selection_snapshot(keyword_search_calls):
+    from app.agent.nodes import search_node
+
+    state = {
+        "topic": "课堂行为分析",
+        "keywords": [
+            "historical phrase", "teacher feedback", "behavior classroom", "survey",
+            {"keyword": " classroom behavior ", "role": "scope_precision"},
+            {"query": "survey 近三年课堂行为分析", "query_role": "topic_recall"},
+        ],
+        "core_keywords": ["CLASSROOM BEHAVIOR"],
+        "query_roles": {" Teacher Feedback ": "scope_precision", "OLD PHRASE": "scope_precision"},
+        "scope_search_queries": ["classroom behavior", "teacher feedback"],
+        "scope_query_roles": {"teacher feedback": "topic_recall", "survey": "scope_precision"},
+        "keyword_batches": [
+            {"type": "exact", "keywords": [
+                "historical phrase", "classroom behavior", "behavior classroom", "survey", "teacher feedback",
+            ]},
+            {"type": "variant", "keywords": ["课堂行为分析"]},
+        ],
+        "searched_keywords": ["HISTORICAL PHRASE"],
+        "start_year": 2020,
+        "end_year": 2026,
+        "max_papers": 6,
+        "retrieval_target": 20,
+    }
+
+    search_node(state)
+
+    assert keyword_search_calls == [
+        ("classroom behavior", 2020, 2026, 9, ("arxiv", "openalex", "crossref")),
+        ("课堂行为分析", 2020, 2026, 9, ("openalex", "crossref")),
+    ]
+    assert state["query_roles"] == {
+        "teacher feedback": "scope_precision",
+        "old phrase": "scope_precision",
+        "classroom behavior": "scope_precision",
+        "survey 近三年课堂行为分析": "topic_recall",
+        "课堂行为分析": "topic_recall",
+    }
+    assert state["scope_query_roles"] == {
+        **state["query_roles"],
+        "classroom behavior": "topic_recall",
+        "teacher feedback": "topic_recall",
+        "survey": "scope_precision",
+    }
+    assert state["searched_keywords"] == ["HISTORICAL PHRASE", "classroom behavior", "课堂行为分析"]
+    assert state["searched_query_windows"] == [
+        "classroom behavior|2020|2026", "~behavior classroom|2020|2026",
+        "课堂行为分析|2020|2026", "~课堂行为分析|2020|2026",
+    ]
+    assert [paper["paper_id"] for paper in state["candidate_papers"]] == [
+        "fixture:classroom behavior", "fixture:课堂行为分析",
+    ]
+    assert [diag.source for diag in state["source_diagnostics"]] == ["arxiv", "openalex"]
+    step = state["steps"][-1]
+    assert step["status"] == "success"
+    assert step["input_data"]["keywords"] == ["classroom behavior", "课堂行为分析"]
+    assert step["output_data"]["dropped_malformed_keywords"] == ["survey (通用词，无区分力)"]
+    assert step["output_data"]["dropped_redundant_keywords"] == ["behavior classroom"]
+    assert step["output_data"]["anchor_promotion"] == "teacher feedback -> 课堂行为分析"
+
+
+@pytest.mark.parametrize(
+    ("kind", "has_candidate_routes", "expected_queries", "expected_limit"),
+    [
+        ("prewriting", False, ["Bayesian motor adaptation", "brain plasticity"], 2),
+        ("route", True, ["Bayesian motor adaptation", "brain plasticity"], 2),
+        ("route", False, ["ordinary motor adaptation"], 3),
+    ],
+)
+def test_search_node_recovery_window_snapshot(
+    monkeypatch, keyword_search_calls, kind, has_candidate_routes, expected_queries, expected_limit,
+):
+    from app.agent.nodes import search_node
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "default_search_sources", "openalex")
+    previous_windows = [
+        "TEACHER FEEDBACK|2022|2026", "~human memory visual|2022|2026",
+        "brain plasticity|2017|2021",
+    ]
+    state = {
+        "topic": "motor learning",
+        "keywords": ["ordinary motor adaptation"],
+        "start_year": 2017,
+        "end_year": 0,
+        "incremental_search_window": {"start_year": "2022", "end_year": 0},
+        "searched_keywords": ["brain plasticity"],
+        "searched_query_windows": list(previous_windows),
+        "pending_evidence_recovery": {
+            "kind": kind,
+            "decision": {"queries": [
+                "Bayesian motor adaptation", "teacher feedback", "memory human visual", "brain plasticity",
+            ]},
+        },
+        "metadata_recovery": {"status": "searching", "candidate_limit": 5},
+        "incremental_search_new_candidates": 2,
+        "max_papers": 8,
+        "retrieval_target": 0,
+    }
+    if has_candidate_routes:
+        state["candidate_routes"] = []
+
+    search_node(state)
+
+    assert keyword_search_calls == [
+        (query, 2022, 2026, expected_limit, ("openalex",)) for query in expected_queries
+    ]
+    assert state["searched_query_windows"] == previous_windows + (
+        [
+            "bayesian motor adaptation|2022|2026", "~adaptation bayesian motor|2022|2026",
+            "brain plasticity|2022|2026", "~brain plasticity|2022|2026",
+        ] if len(expected_queries) == 2 else [
+            "ordinary motor adaptation|2022|2026", "~adaptation motor ordinary|2022|2026",
+        ]
+    )
+    assert state["last_search_new_results"] == len(expected_queries)
+    assert state["incremental_search_new_candidates"] == 2 + len(expected_queries)
+    assert state["steps"][-1]["input_data"]["keywords"] == expected_queries
+
+
+def test_search_node_promoted_anchor_does_not_reopen_completed_window(monkeypatch, keyword_search_calls):
+    from app.agent.nodes import search_node
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "max_search_keywords", 1)
+    state = {
+        "topic": "课堂行为分析",
+        # 两层时间前缀会在关键词进入候选池和锚点提升时依次剥掉。
+        "keywords": ["teacher feedback", "最近最新课堂行为分析"],
+        "keyword_batches": [{"type": "exact", "keywords": ["teacher feedback"]}],
+        "start_year": 2022,
+        "end_year": 2026,
+        "max_papers": 6,
+        "retrieval_target": 20,
+        "searched_query_windows": ["~课堂行为分析|2022|2026"],
+        "candidate_papers": [{"paper_id": "prior", "title": "Prior result", "source": "openalex"}],
+    }
+
+    search_node(state)
+
+    assert keyword_search_calls == []
+    assert state["searched_query_windows"] == ["~课堂行为分析|2022|2026"]
+    assert state["last_search_new_results"] == 0
+    step = state["steps"][-1]
+    assert step["status"] == "success"
+    assert step["input_data"]["keywords"] == []
+    assert step["output_data"]["anchor_promotion"] == "teacher feedback -> 课堂行为分析"
+
+
 def _make_paper(**kwargs) -> PaperMetadata:
     """构造测试用 PaperMetadata。"""
     defaults = dict(
@@ -275,7 +454,7 @@ def test_language_guards_skip_incompatible_sources_with_diagnostics(
 ):
     """arXiv/Semantic Scholar 不接收中文检索式，CNKI 不接收英文检索式。"""
     from app.core.config import get_settings
-    monkeypatch.setattr(get_settings(), "cnki_enabled", True)
+    monkeypatch.setattr(get_settings().cnki, "enabled", True)
     mock_arxiv.return_value = []
     mock_s2.return_value = []
     mock_cnki.return_value = []

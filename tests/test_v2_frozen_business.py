@@ -155,6 +155,24 @@ def test_frozen_four_role_chain_honors_actual_publication_gates(db, monkeypatch,
         assert not any(token in output['body'] for token in (*[p['paper_id'] for p in FIXTURE['papers']], 'artifact://', 'state://', 'localhost'))
 
 
+def test_failed_final_answer_after_passed_check_is_not_delivered(db, monkeypatch):
+    current, llm, handlers, finish, _ = prepare(monkeypatch)
+
+    def fail_assembly(_state):
+        raise RuntimeError("INTERNAL_FINAL_ANSWER_ERROR")
+
+    monkeypatch.setattr("app.agent.nodes.synthesis.final_answer._assemble_answer", fail_assembly)
+    with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
+        status = TaskMainLoop(llm).run(current, handlers=handlers, finish_validator=finish)
+        result = graph._complete_research_pipeline(current, status)
+
+    assert current['check_report']['verdict'] == 'passed'
+    assert status == result['status'] == result['execution_status'] == 'failed'
+    assert result['body'] == ''
+    assert result['references'] == []
+    assert 'INTERNAL_FINAL_ANSWER_ERROR' not in str(result)
+
+
 def test_scripted_contradiction_is_blocked_by_real_check_and_finish(db, monkeypatch):
     current, llm, handlers, finish, calls = prepare(monkeypatch, label='contradicted')
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):

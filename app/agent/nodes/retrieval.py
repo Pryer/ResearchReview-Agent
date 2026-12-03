@@ -120,72 +120,33 @@ def search_node(
         from app.tools.search_papers import merge_search_results
         from app.core.config import get_settings
         from app.utils.date_utils import default_year_range, current_year
+        from app.agent.nodes.retrieval_keyword_selection import (
+            compute_retrieval_target,
+            finalize_search_keywords,
+            merge_keyword_roles,
+            normalize_keywords_and_roles,
+            order_and_drop_redundant_keywords,
+            promote_topic_anchor,
+            rank_and_select_search_keywords,
+            resolve_raw_keywords_source,
+            resolve_search_year_window,
+            sanitize_and_filter_keywords,
+            select_unseen_keywords,
+        )
 
         settings = get_settings()
         default_start, default_end = default_year_range(
             current_year(), settings.default_year_lookback
         )
         incremental_window = state.get("incremental_search_window") or {}
-        search_start_year = int(
-            incremental_window.get("start_year")
-            or state.get("start_year")
-            or default_start
-        )
-        search_end_year = int(
-            incremental_window.get("end_year")
-            or state.get("end_year")
-            or default_end
+        search_start_year, search_end_year = resolve_search_year_window(
+            state, incremental_window, default_start, default_end
         )
         pending_recovery = state.get("pending_evidence_recovery") or {}
-        if pending_recovery.get("kind") == "prewriting" or (
-            pending_recovery.get("kind") == "route" and "candidate_routes" in state
-        ):
-            # Route repair spends this round's query slots on the diagnosed gap.
-            raw_keywords = pending_recovery["decision"]["queries"]
-        else:
-            raw_keywords = state.get("keywords") or [state.get("topic", "")]
-        keywords = []
-        keyword_roles = {
-            str(query).strip().casefold(): str(role).strip()
-            for query, role in (state.get("query_roles") or {}).items()
-            if str(query).strip() and str(role).strip()
-        }
-        for item in raw_keywords:
-            if isinstance(item, dict):
-                keyword = str(item.get("keyword") or item.get("query") or "").strip()
-                role = str(item.get("role") or item.get("query_role") or "").strip()
-                if role and keyword:
-                    keyword_roles[keyword.casefold()] = role
-            else:
-                keyword = str(item).strip()
-            if keyword and keyword not in keywords:
-                keywords.append(keyword)
-        from app.core.source_capabilities import sanitize_search_keyword
-        # WHY: 在查历史窗口之前规范化；原始指令词不能永远冒充新查询。
-        normalized=[]
-        for value in keywords:
-            clean=sanitize_search_keyword(value)
-            if clean and clean.casefold() not in {q.casefold() for q in normalized}:
-                normalized.append(clean)
-                if value.casefold() in keyword_roles: keyword_roles[clean.casefold()]=keyword_roles[value.casefold()]
-        keywords=normalized
+        raw_keywords = resolve_raw_keywords_source(state, pending_recovery)
+        keywords, keyword_roles = normalize_keywords_and_roles(raw_keywords, state)
         state["query_roles"] = keyword_roles
-        scope_query_roles: dict[str, str] = {}
-        for query in (state.get("scope_search_queries") or []):
-            key = str(query).strip().casefold()
-            if key:
-                scope_query_roles[key] = "scope_precision"
-        for query, role in (state.get("scope_query_roles") or {}).items():
-            key = str(query).strip().casefold()
-            role = str(role).strip()
-            if not key or not role:
-                continue
-            # 主题召回是稳定的宽查询角色；不得被 scope 精确角色降级。
-            if role == "topic_recall" or key not in scope_query_roles:
-                scope_query_roles[key] = role
-        for query, role in keyword_roles.items():
-            if role == "topic_recall" or query not in scope_query_roles:
-                scope_query_roles[query] = role
+        scope_query_roles = merge_keyword_roles(keyword_roles, state)
         core_keys = {
             str(item).strip().casefold()
             for item in (state.get("core_keywords") or [state.get("topic") or ""])
@@ -197,11 +158,7 @@ def search_node(
         for query in core_keys:
             scope_query_roles[query] = "topic_recall"
         state["scope_query_roles"] = scope_query_roles
-        retrieval_target = state.get("retrieval_target") or state.get("max_papers") or settings.default_max_papers
-        max_results_per_keyword = min(
-            settings.max_results_per_keyword,
-            max(settings.min_results_per_keyword, retrieval_target),
-        )
+        _, max_results_per_keyword = compute_retrieval_target(state, settings)
         all_papers = []
         metadata_recovery = state.get("metadata_recovery") or {}
         candidate_limit = (metadata_recovery["candidate_limit"]
@@ -212,133 +169,35 @@ def search_node(
         searched_windows = {
             str(item).lower() for item in (state.get("searched_query_windows") or [])
         }
-        searched = {
-            str(keyword).lower() for keyword in (state.get("searched_keywords") or [])
-        } if not incremental_window and not searched_windows else set()
-        unseen_keywords = [
-            keyword for keyword in keywords
-            if (
-                str(keyword).lower() not in searched
-                and f"{str(keyword).strip().lower()}|{search_start_year}|{search_end_year}"
-                not in searched_windows
-                # 词序不同的等价查询（词元排序键）也不重复检索
-                and _normalized_window_key(
-                    keyword, search_start_year, search_end_year
-                ) not in searched_windows
-            )
-        ]
-        keyword_batches = state.get("keyword_batches") or []
-        # 核心词承担主题锚定，扩展词只用于补充召回；即使批次标记把扩展词
-        # 排在前面，也不能让它们挤掉尚未检索的核心词。
-        core_keys = {
-            str(item).strip().casefold()
-            for item in (state.get("core_keywords") or [state.get("topic") or ""])
-            if str(item).strip()
-        }
-        core_unseen = [item for item in unseen_keywords if str(item).strip().casefold() in core_keys]
-        expanded_unseen = [item for item in unseen_keywords if item not in core_unseen]
-        ordered_unseen = [*core_unseen, *expanded_unseen]
-        # scope 查询只是精确补充，不能在宽主题召回词之前占满本轮名额。
-        ordered_unseen = sorted(
-            enumerate(ordered_unseen),
-            key=lambda pair: (
-                0 if scope_query_roles.get(str(pair[1]).strip().casefold(), "topic_recall") == "topic_recall" else 1,
-                pair[0],
-            ),
-        )
-        ordered_unseen = [item for _, item in ordered_unseen]
-        if keyword_batches:
-            # 批次优先：exact 完整表达先检，broader/variant 外扩后检；
-            # 批内仍用分支多样选择，未分批词排在批次之后兜底。
-            search_keywords = _select_batch_first_keywords(
-                ordered_unseen,
-                keyword_batches,
-                state.get("search_branches") or [],
-                limit=settings.max_search_keywords,
-            )
-        else:
-            search_keywords = _select_branch_diverse_keywords(
-                ordered_unseen,
-                state.get("search_branches") or [],
-                limit=settings.max_search_keywords,
-            )
-        # 批次选择后再次稳定提升核心词，避免分支多样性覆盖主题核心。
-        selected_core = [item for item in search_keywords if str(item).strip().casefold() in core_keys]
-        selected_expanded = [item for item in search_keywords if item not in selected_core]
-        search_keywords = [*selected_core, *selected_expanded][:settings.max_search_keywords]
-
-        # 中英混杂检索词的确定性清洗：拆出中文段或丢弃，避免把
-        # "survey 近三年…综述"这类词浪费在英文源上（英文源返回 0/噪声）。
-        from app.core.source_capabilities import (
-            is_generic_search_keyword,
-            sanitize_search_keyword,
+        unseen_keywords = select_unseen_keywords(
+            keywords, state, search_start_year, search_end_year,
+            incremental=bool(incremental_window), searched_windows=searched_windows,
         )
 
-        sanitized_keywords: list[str] = []
-        dropped_malformed_keywords: list[str] = []
-        topic_for_generic_check = str(state.get("topic") or "").strip()
-        for keyword in search_keywords:
-            cleaned = sanitize_search_keyword(keyword)
-            if not cleaned:
-                dropped_malformed_keywords.append(str(keyword))
-                continue
-            if cleaned != keyword:
-                dropped_malformed_keywords.append(f"{keyword} -> {cleaned}")
-            if is_generic_search_keyword(cleaned) and cleaned != topic_for_generic_check:
-                dropped_malformed_keywords.append(f"{cleaned} (通用词，无区分力)")
-                continue
-            if cleaned not in sanitized_keywords:
-                sanitized_keywords.append(cleaned)
-        search_keywords = sanitized_keywords
+        search_keywords = rank_and_select_search_keywords(
+            unseen_keywords, state, settings, core_keys, scope_query_roles
+        )
+
+        search_keywords, dropped_malformed_keywords = sanitize_and_filter_keywords(
+            search_keywords, state.get("topic")
+        )
+
         # CNKI 锚点判定依赖主题核心词：含主题词的纯中文词优先升级为
         # CNKI 检索词，避免拆分/扩展产生的近义中文词（如“课堂行为”）
         # 抢占主题核心词（如“课堂行为分析”）的检索位。
         topic_anchor = str(state.get("topic") or "").strip()
 
-        # 同批近重复剔除：重叠 ≥80% 的检索词召回高度重叠，只浪费各源
-        # 配额并产生大量重复论文；腾出的名额留给后续批次更多样的词。
-        # topic_recall 必须先于 scope_precision，避免精确范围词成为唯一锚点。
-        def _role_priority(query: str) -> tuple[int, int]:
-            role = scope_query_roles.get(str(query).strip().casefold(), "topic_recall")
-            return (0 if role == "topic_recall" else 1, search_keywords.index(query))
-
-        search_keywords = sorted(search_keywords, key=_role_priority)
-        search_keywords, dropped_redundant_keywords = _drop_redundant_keywords(
-            search_keywords, topic_anchor
+        search_keywords, dropped_redundant_keywords = order_and_drop_redundant_keywords(
+            search_keywords, scope_query_roles, topic_anchor
         )
 
-        # 主题锚点必检：若锚点在本轮候选池却被分支词/近义词挤出
-        # （每轮仅 max_search_keywords 个名额），强制替换末位词，
-        # 避免最精准的主题表达一轮轮顺延、只能靠后缀变体碰运气。
-        anchor_promotion = None
-        if topic_anchor and not any(
-            topic_anchor in str(kw) for kw in search_keywords
-        ):
-            anchor_in_pool = next(
-                (kw for kw in unseen_keywords if topic_anchor in str(kw)),
-                None,
-            )
-            if anchor_in_pool is not None:
-                anchor_keyword = (
-                    sanitize_search_keyword(str(anchor_in_pool))
-                    or str(anchor_in_pool)
-                )
-                if search_keywords:
-                    displaced = search_keywords[-1]
-                    search_keywords[-1] = anchor_keyword
-                    anchor_promotion = f"{displaced} -> {anchor_keyword}"
-                else:
-                    search_keywords = [anchor_keyword]
-                    anchor_promotion = f"(空批) -> {anchor_keyword}"
+        search_keywords, anchor_promotion = promote_topic_anchor(
+            search_keywords, unseen_keywords, topic_anchor
+        )
 
-        # WHY: 锚点替换后必须再次去重；替换不能重新发送已完成的窗口。
-        final_keywords=[]
-        for query in search_keywords:
-            query=sanitize_search_keyword(query)
-            if not query or query.casefold() in {q.casefold() for q in final_keywords}: continue
-            if _normalized_window_key(query, search_start_year, search_end_year) in searched_windows: continue
-            final_keywords.append(query)
-        search_keywords=final_keywords
+        search_keywords = finalize_search_keywords(
+            search_keywords, search_start_year, search_end_year, searched_windows
+        )
 
         def _is_pure_chinese_query(query: str) -> bool:
             return bool(re.search(r"[\u4e00-\u9fff]", query)) and not bool(

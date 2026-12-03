@@ -16,8 +16,19 @@ from app.agent.query_rewrite import rewrite_research_query
 from app.database.repositories import ResearchSessionRepository
 from app.schemas.agent_schema import AgentRequest, ResearchRevisionRequest
 from app.services.research_execution_service import with_artifact_store
-from app.agent.quality_recovery_policy import (
-    concrete_quality_input, explicit_constraint_change, forbidden_quality_actions,
+from app.agent.quality_recovery_policy import concrete_quality_input, forbidden_quality_actions
+from app.services.quality_decision_handlers import (
+    QualityDecisionContext,
+    check_quality_action_denied,
+    check_quality_recovery_budget_exhausted,
+    check_retry_search_post_generation_shortcut,
+    handle_accept_regenerate_repair,
+    handle_force_generate,
+    handle_incremental_retrieval_decision,
+    handle_quality_decision_stop,
+    handle_retry_search_focus_coverage,
+    handle_unparseable_quality_decision,
+    reconcile_quality_decision_context,
 )
 
 # 质量决策问句的选项词表：问句措辞与解析判据同源。
@@ -248,6 +259,38 @@ class ResearchConversationService:
         trusted_state: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         session_id = str(request.session_id)
+        initial_state = self._build_initial_turn_state(session_id, request, trusted_state)
+
+        guard_result = self._check_unsupported_task_guard(session_id, request, initial_state)
+        if guard_result is not None:
+            return guard_result
+
+        analysis = self._run_topic_disambiguation(request, initial_state)
+
+        profile_result = self._check_user_paper_profile_readiness(
+            session_id, request, initial_state, analysis
+        )
+        if profile_result is not None:
+            return profile_result
+
+        # 调用方已经显式指定范围时，完成交付物前置检查后不再重复消歧。
+        if initial_state.get("selected_scope"):
+            return self._run_and_persist(session_id, request.user_query, initial_state)
+
+        clarification_result = self._check_ambiguity_clarification(
+            session_id, request, initial_state, analysis
+        )
+        if clarification_result is not None:
+            return clarification_result
+
+        return self._dispatch_by_ambiguity_strategy(session_id, request, initial_state, analysis)
+
+    def _build_initial_turn_state(
+        self,
+        session_id: str,
+        request: AgentRequest,
+        trusted_state: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         # trusted_state 只由服务内部的会话恢复路径提供；外部请求仍经过
         # AgentRequest 的公开字段白名单校验。
         initial_state = dict(trusted_state if trusted_state is not None else (request.state or {}))
@@ -322,7 +365,14 @@ class ResearchConversationService:
             initial_state["conversation_history"] = self._retain_history(history)
         if existing_state.get("revision_history") and "revision_history" not in initial_state:
             initial_state["revision_history"] = list(existing_state["revision_history"])
+        return initial_state
 
+    def _check_unsupported_task_guard(
+        self,
+        session_id: str,
+        request: AgentRequest,
+        initial_state: dict[str, Any],
+    ) -> dict[str, Any] | None:
         # 能力检查必须早于主题消歧和论文检索，避免为不支持的任务消耗模型与数据源调用。
         from app.agent.unsupported_task_guard import check_unsupported_task
 
@@ -367,7 +417,13 @@ class ResearchConversationService:
             )
             self.db.commit()
             return result
+        return None
 
+    def _run_topic_disambiguation(
+        self,
+        request: AgentRequest,
+        initial_state: dict[str, Any],
+    ) -> dict[str, Any]:
         if self.progress_callback:
             self.progress_callback("preflight:semantic_parsing_and_scope", 0, 14)
         analysis = analyze_topic_ambiguity(request.user_query, llm=self.llm)
@@ -383,7 +439,15 @@ class ResearchConversationService:
         )
         initial_state["semantic_frame_source_query"] = request.user_query
         initial_state["topic_interpretations"] = analysis["ambiguity"].get("scopes") or []
+        return analysis
 
+    def _check_user_paper_profile_readiness(
+        self,
+        session_id: str,
+        request: AgentRequest,
+        initial_state: dict[str, Any],
+        analysis: dict[str, Any],
+    ) -> dict[str, Any] | None:
         # 相关工作依赖用户自己的研究问题与方法方向，应在耗时检索前澄清。
         from app.agent.deliverable_router import (
             check_deliverable_readiness,
@@ -435,11 +499,15 @@ class ResearchConversationService:
                     "clarification": clarification,
                     "steps": [], "references": [], "paper_cards": [], "clusters": [], "errors": [],
                 }
+        return None
 
-        # 调用方已经显式指定范围时，完成交付物前置检查后不再重复消歧。
-        if initial_state.get("selected_scope"):
-            return self._run_and_persist(session_id, request.user_query, initial_state)
-
+    def _check_ambiguity_clarification(
+        self,
+        session_id: str,
+        request: AgentRequest,
+        initial_state: dict[str, Any],
+        analysis: dict[str, Any],
+    ) -> dict[str, Any] | None:
         if analysis["needs_clarification"]:
             if self.progress_callback:
                 self.progress_callback("preflight:clarification_ready", 0, 14)
@@ -473,7 +541,15 @@ class ResearchConversationService:
                 "clusters": [],
                 "errors": [],
             }
+        return None
 
+    def _dispatch_by_ambiguity_strategy(
+        self,
+        session_id: str,
+        request: AgentRequest,
+        initial_state: dict[str, Any],
+        analysis: dict[str, Any],
+    ) -> dict[str, Any]:
         ambiguity = analysis["ambiguity"]
         if ambiguity.get("recommended_strategy") == "multi_branch":
             branches = ambiguity.get("scopes") or []
@@ -492,6 +568,8 @@ class ResearchConversationService:
             }
             initial_state["selected_scope"] = combined_scope
             initial_state["intent_context_role"] = "working_query"
+            from app.agent.topic_disambiguation import build_scoped_query
+
             scoped_query = build_scoped_query(request.user_query, combined_scope)
             from app.agent.research_semantic_parser import parse_research_semantics
 
@@ -522,58 +600,9 @@ class ResearchConversationService:
         state.update(request.state or {})
         answer = request.clarification_answer or ""
         if clarification.get("kind") == "main_agent":
-            from app.agent.graph import _run_autonomous_pipeline
-            from app.services.research_memory_service import ResearchMemoryService
-            editable = dict(state.get("editable_research_state") or {})
-            prior_answers = list(editable.get("user_clarifications") or [])
-            editable.setdefault("user_clarifications", []).append(answer)
-            editable["session_id"] = session_id
-            editable["user_operation_sequence"] = int(editable.get("user_operation_sequence") or 0) + 1
-            editable.pop("result_status", None)
-            editable.pop("clarification", None)
-            from app.agent.slot_extractor import extract_slots
-            from app.agent.research_semantic_parser import parse_research_semantics
-            slots = extract_slots(answer, editable.get("intent") or "generate_review")
-            updated_request = dict(editable.get("research_request") or {})
-            keys = []
-            if slots.year_range_explicit:
-                keys += ["start_year", "end_year", "year_range_explicit", "strict_year_range"]
-            if slots.max_papers_explicit:
-                keys += ["required_reference_count", "max_papers", "max_papers_explicit", "retrieval_target", "generation_limit"]
-            for key in keys:
-                editable[key] = updated_request[key] = getattr(slots, key)
-            editable["research_request"] = updated_request
-            rewrite = rewrite_research_query(
-                session["original_query"], str(clarification.get("question") or ""),
-                answer, llm=self.llm, prior_answers=prior_answers,
+            return self._resume_clarification_main_agent(
+                session_id, session, state, clarification, answer
             )
-            editable["research_query_rewrite"] = rewrite
-            semantic_query = rewrite["rewritten_query"]
-            editable["user_query"] = semantic_query
-            grounding_query = session["original_query"] + "\n" + "\n".join(editable["user_clarifications"])
-            editable["research_semantic_frame"] = parse_research_semantics(
-                semantic_query, str(editable.get("topic") or session["original_query"]),
-                deliverables=editable.get("core_deliverables") or [], llm=self.llm,
-                grounding_query=grounding_query,
-            ).model_dump(mode="json")
-            editable["semantic_frame_source_query"] = semantic_query
-            if not editable["research_semantic_frame"].get("clarification_needed"):
-                # WHY: 已回答的问题不能通过research_plan中的旧副本重新变成阻断事项。
-                editable["clarification"] = {"needed": False}
-            editable.pop("autonomous_verified_fingerprint", None)
-            # WHY: 保留研究目标和已有证据，用户的新约束进入五字段后重新决策，
-            # 不把澄清文本当成新主题，也不自动降低原有显式要求。
-            history = list(state.get("conversation_history") or [])
-            history.append({"role": "user", "content": answer, "type": "clarification_answer"})
-            state["conversation_history"] = self._retain_history(history)
-            memory = ResearchMemoryService(self.db)
-            memory.append_event(session_id=session_id, event_type="clarification_answer",
-                                payload={"content": answer, "resolved_question_ids": ["clarification"]})
-            self.repo.save(session_id=session_id, status="running", original_query=session["original_query"], state=state)
-            self.db.commit()
-            result = _run_autonomous_pipeline(editable, should_cancel=self.should_cancel,
-                                              progress_callback=self.progress_callback)
-            return self._persist_or_pause_result(session_id, session["original_query"], state, result)
         if clarification.get("kind") == "quality_decision":
             return self._resume_after_quality_decision(
                 session_id=session_id,
@@ -583,53 +612,138 @@ class ResearchConversationService:
                 answer=answer,
             )
         if clarification.get("kind") == "user_paper_profile":
-            from app.agent.deliverable_router import (
-                check_deliverable_readiness,
-                extract_user_paper_profile,
+            return self._resume_clarification_user_paper_profile(
+                session_id, session, state, clarification, answer
             )
-            from app.schemas.deliverable_schema import CoreDeliverableType
+        return self._resume_clarification_scope_confirmation(
+            session_id, session, state, clarification, answer
+        )
 
-            profile = extract_user_paper_profile(
-                answer,
-                {"our_work": state.get("user_paper_profile") or state.get("our_work") or {}},
+    def _resume_clarification_main_agent(
+        self,
+        session_id: str,
+        session: dict[str, Any],
+        state: dict[str, Any],
+        clarification: dict[str, Any],
+        answer: str,
+    ) -> dict[str, Any]:
+        from app.agent.graph import _run_autonomous_pipeline
+        from app.services.research_memory_service import ResearchMemoryService
+        editable = dict(state.get("editable_research_state") or {})
+        prior_answers = list(editable.get("user_clarifications") or [])
+        editable.setdefault("user_clarifications", []).append(answer)
+        editable["session_id"] = session_id
+        editable["user_operation_sequence"] = int(editable.get("user_operation_sequence") or 0) + 1
+        editable.pop("result_status", None)
+        editable.pop("clarification", None)
+        from app.agent.slot_extractor import extract_slots
+        from app.agent.research_semantic_parser import parse_research_semantics
+        slots = extract_slots(answer, editable.get("intent") or "generate_review")
+        updated_request = dict(editable.get("research_request") or {})
+        keys = []
+        if slots.year_range_explicit:
+            keys += ["start_year", "end_year", "year_range_explicit", "strict_year_range"]
+        if slots.max_papers_explicit:
+            keys += ["required_reference_count", "max_papers", "max_papers_explicit", "retrieval_target", "generation_limit"]
+        for key in keys:
+            editable[key] = updated_request[key] = getattr(slots, key)
+        editable["research_request"] = updated_request
+        rewrite = rewrite_research_query(
+            session["original_query"], str(clarification.get("question") or ""),
+            answer, llm=self.llm, prior_answers=prior_answers,
+        )
+        editable["research_query_rewrite"] = rewrite
+        semantic_query = rewrite["rewritten_query"]
+        editable["user_query"] = semantic_query
+        grounding_query = session["original_query"] + "\n" + "\n".join(editable["user_clarifications"])
+        editable["research_semantic_frame"] = parse_research_semantics(
+            semantic_query, str(editable.get("topic") or session["original_query"]),
+            deliverables=editable.get("core_deliverables") or [], llm=self.llm,
+            grounding_query=grounding_query,
+        ).model_dump(mode="json")
+        editable["semantic_frame_source_query"] = semantic_query
+        if not editable["research_semantic_frame"].get("clarification_needed"):
+            # WHY: 已回答的问题不能通过research_plan中的旧副本重新变成阻断事项。
+            editable["clarification"] = {"needed": False}
+        editable.pop("autonomous_verified_fingerprint", None)
+        # WHY: 保留研究目标和已有证据，用户的新约束进入五字段后重新决策，
+        # 不把澄清文本当成新主题，也不自动降低原有显式要求。
+        history = list(state.get("conversation_history") or [])
+        history.append({"role": "user", "content": answer, "type": "clarification_answer"})
+        state["conversation_history"] = self._retain_history(history)
+        memory = ResearchMemoryService(self.db)
+        memory.append_event(session_id=session_id, event_type="clarification_answer",
+                            payload={"content": answer, "resolved_question_ids": ["clarification"]})
+        self.repo.save(session_id=session_id, status="running", original_query=session["original_query"], state=state)
+        self.db.commit()
+        result = _run_autonomous_pipeline(editable, should_cancel=self.should_cancel,
+                                          progress_callback=self.progress_callback)
+        return self._persist_or_pause_result(session_id, session["original_query"], state, result)
+
+    def _resume_clarification_user_paper_profile(
+        self,
+        session_id: str,
+        session: dict[str, Any],
+        state: dict[str, Any],
+        clarification: dict[str, Any],
+        answer: str,
+    ) -> dict[str, Any]:
+        from app.agent.deliverable_router import (
+            check_deliverable_readiness,
+            extract_user_paper_profile,
+        )
+        from app.schemas.deliverable_schema import CoreDeliverableType
+
+        profile = extract_user_paper_profile(
+            answer,
+            {"our_work": state.get("user_paper_profile") or state.get("our_work") or {}},
+        )
+        state["user_paper_profile"] = profile.model_dump(mode="json")
+        state["our_work"] = {
+            "research_problem": profile.research_problem,
+            "method_name": profile.proposed_method or profile.research_direction or "",
+            "method_summary": profile.proposed_method or profile.research_direction or "",
+            "innovations": profile.main_contributions,
+        }
+        readiness = check_deliverable_readiness(
+            CoreDeliverableType.RELATED_WORK, state, phase="pre_retrieval"
+        )
+        history = state.setdefault("conversation_history", [])
+        history.append({"role": "user", "content": answer, "type": "clarification_answer"})
+        if not readiness.ready:
+            question = readiness.clarification_question or "请同时说明你的研究问题和计划采用的方法路线。"
+            history.append({"role": "assistant", "content": question, "type": "clarification"})
+            updated = {**clarification, "question": question, "missing_inputs": readiness.missing_inputs}
+            self.repo.save(
+                session_id=session_id,
+                status="needs_clarification",
+                original_query=session["original_query"],
+                state=state,
+                clarification=updated,
             )
-            state["user_paper_profile"] = profile.model_dump(mode="json")
-            state["our_work"] = {
-                "research_problem": profile.research_problem,
-                "method_name": profile.proposed_method or profile.research_direction or "",
-                "method_summary": profile.proposed_method or profile.research_direction or "",
-                "innovations": profile.main_contributions,
+            self.db.commit()
+            return {
+                "session_id": session_id, "status": "needs_clarification", "answer": question,
+                "topic": (state.get("research_request") or {}).get("topic"),
+                "research_request": state.get("research_request") or {}, "clarification": updated,
+                "steps": [], "references": [], "paper_cards": [], "clusters": [], "errors": [],
             }
-            readiness = check_deliverable_readiness(
-                CoreDeliverableType.RELATED_WORK, state, phase="pre_retrieval"
-            )
-            history = state.setdefault("conversation_history", [])
-            history.append({"role": "user", "content": answer, "type": "clarification_answer"})
-            if not readiness.ready:
-                question = readiness.clarification_question or "请同时说明你的研究问题和计划采用的方法路线。"
-                history.append({"role": "assistant", "content": question, "type": "clarification"})
-                updated = {**clarification, "question": question, "missing_inputs": readiness.missing_inputs}
-                self.repo.save(
-                    session_id=session_id,
-                    status="needs_clarification",
-                    original_query=session["original_query"],
-                    state=state,
-                    clarification=updated,
-                )
-                self.db.commit()
-                return {
-                    "session_id": session_id, "status": "needs_clarification", "answer": question,
-                    "topic": (state.get("research_request") or {}).get("topic"),
-                    "research_request": state.get("research_request") or {}, "clarification": updated,
-                    "steps": [], "references": [], "paper_cards": [], "clusters": [], "errors": [],
-                }
-            return self._start_turn(
-                AgentRequest(
-                    session_id=session_id,
-                    user_query=session["original_query"],
-                ),
-                trusted_state=state,
-            )
+        return self._start_turn(
+            AgentRequest(
+                session_id=session_id,
+                user_query=session["original_query"],
+            ),
+            trusted_state=state,
+        )
+
+    def _resume_clarification_scope_confirmation(
+        self,
+        session_id: str,
+        session: dict[str, Any],
+        state: dict[str, Any],
+        clarification: dict[str, Any],
+        answer: str,
+    ) -> dict[str, Any]:
         if self.progress_callback:
             self.progress_callback("preflight:resolving_clarification", 0, 14)
         resolution = resolve_scope_conversational(clarification, answer, llm=self.llm)
@@ -766,7 +880,13 @@ class ResearchConversationService:
         clarification: dict[str, Any],
         answer: str,
     ) -> dict[str, Any]:
-        """理解用户对质量门禁的自由回答，并从最小必要阶段恢复。"""
+        """理解用户对质量门禁的自由回答，并从最小必要阶段恢复。
+
+        WHY: 本方法曾是 346 行的单体分发表（按 decision["action"] 分支）。
+        现在拆分为 app/services/quality_decision_handlers.py 里的独立函数，
+        本方法只负责按原始顺序构建 QualityDecisionContext 并依次调用——
+        调用顺序与原方法逐行对应，任何分支的判断条件和执行逻辑都未改变。
+        """
         decision = self._parse_quality_decision(answer, clarification)
         history = list(state.get("conversation_history") or [])
         history.append({
@@ -775,334 +895,50 @@ class ResearchConversationService:
             "type": "quality_decision_answer",
         })
         if decision is None:
-            question = (
-                "我无法把这句话映射为可执行的恢复动作。请按上一条消息明确提供"
-                "所需输入或访问条件；如果不再继续，请说明结束任务。"
+            ctx = QualityDecisionContext(
+                service=self, session_id=session_id, session=session, state=state,
+                clarification=clarification, answer=answer, decision={}, history=history,
             )
-            if clarification.get("required_user_input"):
-                question = f"继续执行仍需要：{clarification['required_user_input']}。请提供对应材料，或结束任务。"
-            updated = {
-                **clarification,
-                "question": question,
-                "turn_count": int(clarification.get("turn_count") or 1) + 1,
-            }
-            history.append({"role": "assistant", "content": question, "type": "clarification"})
-            state["conversation_history"] = self._retain_history(history)
-            self.repo.save(
-                session_id=session_id,
-                status="needs_clarification",
-                original_query=session["original_query"],
-                state=state,
-                clarification=updated,
-            )
-            self.db.commit()
-            return self._clarification_result(session_id, state, updated, question)
+            return handle_unparseable_quality_decision(ctx)
 
         if decision["action"] == "stop":
-            snapshot = dict(state.get("result_snapshot") or {})
-            message = "已按你的决定结束本次任务；未通过质量门禁的正文不会作为正式结果交付。"
-            snapshot.update({
-                "session_id": session_id,
-                "status": "blocked",
-                "clarification": None,
-                "termination_reason": "user_ended_unsatisfied_research",
-                "answer": message,
-            })
-            history.append({"role": "assistant", "content": message, "type": "quality_decision"})
-            state["conversation_history"] = self._retain_history(history)
-            state["result_snapshot"] = snapshot
-            self.repo.save(
-                session_id=session_id,
-                status="blocked",
-                original_query=session["original_query"],
-                state=state,
+            ctx = QualityDecisionContext(
+                service=self, session_id=session_id, session=session, state=state,
+                clarification=clarification, answer=answer, decision=decision, history=history,
             )
-            self.db.commit()
-            return snapshot
+            return handle_quality_decision_stop(ctx)
 
-        editable = dict(state.get("editable_research_state") or {})
-        from app.agent.recovery.generation_recovery import recovery_action_count
-        from app.core.config import get_settings
-        from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
+        ctx = QualityDecisionContext(
+            service=self, session_id=session_id, session=session, state=state,
+            clarification=clarification, answer=answer, decision=decision, history=history,
+            editable=dict(state.get("editable_research_state") or {}),
+        )
 
-        stop_reason = (
-            "任务级恢复预算已耗尽"
-            if recovery_action_count(editable or state) >= int(get_settings().recovery_total_action_budget)
-            # WHY: 明确选择补检索可撤销旧的“不扩证”决定，但不能重置检索轮次或总预算。
-            else route_recovery_stop_reason({**editable, "allow_evidence_expansion": True})
-            if decision["action"] in {"retry_search", "include_more_types"} else ""
-        )
-        if stop_reason:
-            return self._persist_exhausted_quality_result(
-                session_id=session_id, original_query=session["original_query"], state=state,
-                result=dict(state.get("result_snapshot") or {}),
-                decision={"reason": stop_reason, "issues": clarification.get("blocking_issues") or []},
-                history=history,
-            )
-        denied = forbidden_quality_actions({**state, **editable}, session["original_query"])
-        action = decision["action"]
-        if action in denied:
-            if explicit_constraint_change(answer, action):
-                changes = list(editable.get("quality_constraint_changes") or state.get("quality_constraint_changes") or [])
-                changes.append({"action": action, "source_text": answer})
-                editable["quality_constraint_changes"] = changes
-                state["quality_constraint_changes"] = changes
-                # WHY: 改约后旧恢复决策不再代表当前授权；历史及总预算仍保留。
-                editable.pop("active_quality_recovery", None)
-                editable.pop("quality_recovery_decision", None)
-            else:
-                return self._persist_exhausted_quality_result(
-                    session_id=session_id, original_query=session["original_query"],
-                    state=state, result=dict(state.get("result_snapshot") or {}),
-                    decision={"reason": denied[action], "issues": clarification.get("blocking_issues") or []},
-                    history=history,
-                )
-        recovery_attempts = int(
-            editable.get("quality_recovery_attempts")
-            or state.get("quality_recovery_attempts")
-            or clarification.get("recovery_attempts")
-            or 0
-        )
-        from app.agent.topic_disambiguation import reconcile_selected_scope_from_history
+        budget_result = check_quality_recovery_budget_exhausted(ctx)
+        if budget_result is not None:
+            return budget_result
 
-        reconciled_scope = reconcile_selected_scope_from_history(
-            editable.get("selected_scope") or state.get("selected_scope"),
-            state.get("topic_interpretations") or [],
-            history,
-        )
-        if reconciled_scope:
-            state["selected_scope"] = reconciled_scope
-            editable["selected_scope"] = reconciled_scope
-        research_request = dict(
-            editable.get("research_request")
-            or state.get("research_request")
-            or {}
-        )
-        # 旧会话可能只将“至少 N 篇”保存在 research_request；恢复时把约束
-        # 来源同步到工作状态，确保重试仍执行同一篇数门禁。
-        if research_request.get("max_papers_explicit") is not None:
-            editable["max_papers_explicit"] = bool(
-                research_request.get("max_papers_explicit")
-            )
-        for key in ("required_reference_count", "max_papers"):
-            if editable.get(key) is None and research_request.get(key) is not None:
-                editable[key] = research_request[key]
-        refreshed_frame = self._refresh_open_alternative_semantics(
-            session["original_query"],
-            history,
-            editable.get("research_semantic_frame") or state.get("research_semantic_frame") or {},
-            str(
-                editable.get("canonical_topic")
-                or state.get("canonical_topic")
-                or research_request.get("topic")
-                or session["original_query"]
-            ),
-            editable.get("core_deliverables") or state.get("core_deliverables") or [],
-            llm=self.llm,
-        )
-        if refreshed_frame:
-            editable["research_semantic_frame"] = refreshed_frame
-            state["research_semantic_frame"] = refreshed_frame
-            research_request["semantic_frame"] = refreshed_frame
+        denied_result = check_quality_action_denied(ctx)
+        if denied_result is not None:
+            return denied_result
+
+        reconcile_quality_decision_context(ctx)
+
         if decision["action"] == "force_generate":
-            if not editable or not (editable.get("paper_cards") or []):
-                raise ValueError("当前会话没有可用于生成的论文证据，请重新提交研究请求")
-            # WHY: force_generate 是"照原要求尽力生成"，不是"把要求降到当前水平"。
-            # 曾在此用阻断消息里的 actual（生成后即已引用篇数）覆盖
-            # required_reference_count/max_papers，使 synthesis 的 cited < requested
-            # 恒假、用户显式的 40 篇要求凭空消失并被判为达标。降低达标线只能由
-            # accept_available 分支执行（用户明确说"接受当前 N 篇"，属授权路径）。
-            editable.update({
-                "best_effort_generation": True,
-                "automatic_best_effort_generation": False,
-                "allow_unvalidated_taxonomy": True,
-                "quality_recovery_attempts": recovery_attempts,
-                "research_request": research_request,
-                "conversation_history": self._retain_history(history),
-            })
-            return self._regenerate_and_persist(
-                session_id, session["original_query"], state, editable
-            )
+            return handle_force_generate(ctx)
+
         if decision["action"] in {"accept_available", "regenerate_existing", "repair_taxonomy"}:
-            available = int(
-                decision.get("available")
-                or clarification.get("available")
-                or len(editable.get("paper_cards") or [])
-            )
-            if available < 1 or not editable:
-                raise ValueError("当前会话没有可恢复的论文证据，请重新提交研究请求")
-            if decision["action"] == "accept_available":
-                if "original_required_reference_count" not in editable:
-                    editable["original_required_reference_count"] = editable.get("required_reference_count")
-                if "original_required_reference_count" not in research_request:
-                    research_request["original_required_reference_count"] = research_request.get("required_reference_count")
-                editable.update({
-                    "required_reference_count": available,
-                    "max_papers": available,
-                    "max_papers_explicit": True,
-                    "generation_limit": max(available, int(editable.get("generation_limit") or 0)),
-                })
-                research_request.update({
-                    "required_reference_count": available,
-                    "max_papers": available,
-                    "max_papers_explicit": True,
-                })
-            else:
-                editable["conservative_regeneration"] = True
-                if decision["action"] == "regenerate_existing":
-                    # “保守重写”要求回到严格证据边界；之前获准发布的
-                    # best-effort 标记不能继续让本轮失败正文被当作可发布草稿。
-                    editable["best_effort_generation"] = False
-                    editable["automatic_best_effort_generation"] = False
-                    editable["allow_unvalidated_taxonomy"] = False
-                    editable.pop("forced_generation_issues", None)
-                    if re.search(r"基于(?:当前|现有).{0,8}证据", str(answer or "")):
-                        editable["allow_evidence_expansion"] = False
-                        research_request["allow_evidence_expansion"] = False
-                
-            if decision["action"] == "repair_taxonomy":
-                from app.schemas.taxonomy_schema import DynamicTaxonomy
-                from app.tools.cluster_papers import taxonomy_fingerprint
-                
-                taxonomy_data = editable.get("dynamic_taxonomy") or state.get("dynamic_taxonomy") or {}
-                if taxonomy_data and taxonomy_data.get("themes"):
-                    current_fp = taxonomy_fingerprint(DynamicTaxonomy.model_validate(taxonomy_data))
-                    last_fp = editable.get("last_taxonomy_fingerprint")
-                    if last_fp and current_fp == last_fp:
-                        raise ValueError(
-                            "分类结果与上一版本相同，不能通过重复分类取得进展；"
-                            "系统会保留现有证据和已验证检查点。"
-                        )
-                    editable["last_taxonomy_fingerprint"] = current_fp
-                
-                editable["force_taxonomy_remediation"] = True
-                
-            editable["research_request"] = research_request
-            editable["conversation_history"] = self._retain_history(history)
-            editable["quality_recovery_attempts"] = recovery_attempts + 1
-            return self._regenerate_and_persist(
-                session_id, session["original_query"], state, editable
-            )
+            return handle_accept_regenerate_repair(ctx)
 
         if decision["action"] == "retry_search" and clarification.get("recovery_kind") == "focus_coverage":
-            from app.agent.recovery.generation_recovery import decide_generation_recovery
-            from app.core.config import get_settings
-            from app.schemas.recovery_schema import RecoveryAction, RecoveryStatus
+            return handle_retry_search_focus_coverage(ctx)
 
-            # WHY: 用户撤销“禁止扩证”后必须重新运行质量恢复决策；普通 retry_search
-            # 没有活动重点决策，在自主模式下可能只做路线补检索，仍漏掉缺失重点。
-            editable["allow_evidence_expansion"] = True
-            research_request["allow_evidence_expansion"] = True
-            editable["research_request"] = research_request
-            state["research_request"] = research_request
-            state["editable_research_state"] = editable
-            recovery = decide_generation_recovery(
-                editable, max_actions=int(get_settings().recovery_total_action_budget)
-            )
-            recovery_data = recovery.model_dump(mode="json")
-            if recovery.status == RecoveryStatus.EXHAUSTED:
-                return self._persist_exhausted_quality_result(
-                    session_id=session_id,
-                    original_query=session["original_query"],
-                    state=state,
-                    result={"research_state": editable},
-                    decision=recovery_data,
-                    history=history,
-                )
-            if recovery.action != RecoveryAction.TARGETED_SEARCH:
-                raise ValueError(f"当前重点补检索不能执行：{recovery.reason}")
-            return self._execute_quality_recovery_decision(
-                session_id=session_id,
-                original_query=session["original_query"],
-                state=state,
-                result={"research_state": editable},
-                decision=recovery_data,
-                history=history,
-            )
-
-        # 生成后“引用篇数不足”不一定意味着证据池不足。若现有卡片已经达到
-        # 用户要求，优先做确定性保守重写，避免用完全相同的查询重复检索。
         if decision["action"] == "retry_search" and clarification.get("phase") == "post_generation":
-            requested = int(clarification.get("requested") or 0)
-            evidence_pool = len(editable.get("paper_cards") or [])
-            if requested and evidence_pool >= requested and editable:
-                editable["conservative_regeneration"] = True
-                editable["conversation_history"] = self._retain_history(history)
-                editable["quality_recovery_attempts"] = recovery_attempts + 1
-                return self._regenerate_and_persist(
-                    session_id, session["original_query"], state, editable
-                )
+            shortcut_result = check_retry_search_post_generation_shortcut(ctx)
+            if shortcut_result is not None:
+                return shortcut_result
 
-        # 改变检索边界时以 editable_research_state 为工作底稿，复用前轮候选、
-        # 详情和证据卡片；只有范围本身被重新定义时才需要完整重新规划。
-        query_suffix = ""
-        editable["quality_recovery_attempts"] = recovery_attempts + 1
-        state["quality_recovery_attempts"] = recovery_attempts + 1
-        if decision["action"] == "expand_time_range":
-            years = int(decision.get("years") or 5)
-            end_year = int(research_request.get("end_year") or editable.get("end_year") or 0)
-            if not end_year:
-                from app.utils.date_utils import current_year
-
-                end_year = current_year()
-            previous_start = int(
-                research_request.get("start_year") or editable.get("start_year") or end_year
-            )
-            expanded_start = end_year - years + 1
-            research_request.update({
-                "start_year": expanded_start,
-                "end_year": end_year,
-                "year_range_explicit": True,
-            })
-            editable.update({
-                "start_year": expanded_start,
-                "end_year": end_year,
-                "year_range_explicit": True,
-                "incremental_retrieval": True,
-                "incremental_search_window": {
-                    "start_year": expanded_start,
-                    "end_year": previous_start - 1,
-                },
-            })
-            query_suffix = f"用户在质量决策中将时间范围扩大为近{years}年。"
-        elif decision["action"] == "broaden_scope":
-            research_request["scope_adjustment"] = answer
-            relaxed_scope = dict(editable.get("selected_scope") or state.get("selected_scope") or {})
-            relaxed_scope["exclude_terms"] = []
-            relaxed_scope["label"] = str(relaxed_scope.get("label") or "研究范围") + "（已放宽）"
-            editable["selected_scope"] = relaxed_scope
-            state["selected_scope"] = relaxed_scope
-            editable["incremental_retrieval"] = True
-            query_suffix = f"用户在质量决策中放宽研究范围：{answer}"
-        else:
-            # WHY: 旧会话的 include_more_types 答案仍可恢复；文献类型从未
-            # 被该字段筛除，因此按有界补检索执行，不写无人消费的开关。
-            editable["incremental_retrieval"] = True
-            editable["allow_evidence_expansion"] = True
-            research_request["allow_evidence_expansion"] = True
-            query_suffix = "用户要求保持当前约束并继续补充检索。"
-
-        state["research_request"] = research_request
-        state["intent_context_role"] = "working_query"
-        state["conversation_history"] = self._retain_history(history)
-        editable["research_request"] = research_request
-        editable["conversation_history"] = self._retain_history(history)
-        resumed_query = f"{session['original_query']}\n\n{query_suffix}"
-        if decision["action"] in {
-            "expand_time_range", "retry_search", "broaden_scope", "include_more_types"
-        } and editable:
-            return self._continue_retrieval_and_persist(
-                session_id,
-                session["original_query"],
-                state,
-                editable,
-            )
-        return self._run_and_persist(
-            session_id,
-            resumed_query,
-            state,
-            original_query=session["original_query"],
-        )
+        return handle_incremental_retrieval_decision(ctx)
 
     def _continue_retrieval_and_persist(
         self,

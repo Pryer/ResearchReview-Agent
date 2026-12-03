@@ -4,11 +4,13 @@
 """
 
 from __future__ import annotations
+import hashlib
+import json
 
 from contextlib import contextmanager
 from typing import Generator
 
-from sqlalchemy import create_engine, event, inspect
+from sqlalchemy import create_engine, event, inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
@@ -17,6 +19,9 @@ from app.core.logger import get_logger
 logger = get_logger(__name__)
 
 settings = get_settings()
+
+_EVIDENCE_CARD_MIGRATION_COMPONENT = "evidence_card_columns"
+_EVIDENCE_CARD_MIGRATION_VERSION = 1
 
 # SQLite 需要 check_same_thread=False 以支持多线程（如 Streamlit）
 _is_sqlite = settings.database_url.startswith("sqlite")
@@ -107,6 +112,37 @@ def _migrate_sqlite_evidence_card_columns() -> None:
                 "ALTER TABLE reviews ADD COLUMN claim_verification_json TEXT"
             )
         logger.info("Migrated reviews column: claim_verification_json")
+
+    # WHY: 以上两段 ALTER TABLE 只按列是否存在做幂等判断，没有留下可审计的版本
+    # 记录；复用 architecture_migrations.py 里已经建立的 research_schema_versions
+    # 表登记一条 component='evidence_card_columns' 的版本号，便于后续有人改动
+    # additions/字段集合时能显式发现"内容变了但版本号没跟着变"，而不是只能
+    # 靠运行时报错或人工比对列清单。这里只做"读 + insert 一行版本记录"，
+    # 不改变上面任何一条 ALTER TABLE 的行为，是纯增量的可追溯性补丁。
+    from app.database.architecture_migrations import versions as _schema_versions
+    signature = {"paper_cards_columns": sorted(additions), "reviews_columns": ["claim_verification_json"]}
+    checksum = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
+    with engine.begin() as connection:
+        _schema_versions.create(connection, checkfirst=True)
+        current = connection.execute(
+            select(_schema_versions).where(_schema_versions.c.component == _EVIDENCE_CARD_MIGRATION_COMPONENT)
+        ).mappings().first()
+        if current is None:
+            connection.execute(_schema_versions.insert().values(
+                component=_EVIDENCE_CARD_MIGRATION_COMPONENT,
+                version=_EVIDENCE_CARD_MIGRATION_VERSION,
+                checksum=checksum,
+            ))
+        elif current["checksum"] != checksum:
+            # WHY: additions 字典的字段集合变了但版本号没有同步提升；只记日志，
+            # 不阻断启动——这组列本身允许持续追加，阻断会违反"向后兼容追加"
+            # 这条既有设计约束；但必须留下显式信号而不是悄悄覆盖版本记录。
+            logger.warning(
+                "evidence_card_columns migration signature changed without a version bump "
+                "(recorded version=%s, checksum stored=%s, now=%s); update "
+                "_EVIDENCE_CARD_MIGRATION_VERSION if this addition is intentional.",
+                current["version"], current["checksum"], checksum,
+            )
 
 
 def get_db() -> Generator[Session, None, None]:

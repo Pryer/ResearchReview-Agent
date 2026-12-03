@@ -28,9 +28,9 @@ def test_cnki_search():
     
     # 显示当前配置
     print(f"配置信息：")
-    print(f"  CNKI_HEADLESS: {settings.cnki_headless}")
-    print(f"  CNKI_CHROMEDRIVER_PATH: {settings.cnki_chromedriver_path}")
-    print(f"  CNKI_HOME_WAIT_SECONDS: {settings.cnki_home_wait_seconds}")
+    print(f"  CNKI_HEADLESS: {settings.cnki.headless}")
+    print(f"  CNKI_CHROMEDRIVER_PATH: {settings.cnki.chromedriver_path}")
+    print(f"  CNKI_HOME_WAIT_SECONDS: {settings.cnki.home_wait_seconds}")
     print()
     
     # 测试查询

@@ -2,10 +2,47 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.core.config import get_settings
+
+
+@pytest.mark.parametrize("endpoint", ["job", "cancel", "session"])
+def test_legacy_final_answer_error_is_redacted_on_read(monkeypatch, endpoint):
+    from app.api import routes_review
+    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_artifact_service import ResearchArtifactService
+    from app.services.research_job_service import ResearchJobService
+
+    detail = "INTERNAL_FINAL_ANSWER_ERROR"
+    raw_error = f"final_answer: {detail}"
+    stored = {
+        "answer": f"执行过程中出现错误：{raw_error}",
+        "errors": [{"code": "search_results_empty", "message": ""}, raw_error],
+        "steps": [{"step_name": "final_answer", "status": "failed",
+                   "error": detail, "input_data": {"errors": [raw_error]}}],
+        "research_state": {"main_agent_trajectory": [detail]},
+    }
+    if endpoint == "session":
+        monkeypatch.setattr(ResearchSessionRepository, "get", lambda *_: {
+            "status": "completed", "state": {"result_snapshot": stored},
+        })
+        monkeypatch.setattr(ResearchArtifactService, "read_published_delivery", lambda *a, **kw: None)
+        response = routes_review.get_research_session_api("session", db=None)
+    else:
+        action = "get" if endpoint == "job" else "cancel"
+        monkeypatch.setattr(ResearchJobService, action, lambda *_: {"result": stored})
+        route = routes_review.get_research_job_api if endpoint == "job" else routes_review.cancel_research_job_api
+        response = route("job", db=None)
+
+    result = response.data["result"]
+    assert detail not in str(result)
+    assert result["errors"][0]["code"] == "search_results_empty"
+    assert result["errors"][1]["code"] == "final_answer_failed"
+    assert result["steps"][0]["status"] == "failed"
+    assert detail in str(stored)
 
 
 def test_health_endpoint():
@@ -46,5 +83,22 @@ def test_optional_api_key_protects_metrics_and_business_routes():
             "/metrics", headers={"X-API-Key": "test-secret"}
         ).status_code == 200
         assert client.get("/api/reviews/sessions/missing").status_code == 401
+    finally:
+        settings.app_api_key = previous
+
+
+def test_optional_api_key_protects_docs_redoc_and_openapi():
+    """/docs /redoc /openapi.json 必须与 /metrics 一样遵循可选 API Key 保护。"""
+    settings = get_settings()
+    previous = settings.app_api_key
+    settings.app_api_key = "test-secret"
+    try:
+        client = TestClient(app)
+        assert client.get("/docs").status_code == 401
+        assert client.get("/redoc").status_code == 401
+        assert client.get("/openapi.json").status_code == 401
+        assert client.get("/docs", headers={"X-API-Key": "test-secret"}).status_code == 200
+        assert client.get("/redoc", headers={"X-API-Key": "test-secret"}).status_code == 200
+        assert client.get("/openapi.json", headers={"X-API-Key": "test-secret"}).status_code == 200
     finally:
         settings.app_api_key = previous

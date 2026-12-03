@@ -209,7 +209,7 @@ def search_papers(
                 ))
             continue
         # WHY: 调用方指定来源不能授予访问权限；旧会话恢复也必须遵守当前部署开关。
-        if source == "cnki" and not get_settings().cnki_enabled:
+        if source == "cnki" and not get_settings().cnki.enabled:
             if diagnostics is not None:
                 diagnostics.append(_diagnostic_for_outcome(
                     source, "skipped", error_code="SOURCE_DISABLED",

@@ -27,9 +27,9 @@ def _pin_detail_limit(monkeypatch, limit: int) -> None:
     额度现在按 demand_factor x max_results 自适应，并受上下限钳制；这些用例
     要验证"额度花在哪些记录上"，需要一个确定的额度，故同时钉住三个旋钮。
     """
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_limit", limit)
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_max", limit)
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_demand_factor", 1.0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_limit", limit)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_max", limit)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_demand_factor", 1.0)
 
 
 def _record(title: str, year: int) -> dict:
@@ -64,7 +64,7 @@ def _install_pages(monkeypatch, pages: list[list[dict]]):
 
 @pytest.fixture(autouse=True)
 def _reset_cnki_guards(monkeypatch):
-    monkeypatch.setattr(cnki_client.settings, "cnki_enabled", True)
+    monkeypatch.setattr(cnki_client.settings.cnki, "enabled", True)
     get_circuit_breaker("cnki", failure_threshold=2, recovery_timeout=120.0).reset()
     # 本机测试环境未安装 selenium；翻页逻辑本身与驱动实现无关。
     monkeypatch.setattr(cnki_client, "SELENIUM_AVAILABLE", True)
@@ -72,12 +72,12 @@ def _reset_cnki_guards(monkeypatch):
         "app.core.rate_limiter.get_rate_limiter", lambda *a, **k: _PermissiveLimiter(),
     )
     # 详情页增强与本用例无关，关闭以免触发 parse_detail。
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_limit", 0)
-    monkeypatch.setattr(cnki_client.settings, "cnki_adaptive_year_paging", True)
-    monkeypatch.setattr(cnki_client.settings, "cnki_year_boundary_pages", 1)
-    monkeypatch.setattr(cnki_client.settings, "cnki_max_pages", 15)
-    monkeypatch.setattr(cnki_client.settings, "cnki_max_results_ceiling", 300)
-    monkeypatch.setattr(cnki_client.settings, "cnki_paging_time_budget_seconds", 600.0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_limit", 0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "adaptive_year_paging", True)
+    monkeypatch.setattr(cnki_client.settings.cnki, "year_boundary_pages", 1)
+    monkeypatch.setattr(cnki_client.settings.cnki, "max_pages", 15)
+    monkeypatch.setattr(cnki_client.settings.cnki, "max_results_ceiling", 300)
+    monkeypatch.setattr(cnki_client.settings.cnki, "paging_time_budget_seconds", 600.0)
     yield
     get_circuit_breaker("cnki", failure_threshold=2, recovery_timeout=120.0).reset()
 
@@ -118,7 +118,7 @@ def test_stops_at_year_boundary(monkeypatch):
 
 def test_boundary_requires_configured_consecutive_pages(monkeypatch):
     """boundary_pages=2 时单页抖动不触发停止。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_year_boundary_pages", 2)
+    monkeypatch.setattr(cnki_client.settings.cnki, "year_boundary_pages", 2)
     pages = [
         [_record(f"a-{i}", 2025) for i in range(20)],
         [_record(f"b-{i}", 2019) for i in range(20)],   # 抖动页
@@ -137,7 +137,7 @@ def test_boundary_requires_configured_consecutive_pages(monkeypatch):
 
 def test_result_cap_ceiling_stops_paging(monkeypatch):
     """总条数上限触顶即停止，防止宽泛检索式无限深翻。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_max_results_ceiling", 45)
+    monkeypatch.setattr(cnki_client.settings.cnki, "max_results_ceiling", 45)
     pages = [[_record(f"p{page}-{i}", 2025) for i in range(20)] for page in range(10)]
     _install_pages(monkeypatch, pages)
 
@@ -148,7 +148,7 @@ def test_result_cap_ceiling_stops_paging(monkeypatch):
 
 def test_page_limit_caps_adaptive_paging(monkeypatch):
     """页数硬上限生效。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_max_pages", 2)
+    monkeypatch.setattr(cnki_client.settings.cnki, "max_pages", 2)
     pages = [[_record(f"p{page}-{i}", 2025) for i in range(20)] for page in range(10)]
     _install_pages(monkeypatch, pages)
 
@@ -159,7 +159,7 @@ def test_page_limit_caps_adaptive_paging(monkeypatch):
 
 def test_time_budget_stops_paging(monkeypatch):
     """时长预算耗尽即停止。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_paging_time_budget_seconds", 1.0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "paging_time_budget_seconds", 1.0)
     pages = [[_record(f"p{page}-{i}", 2025) for i in range(20)] for page in range(10)]
     state = _install_pages(monkeypatch, pages)
 
@@ -203,7 +203,7 @@ def test_unparsable_years_do_not_stop_paging(monkeypatch):
 
 def test_fixed_paging_mode_preserved(monkeypatch):
     """关闭自适应时行为回到原固定页数逻辑。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_adaptive_year_paging", False)
+    monkeypatch.setattr(cnki_client.settings.cnki, "adaptive_year_paging", False)
     pages = [[_record(f"p{page}-{i}", 2025) for i in range(20)] for page in range(10)]
     _install_pages(monkeypatch, pages)
 
@@ -275,7 +275,7 @@ def test_detail_enrichment_skips_out_of_window_records(monkeypatch):
 def test_detail_failures_stop_enrichment_but_keep_results(monkeypatch):
     """连续详情失败仅停止增强，不让整次检索退化为 0 篇。"""
     _pin_detail_limit(monkeypatch, 10)
-    monkeypatch.setattr(cnki_client.settings, "cnki_max_consecutive_detail_failures", 2)
+    monkeypatch.setattr(cnki_client.settings.cnki, "max_consecutive_detail_failures", 2)
     records = [_record(f"课堂行为分析研究{i}", 2025) for i in range(6)]
     _install_pages(monkeypatch, [records])
 
@@ -296,7 +296,7 @@ def test_detail_failures_stop_enrichment_but_keep_results(monkeypatch):
 
 def test_legacy_enrichment_order_when_ranking_disabled(monkeypatch):
     """关闭开关时回到"按结果页顺序取前 N 条"的旧行为。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_rank_before_enrichment", False)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_rank_before_enrichment", False)
     _pin_detail_limit(monkeypatch, 2)
     records = [
         _record("与主题无关的园艺栽培技术", 2025),
@@ -349,7 +349,7 @@ def test_select_records_for_detail_respects_zero_limit():
 def test_detail_limit_scales_with_downstream_demand(monkeypatch):
     """额度随 max_results 增长，避免大结果池里多数文献只有标题年份。"""
     # autouse fixture 关闭了增强；这里恢复默认下限以验证缩放行为。
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_limit", 60)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_limit", 60)
     small = cnki_client.resolve_detail_enrichment_limit(30)
     large = cnki_client.resolve_detail_enrichment_limit(64)
     assert large > small
@@ -359,9 +359,9 @@ def test_detail_limit_scales_with_downstream_demand(monkeypatch):
 
 def test_detail_limit_respects_floor_and_ceiling(monkeypatch):
     settings = cnki_client.settings
-    monkeypatch.setattr(settings, "cnki_detail_enrichment_limit", 60)
-    monkeypatch.setattr(settings, "cnki_detail_enrichment_max", 120)
-    monkeypatch.setattr(settings, "cnki_detail_enrichment_demand_factor", 1.6)
+    monkeypatch.setattr(settings.cnki, "detail_enrichment_limit", 60)
+    monkeypatch.setattr(settings.cnki, "detail_enrichment_max", 120)
+    monkeypatch.setattr(settings.cnki, "detail_enrichment_demand_factor", 1.6)
 
     # 小请求不低于下限，避免小样本任务连基本摘要都拿不到。
     assert cnki_client.resolve_detail_enrichment_limit(5) == 60
@@ -371,14 +371,14 @@ def test_detail_limit_respects_floor_and_ceiling(monkeypatch):
 
 def test_detail_limit_zero_disables_enrichment(monkeypatch):
     """额度配 0 时整体关闭增强，沿用旧语义。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_enrichment_limit", 0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_enrichment_limit", 0)
     assert cnki_client.resolve_detail_enrichment_limit(100) == 0
 
 
 def test_detail_budget_is_independent_from_paging_budget(monkeypatch):
     """翻页耗时长时增强仍应拿到自己的时间预算。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_paging_time_budget_seconds", 1000.0)
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_time_budget_seconds", 1000.0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "paging_time_budget_seconds", 1000.0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_time_budget_seconds", 1000.0)
     _pin_detail_limit(monkeypatch, 3)
     records = [_record(f"课堂行为分析研究{i}", 2025) for i in range(3)]
     _install_pages(monkeypatch, [records])
@@ -407,7 +407,7 @@ def test_detail_budget_is_independent_from_paging_budget(monkeypatch):
 
 def test_detail_budget_exhaustion_stops_enrichment_only(monkeypatch):
     """增强预算耗尽只停止增强，已抓取的文献仍全部交付。"""
-    monkeypatch.setattr(cnki_client.settings, "cnki_detail_time_budget_seconds", 1.0)
+    monkeypatch.setattr(cnki_client.settings.cnki, "detail_time_budget_seconds", 1.0)
     _pin_detail_limit(monkeypatch, 5)
     records = [_record(f"课堂行为分析研究{i}", 2025) for i in range(5)]
     _install_pages(monkeypatch, [records])

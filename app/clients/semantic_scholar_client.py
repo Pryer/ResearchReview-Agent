@@ -18,17 +18,14 @@ from app.core.config import get_settings
 from app.core.logger import get_logger
 from app.core.retry_policy import bounded_request_timeout, interruptible_sleep, retry_after_seconds, check_retrieval_execution
 from app.schemas.paper_schema import PaperMetadata
+# WHY: 五个检索客户端（arxiv/crossref/openalex/semantic_scholar/cnki）此前
+# 各自逐字重复定义了这个诊断记录函数；下沉到 app.clients.diagnostics 后用
+# 别名导入保持调用点不变。
+from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
 
 logger = get_logger(__name__)
 settings = get_settings()
 
-
-def _record_search_diagnostic(outcome: str, *, error_code: str | None = None, message: str | None = None) -> None:
-    try:
-        from app.tools.search_papers import record_client_diagnostic
-        record_client_diagnostic(outcome, error_code=error_code, message=message)
-    except Exception:
-        pass
 
 S2_API_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
 _S2_COOLDOWN_UNTIL = 0.0

@@ -370,3 +370,24 @@ def test_main_terminal_result_does_not_start_outer_recovery_or_quality_clarifica
 def test_legacy_recovery_remains_available_without_new_main_protocol():
     from app.services.research_conversation_service import _has_hard_execution_stop
     assert not _has_hard_execution_stop({'status':'blocked','research_state':{'result_status':'blocked'},'errors':[]})
+
+
+def test_node_contract_violations_surface_as_non_blocking_check_issues():
+    """app/agent/decorators.py 的节点级契约违例此前只写入 state，没有任何读取点消费；
+    build_check_report 现在把它们并入报告，作为可见但不阻断的 warning。"""
+    s = prepared()
+    s.update(review='正文', contract_violations=[
+        {'node': 'search_node', 'missing_fields': ['retrieval_target']},
+        {'node': 'search_node', 'missing_fields': ['retrieval_target']},  # 重复的违例应去重
+        {'node': 'rank_node', 'missing_fields': ['core_keywords', 'start_year']},
+    ])
+    checked(s, passed=True)
+    report = s['check_report']
+    contract_issues = [i for i in report['issues'] if i['code'] == 'node_contract_violation']
+    assert len(contract_issues) == 2
+    reasons = {i['reason'] for i in contract_issues}
+    assert any('search_node' in r and 'retrieval_target' in r for r in reasons)
+    assert any('rank_node' in r and 'core_keywords' in r and 'start_year' in r for r in reasons)
+    assert all(not i['blocks_final'] and not i['blocks_draft'] for i in contract_issues)
+    # 非阻断：不应影响最终 passed / verdict。
+    assert report['verdict'] == 'passed' and s['quality_gate']['passed'] is True
