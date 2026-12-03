@@ -52,12 +52,14 @@ def test_seeded_commit_and_ack_interleavings(race_engine, monkeypatch, schedule)
     monkeypatch.setattr(Repository, '_start_heartbeat', lambda self: None)
     sid = f"race-{schedule['family']}-{schedule['seed']}"
     gate, resume, interrupt_sql, interrupt_done = (threading.Event() for _ in range(4))
+    gate_or_done = threading.Event()
     local, shared, actual_calls = threading.local(), {}, []
     family, phase = schedule['family'], schedule['phase']
 
     def pause(name):
         if name == phase and getattr(local, 'target', False):
             gate.set()
+            gate_or_done.set()
             assert resume.wait(10), f'scheduler did not release {schedule}'
 
     def before_sql(conn, cursor, sql, params, context, many):
@@ -158,6 +160,8 @@ def test_seeded_commit_and_ack_interleavings(race_engine, monkeypatch, schedule)
                 executor.execute(invocation, current, {operation: work})
                 shared['action_completed'] = True
             except Exception as exc:
+                if not gate.is_set():
+                    raise
                 assert is_control_exception(exc), f'{schedule}: unexpected {exc!r}'
                 shared['action_completed'] = False
 
@@ -183,8 +187,13 @@ def test_seeded_commit_and_ack_interleavings(race_engine, monkeypatch, schedule)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(action_thread)
+            # WHY: 动作在到达屏障前退出时，优先暴露线程异常，不能误报为等待屏障超时。
+            first.add_done_callback(lambda _: gate_or_done.set())
             try:
-                assert gate.wait(10), f'gate not reached: {schedule}'
+                assert gate_or_done.wait(10), f'gate not reached: {schedule}'
+                if not gate.is_set():
+                    first.result()
+                    pytest.fail(f'action completed before gate: {schedule}')
                 second = pool.submit(interrupt_thread)
                 if phase == 'cas_locked':
                     assert interrupt_sql.wait(5), f'writer did not enter SQL: {schedule}'

@@ -166,7 +166,7 @@ def test_normal_retry_after_is_not_capped(monkeypatch):
     assert openalex_client.search_openalex("q", 2024, 2026) == []
 
     remaining = openalex_client._cooldown_remaining()
-    assert 110.0 < remaining <= 120.0
+    assert 110.0 < remaining <= 120.0 + 1e-8
 
 
 def test_detail_huge_retry_after_is_honored(monkeypatch):

@@ -10,12 +10,18 @@ permissions:
 
 jobs:
   pytest:
+    name: pytest (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            timeout_minutes: 20
+          # Windows 的全量 SQLite 并发用例曾在 20 分钟上限处被中断。
+          - os: windows-latest
+            timeout_minutes: 30
     env:
       RRA_OFFLINE_TESTS: "1"
       CNKI_ENABLED: "false"
@@ -27,4 +33,4 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: python -m pip install -r requirements.txt pytest==7.4.0
-      - run: python -m pytest -q
+      - run: python -m pytest -q --durations=15
