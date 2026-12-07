@@ -69,8 +69,9 @@ ResearchReview-Agent/
 │   ├── services/              # 业务服务层
 │   │   ├── research_job_service.py        # 后台任务队列、重启恢复、取消
 │   │   ├── research_conversation_service.py  # 多轮会话（澄清、论文集合、版本与修订历史）
-│   │   ├── quality_decision_handlers.py     # 会话中的质量恢复决策与执行入口
-│   │   ├── research_execution_service.py / durable_execution_service.py # 资料、预算和租约作用域
+│   │   ├── quality_decision_handlers.py / quality_decision_parser.py # 会话中的质量决策词表解析与恢复执行入口
+│   │   ├── research_execution_service.py / durable_execution_service.py / durable_runtime.py # 资料、预算、租约与 CAS 运行管理
+│   │   ├── research_session_store.py      # 会话持久化门面（历史归档、资料外置/水合与崩溃恢复）
 │   │   ├── research_artifact_service.py # 会话级不可变资料、分片与恢复
 │   │   ├── research_memory_service.py # 截断前历史归档、迁移与增量摘要游标
 │   │   ├── llm_service.py / paper_service.py / review_service.py
@@ -80,11 +81,12 @@ ResearchReview-Agent/
 │   │                          #   paper_rerank / venue_tiers）、跨语言分支合并（branch_merge /
 │   │                          #   language_router / language_filter）、写作分发（write_deliverable）、
 │   │                          #   引用生成与校验、PDF 下载解析等
-│   ├── deliverables/          # 四类交付物规格与渲染器（背景/现状/相关工作/叙述性综述）+ few-shot 蓝本
+│   ├── deliverables/          # 四类交付物规格与渲染器（base_renderer + section_rewriter + section_text + 四类子类）+ few-shot 蓝本
 │   ├── schemas/               # Pydantic 模型（agent / paper / review / verification / taxonomy 等）
-│   ├── database/              # db.py / models.py / repositories.py；runtime_repository.py 管理 CAS/账本/快照
+│   ├── database/              # db.py / models.py / repositories.py（纯 ORM 仓储）；runtime_repository.py（底层租约时钟与取消原语）
 │   ├── core/                  # 横切能力：config、logger、exceptions、安全（API Key）、熔断器、限流、
 │   │                          #   指标、引用语法、引用密度、文本质量、检索源能力声明（source_capabilities）
+│   ├── runtime_kernel/        # 底层运行内核原语：控制异常、执行/取消上下文与 `@research_tool` 边界（仅依赖 stdlib 与 core）
 │   ├── frontend/              # Streamlit 界面（chat_app.py 主界面、query_utils.py、progress_labels.py 进度标签）
 │   ├── prompt/ + prompt_catalog.py  # 提示词与懒加载目录；prompt/writing/ 含章节、交付物、引言、相关工作等写作提示
 │   └── utils/                 # 通用工具（日期、去重、PDF、文本清洗、标题清洗 title_cleaner）

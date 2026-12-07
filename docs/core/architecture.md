@@ -6,7 +6,7 @@ local flows. Both can use ReAct, and Analysis evidence building can also use Pla
 
 ## Layers
 
-- app/api and app/services: requests, conversations, jobs, durable execution and resources.
+- app/api and app/services: requests, conversations, jobs, session store, durable runtime/execution and resources.
 - app/agent/task_main.py: task-level Main policy and controls.
 - app/agent/runtime: DelegationRunner, strategies, ActionExecutor and shared progress.
 - app/agent/policy and registry: capabilities, scope, admission and acceptance.
@@ -14,6 +14,7 @@ local flows. Both can use ReAct, and Analysis evidence building can also use Pla
 - app/clients and tools: source adapters and research operations.
 - app/schemas and database: grants, invocations, attempts, leases, budgets and checkpoints.
 - app/deliverables and prompt: writing specifications, renderers and role prompts.
+- app/runtime_kernel: low-level control exceptions, execution-context primitives and `@research_tool` boundary shared across layers (depends only on stdlib and `app/core`).
 
 ## Ownership Rules
 
