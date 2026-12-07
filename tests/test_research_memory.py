@@ -118,9 +118,9 @@ def test_database_marker_governs_legacy_import_across_reloaded_state(db):
 
 
 def test_public_history_does_not_expose_archive_keys(db):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.api.routes_review import get_research_session_api
-    ResearchSessionRepository(db).save("s", "created", "test", {
+    ResearchSessionStore(db).save("s", "created", "test", {
         "conversation_history": [{"role": "user", "content": "test"}]})
     db.commit()
     result = get_research_session_api("s", db)

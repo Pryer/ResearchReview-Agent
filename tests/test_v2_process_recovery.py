@@ -5,7 +5,7 @@ from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
 import pytest
 from app.database.models import ResearchRuntimeModel, ResearchInvocationModel, ResearchDelegationModel, ResearchAttemptModel, ResearchEventModel
-from app.database.runtime_repository import ResearchRuntimeRepository
+from app.services.durable_runtime import ResearchRuntimeRepository
 from app.schemas.delegation_schema import ActionInvocation
 from app.services.durable_execution_service import durable_scope
 from app.agent.execution_budget import budget_scope

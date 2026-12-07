@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import create_engine, event, func, update
 from sqlalchemy.orm import Session
 from app.database.models import Base, ResearchRuntimeModel
-from app.database.runtime_repository import ResearchRuntimeRepository
+from app.services.durable_runtime import ResearchRuntimeRepository
 
 
 @pytest.mark.parametrize('initially_expired', [False, True], ids=['expires_while_waiting', 'already_expired'])
@@ -19,8 +19,8 @@ def test_acquire_waiting_for_sqlite_writer_uses_database_execution_time(tmp_path
     event.listen(engine, 'connect', connect)
     Base.metadata.create_all(engine)
     monkeypatch.setattr(ResearchRuntimeRepository, '_start_heartbeat', lambda self: None)
-    monkeypatch.setattr('app.database.runtime_repository.time.time', lambda: logical_time[0])
-    monkeypatch.setattr('app.database.runtime_repository.lease_clock', lambda db: func.race_clock())
+    monkeypatch.setattr('app.services.durable_runtime.time.time', lambda: logical_time[0])
+    monkeypatch.setattr('app.services.durable_runtime.lease_clock', lambda db: func.race_clock())
     with Session(engine) as db:
         original = ResearchRuntimeRepository(db, 'clock', ttl=10)
         original.acquire({}, {})

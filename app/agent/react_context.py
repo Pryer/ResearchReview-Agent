@@ -8,10 +8,7 @@ from uuid import uuid4
 from typing import Any
 
 from app.core.config import get_settings
-
-
-class ContextBudgetExceeded(ValueError):
-    pass
+from app.runtime_kernel.exceptions import ContextBudgetExceeded
 
 
 def is_failure(item):

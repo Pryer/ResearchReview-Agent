@@ -12,7 +12,7 @@ from app.core.config import get_settings
 @pytest.mark.parametrize("endpoint", ["job", "cancel", "session"])
 def test_legacy_final_answer_error_is_redacted_on_read(monkeypatch, endpoint):
     from app.api import routes_review
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.services.research_artifact_service import ResearchArtifactService
     from app.services.research_job_service import ResearchJobService
 
@@ -26,7 +26,7 @@ def test_legacy_final_answer_error_is_redacted_on_read(monkeypatch, endpoint):
         "research_state": {"main_agent_trajectory": [detail]},
     }
     if endpoint == "session":
-        monkeypatch.setattr(ResearchSessionRepository, "get", lambda *_: {
+        monkeypatch.setattr(ResearchSessionStore, "get", lambda *_: {
             "status": "completed", "state": {"result_snapshot": stored},
         })
         monkeypatch.setattr(ResearchArtifactService, "read_published_delivery", lambda *a, **kw: None)

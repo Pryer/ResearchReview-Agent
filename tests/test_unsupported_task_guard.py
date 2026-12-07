@@ -9,7 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.agent.graph import run_research_agent
 from app.agent.unsupported_task_guard import check_unsupported_task
 from app.database.models import Base
-from app.database.repositories import ResearchSessionRepository
+from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest
 from app.services.research_conversation_service import ResearchConversationService
 
@@ -105,6 +105,6 @@ def test_conversation_guard_runs_before_disambiguation_and_runner():
     assert result["unsupported_task_guard"]["allowed"] is False
     assert result["references"] == []
     assert calls == []
-    saved = ResearchSessionRepository(db).get("unsupported-task")
+    saved = ResearchSessionStore(db).get("unsupported-task")
     assert saved["status"] == "blocked"
     assert saved["state"]["unsupported_task_guard"]["allowed"] is False

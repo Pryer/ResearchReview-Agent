@@ -46,7 +46,7 @@ def main():
     from sqlalchemy import event, select
     from app.database.db import engine, SessionLocal
     from app.database.models import Base, ResearchJobModel, ResearchRuntimeModel
-    from app.database.runtime_repository import ResearchRuntimeRepository
+    from app.services.durable_runtime import ResearchRuntimeRepository
     from app.schemas.agent_schema import AgentRequest
     from app.services.research_conversation_service import ResearchConversationService
     from app.services.research_job_service import ResearchJobService

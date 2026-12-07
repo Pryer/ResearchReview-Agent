@@ -10,7 +10,7 @@ import math
 import re
 from contextvars import ContextVar
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-from app.agent.execution_budget import submit_with_context
+from app.runtime_kernel import is_control_exception, submit_with_context
 from app.core.retry_policy import check_retrieval_execution, retrieval_cancellation
 from typing import Any, Callable, List, Optional
 
@@ -271,7 +271,6 @@ def search_papers(
             try:
                 return _invoke_client(*args)
             except Exception as exc:
-                from app.agent.execution_budget import is_control_exception
                 if is_control_exception(exc) or isinstance(exc, InterruptedError):
                     # WHY: 工作线程返回异常前停止同轮请求，避免单 worker 继续执行排队动作。
                     stop_workers(exc)
@@ -325,7 +324,6 @@ def search_papers(
                         # Deadline, cancellation and lease loss are execution-control
                         # signals, never ordinary per-provider search failures. Do not
                         # demote them to a failed diagnostic and keep searching.
-                        from app.agent.execution_budget import is_control_exception
                         if is_control_exception(e) or isinstance(e, InterruptedError):
                             for unfinished in future_to_meta:
                                 unfinished.cancel()

@@ -5,10 +5,9 @@
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import is_control_exception, research_tool, submit_with_context
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from app.agent.execution_budget import submit_with_context, is_control_exception
 from copy import deepcopy
 from typing import Any, Dict, List
 

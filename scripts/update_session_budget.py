@@ -14,7 +14,7 @@ def main():
     parser.add_argument("--token-limit", type=int, required=True)
     args = parser.parse_args()
     from app.database.db import SessionLocal
-    from app.database.runtime_repository import ResearchRuntimeRepository, RuntimeConflict
+    from app.services.durable_runtime import ResearchRuntimeRepository, RuntimeConflict
     try:
         with SessionLocal() as db:
             ledger = ResearchRuntimeRepository(db, args.session_id).update_token_limit(

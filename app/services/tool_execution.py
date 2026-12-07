@@ -1,57 +1,24 @@
 """副作用边界：Handler继承受限执行身份，回执与费用结算分别持久化。"""
 from contextlib import contextmanager
-from contextvars import ContextVar
-from dataclasses import dataclass
-from functools import wraps
 import hashlib
-import inspect
 import json
 import logging
 import time
 from uuid import uuid4
 
-from app.database.runtime_repository import RuntimeConflict
-
-
-class ToolAuthorizationError(RuntimeConflict):
-    pass
-
-
-@dataclass(frozen=True)
-class ToolContext:
-    delegation_id: str
-    invocation_id: str
-    invocation_attempt_id: str
-    task_id: str
-    action: str
-    grant_revision: int
-
-
-_CONTEXT = ContextVar('research_tool_context', default=None)
-_CALL = ContextVar('research_tool_call', default=None)
-_ARTIFACT_STORAGE = ContextVar('research_artifact_storage', default=False)
-
-
-def current_tool_context():
-    return _CONTEXT.get()
-
-
-def artifact_tool_context():
-    return None if _ARTIFACT_STORAGE.get() else _CONTEXT.get()
-
-
-@contextmanager
-def artifact_storage_scope():
-    # WHY: Repository内的纯资料存取不再递归创建工具回执；作用域不关闭其他工具校验。
-    token = _ARTIFACT_STORAGE.set(True)
-    try:
-        yield
-    finally:
-        _ARTIFACT_STORAGE.reset(token)
-
-
-def current_tool_call_id():
-    return _CALL.get()
+from app.runtime_kernel.exceptions import RuntimeConflict, ToolAuthorizationError
+from app.runtime_kernel.tool_boundary import (
+    ToolContext,
+    _ARTIFACT_STORAGE,
+    _CALL,
+    _CONTEXT,
+    _TOOL_EXECUTOR,
+    artifact_storage_scope,
+    artifact_tool_context,
+    current_tool_call_id,
+    current_tool_context,
+    research_tool,
+)
 
 
 @contextmanager
@@ -65,9 +32,11 @@ def tool_execution_scope(invocation):
     context = ToolContext(invocation.delegation_id, invocation.invocation_id, current[1],
                           task_id, invocation.action, invocation.grant_revision)
     token = _CONTEXT.set(context)
+    executor_token = _TOOL_EXECUTOR.set(ToolExecutor.execute)
     try:
         yield
     finally:
+        _TOOL_EXECUTOR.reset(executor_token)
         _CONTEXT.reset(token)
 
 
@@ -139,20 +108,3 @@ class ToolExecutor:
 
 
 execute_tool = ToolExecutor.execute
-
-
-def research_tool(name):
-    """包装真实客户端边界；纯函数、预算/检查点基础设施不套工具层。"""
-    def decorate(fn):
-        signature = inspect.signature(fn)
-        @wraps(fn)
-        def wrapped(*args, **kwargs):
-            if _CONTEXT.get() is None:
-                return fn(*args, **kwargs)
-            bound = signature.bind(*args, **kwargs)
-            bound.apply_defaults()
-            tool = name(bound.arguments) if callable(name) else name
-            return execute_tool(tool, lambda: fn(*args, **kwargs), arguments=bound.arguments,
-                                boundary=fn.__module__ + '.' + fn.__qualname__)
-        return wrapped
-    return decorate

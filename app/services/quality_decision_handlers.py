@@ -18,15 +18,88 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 from app.agent.quality_recovery_policy import (
     explicit_constraint_change,
     forbidden_quality_actions,
 )
 
-if TYPE_CHECKING:
-    from app.services.research_conversation_service import ResearchConversationService
+
+class QualityDecisionServicePort(Protocol):
+    """质量决策处理器依赖的最小会话服务接口，避免反向绑定完整会话服务类。"""
+
+    db: Any
+    repo: Any
+    llm: Any
+
+    def _retain_history(self, history: list[Any]) -> list[Any]: ...
+
+    def _clarification_result(
+        self,
+        session_id: str,
+        state: dict[str, Any],
+        clarification: dict[str, Any],
+        question: str,
+    ) -> dict[str, Any]: ...
+
+    def _persist_exhausted_quality_result(
+        self,
+        *,
+        session_id: str,
+        original_query: str,
+        state: dict[str, Any],
+        result: dict[str, Any],
+        decision: dict[str, Any],
+        history: list[Any],
+    ) -> dict[str, Any]: ...
+
+    def _refresh_open_alternative_semantics(
+        self,
+        original_query: str,
+        history: list[Any],
+        frame: dict[str, Any],
+        topic: str,
+        deliverables: list[str],
+        *,
+        llm: Any = None,
+    ) -> dict[str, Any] | None: ...
+
+    def _regenerate_and_persist(
+        self,
+        session_id: str,
+        original_query: str,
+        state: dict[str, Any],
+        editable: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+    def _execute_quality_recovery_decision(
+        self,
+        *,
+        session_id: str,
+        original_query: str,
+        state: dict[str, Any],
+        result: dict[str, Any],
+        decision: dict[str, Any],
+        history: list[Any],
+    ) -> dict[str, Any]: ...
+
+    def _continue_retrieval_and_persist(
+        self,
+        session_id: str,
+        original_query: str,
+        state: dict[str, Any],
+        editable: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+    def _run_and_persist(
+        self,
+        session_id: str,
+        query: str,
+        state: dict[str, Any],
+        *,
+        original_query: str,
+    ) -> dict[str, Any]: ...
 
 
 @dataclass
@@ -38,7 +111,7 @@ class QualityDecisionContext:
     之后才被赋值，因此这里允许为 ``None``/``0`` 的占位默认值。
     """
 
-    service: "ResearchConversationService"
+    service: QualityDecisionServicePort
     session_id: str
     session: dict[str, Any]
     state: dict[str, Any]

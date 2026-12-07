@@ -6,7 +6,7 @@ Semantic Scholar 提供免费的学术搜索 API，无需 key（有速率限制�
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import research_tool
 
 import threading
 import time

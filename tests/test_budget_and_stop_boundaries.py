@@ -152,3 +152,58 @@ def test_reservation_rejection_logs_safe_diagnostic_and_sends_no_request(caplog)
     assert "verify_claim_entailment" in diagnostic
     assert secret_prompt not in diagnostic
     assert "SECRET_PROMPT_CONTENT" not in diagnostic
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected"),
+    [
+        (lambda: __import__("app.runtime_kernel", fromlist=["AgentCancelledError"]).AgentCancelledError("c"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["AgentBudgetExceeded"]).AgentBudgetExceeded("b"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["AgentFinalizationRequired"]).AgentFinalizationRequired("f"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["AgentActionTimeout"]).AgentActionTimeout("t"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["AgentExecutionCancelled"]).AgentExecutionCancelled("ec"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["AgentExecutionStale"]).AgentExecutionStale("s"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["RuntimeConflict"]).RuntimeConflict("rc"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["ToolAuthorizationError"]).ToolAuthorizationError("ta"), True),
+        (lambda: __import__("app.runtime_kernel", fromlist=["ContextBudgetExceeded"]).ContextBudgetExceeded("cb"), True),
+        (lambda: __import__("app.core.exceptions", fromlist=["LLMProviderUnavailableError"]).LLMProviderUnavailableError("u"), True),
+        (lambda: ValueError("ordinary"), False),
+        (lambda: RuntimeError("ordinary"), False),
+        (lambda: KeyError("ordinary"), False),
+        (lambda: __import__("app.core.exceptions", fromlist=["LLMInvocationError"]).LLMInvocationError("inv"), False),
+        (lambda: __import__("app.core.exceptions", fromlist=["PaperSearchError"]).PaperSearchError("search"), False),
+    ],
+)
+def test_is_control_exception_classifies_all_stop_signals(exc_factory, expected):
+    from app.agent.execution_budget import is_control_exception as legacy_check
+    from app.runtime_kernel import is_control_exception
+
+    exc = exc_factory()
+    assert is_control_exception(exc) is expected
+    assert legacy_check(exc) is expected
+
+
+def test_runtime_kernel_reexports_preserve_class_and_contextvar_identity():
+    from app import runtime_kernel
+    from app.agent import execution, execution_budget, react_context
+    from app.database import runtime_repository
+    from app.runtime_kernel import context as kernel_context
+    from app.runtime_kernel import tool_boundary
+    from app.services import durable_execution_service, tool_execution
+
+    assert execution.AgentCancelledError is runtime_kernel.AgentCancelledError
+    assert execution_budget.AgentBudgetExceeded is runtime_kernel.AgentBudgetExceeded
+    assert execution_budget.AgentExecutionCancelled is runtime_kernel.AgentExecutionCancelled
+    assert execution_budget.AgentExecutionStale is runtime_kernel.AgentExecutionStale
+    assert execution_budget.AgentFinalizationRequired is runtime_kernel.AgentFinalizationRequired
+    assert execution_budget.AgentActionTimeout is runtime_kernel.AgentActionTimeout
+    assert react_context.ContextBudgetExceeded is runtime_kernel.ContextBudgetExceeded
+    assert runtime_repository.RuntimeConflict is runtime_kernel.RuntimeConflict
+    assert tool_execution.ToolAuthorizationError is runtime_kernel.ToolAuthorizationError
+    assert tool_execution.ToolContext is runtime_kernel.ToolContext
+    assert tool_execution.research_tool is runtime_kernel.research_tool
+    assert execution_budget._ACTIVE is kernel_context._ACTIVE
+    assert durable_execution_service._RUNTIME is kernel_context._RUNTIME
+    assert durable_execution_service._TASK is kernel_context._TASK
+    assert tool_execution._CONTEXT is tool_boundary._CONTEXT
+    assert tool_execution._CALL is tool_boundary._CALL

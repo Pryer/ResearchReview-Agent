@@ -38,7 +38,7 @@ class EmbeddingClient:
             )
             self.calls += 1
             self.usage.append(payload.get("usage"))
-            from app.agent.execution_budget import record_retrieval_usage
+            from app.runtime_kernel import record_retrieval_usage
 
             record_retrieval_usage(payload.get("usage"))
             records = (payload.get("output") or {}).get("embeddings")

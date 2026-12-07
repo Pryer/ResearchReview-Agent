@@ -94,7 +94,7 @@ class ConfigurationRevision(BaseModel):
 
 @router.patch("/sessions/{session_id}/configuration", response_model=APIResponse, summary="显式修订空闲任务配置")
 def revise_configuration_api(session_id: str, request: ConfigurationRevision, db: Session = Depends(get_db)):
-    from app.database.runtime_repository import ResearchRuntimeRepository, RuntimeConflict
+    from app.services.durable_runtime import ResearchRuntimeRepository, RuntimeConflict
     try:
         return APIResponse.ok(ResearchRuntimeRepository(db,session_id).revise_configuration(
             expected_revision=request.expected_revision,values=request.values))
@@ -126,9 +126,9 @@ def execution_report_file_api(session_id: str, report_id: str, name: str, db: Se
 @router.get("/sessions/{session_id}", response_model=APIResponse, summary="查询研究会话记忆")
 def get_research_session_api(session_id: str, db: Session = Depends(get_db)):
     """返回可展示的会话历史和当前结果，不暴露内部大体积执行状态。"""
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
 
-    session = ResearchSessionRepository(db).get(session_id)
+    session = ResearchSessionStore(db).get(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="研究会话不存在")
     state = session.get("state") or {}

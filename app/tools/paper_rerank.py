@@ -212,7 +212,7 @@ def llm_rerank_papers(
     batch_start = 0
     while batch_start < len(candidates):
         if should_cancel and should_cancel():
-            from app.agent.execution import AgentCancelledError
+            from app.runtime_kernel import AgentCancelledError
 
             raise AgentCancelledError("论文语义筛选已取消")
         i = batch_start
@@ -314,8 +314,7 @@ def llm_rerank_papers(
                             if len(screening_cache) > 1024:
                                 screening_cache.pop(next(iter(screening_cache)))
             except Exception as exc:
-                from app.agent.execution import AgentCancelledError
-                from app.agent.execution_budget import AgentBudgetExceeded
+                from app.runtime_kernel import AgentBudgetExceeded, AgentCancelledError
 
                 if isinstance(exc, (AgentCancelledError, AgentBudgetExceeded, InterruptedError)):
                     raise

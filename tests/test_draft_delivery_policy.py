@@ -178,7 +178,7 @@ def test_hard_request_limit_never_gives_final_model_call(monkeypatch):
 
 
 def test_runtime_idle_revision_preserves_usage_and_uses_cas(db):
-    from app.database.runtime_repository import ResearchRuntimeRepository,RuntimeConflict
+    from app.services.durable_runtime import ResearchRuntimeRepository,RuntimeConflict
     s=draft_state()
     with budget_scope(s):pass
     ledger=s['agent_execution_budget'];ledger['llm_requests']=9
@@ -194,7 +194,7 @@ def test_runtime_idle_revision_preserves_usage_and_uses_cas(db):
 
 
 def test_runtime_rejects_revision_while_owned(db):
-    from app.database.runtime_repository import ResearchRuntimeRepository,RuntimeConflict
+    from app.services.durable_runtime import ResearchRuntimeRepository,RuntimeConflict
     s=draft_state()
     with budget_scope(s):pass
     repo=ResearchRuntimeRepository(db,'s');repo.acquire(s,s['agent_execution_budget']);repo.snapshot(s,ledger=s['agent_execution_budget'])
@@ -277,7 +277,7 @@ def test_exact_main_arguments_are_dispatched_without_model_replanning():
 
 def test_live_delivery_poll_does_not_hydrate_or_hash_pdf(db):
     from app.services.research_artifact_service import ResearchArtifactService
-    from app.database.runtime_repository import ResearchRuntimeRepository
+    from app.services.durable_runtime import ResearchRuntimeRepository
     s=draft_state();publish_draft(s)
     with budget_scope(s):pass
     repo=ResearchRuntimeRepository(db,'s');repo.acquire(s,s['agent_execution_budget']);repo.snapshot(s,ledger=s['agent_execution_budget']);repo.release(s['agent_execution_budget'])

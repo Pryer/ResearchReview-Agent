@@ -7,7 +7,12 @@ import time
 from urllib.parse import urlparse
 
 import requests
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import (
+    active_budget,
+    check_execution,
+    record_retrieval_request,
+    research_tool,
+)
 
 
 class RetrievalProviderError(RuntimeError):
@@ -21,8 +26,6 @@ def post_json(url, key, body, *, timeout, retries, session=None, should_cancel=N
         raise RetrievalProviderError("检索模型端点或密钥未正确配置")
     transport = session or requests
     for attempt in range(retries + 1):
-        from app.agent.execution_budget import active_budget, check_execution, record_retrieval_request
-
         check_execution()
         if should_cancel and should_cancel():
             raise InterruptedError("检索模型调用已取消")

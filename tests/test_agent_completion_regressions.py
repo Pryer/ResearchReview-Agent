@@ -14,7 +14,7 @@ from app.agent.execution_budget import (
 )
 from app.core.config import get_settings
 from app.database.models import Base, ResearchSessionModel
-from app.database.repositories import ResearchSessionRepository
+from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest
 from app.schemas.agent_task_schema import AgentRole
 from app.services.research_artifact_service import (
@@ -106,7 +106,7 @@ def test_clarification_is_public_persisted_and_resumed_with_latest_constraints(d
     service = ResearchConversationService(db, llm=None)
     first = service._persist_or_pause_result("pause", "研究主题，至少40篇", current, output)
     assert first["status"] == "needs_clarification"
-    saved = ResearchSessionRepository(db).get("pause")
+    saved = ResearchSessionStore(db).get("pause")
     assert saved["clarification"]["needed"]
     assert saved["state"]["editable_research_state"]["result_status"] == "waiting_user"
     llm = Decisions(("report_blocked", {"reason": "尚需更多证据"}))
@@ -122,7 +122,7 @@ def test_clarification_is_public_persisted_and_resumed_with_latest_constraints(d
     assert goal["constraints"]["start_year"] == 2021
     assert goal["constraints"]["end_year"] == 2023
     assert any(item["name"] == "user_clarification" for item in goal["explicit_constraints"])
-    assert ResearchSessionRepository(db).get("pause")["clarification"] is None
+    assert ResearchSessionStore(db).get("pause")["clarification"] is None
 
 
 @pytest.mark.parametrize("status,expected", [("waiting_user", "needs_clarification"), ("cancelled", "cancelled"), ("failed", "failed"), ("blocked", "blocked")])
@@ -154,7 +154,7 @@ def test_artifact_roundtrip_externalizes_heavy_fields_and_document_locations(db)
                    claim_plans=[{"route_id": "r1"}], writing_plans=[{"section_id": "s1"}],
                    review="正文" * 17000, parsed_papers={"p1": {"pages": [{"page": 3, "text": "正文证据"}]}},
                    agent_task_results=[{"task_id": "t1", "status": "completed"}])
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     repo.save("external", "running", "query", {"editable_research_state": current})
     db.commit()
     raw = json.loads(db.get(ResearchSessionModel, "external").state_json)["editable_research_state"]
@@ -257,7 +257,7 @@ def test_old_session_mode_migrates_to_autonomous():
 
 
 def test_legacy_checkpoint_resumes_through_single_loop_without_losing_state(db, monkeypatch):
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     editable = state()
     editable.update(
         agent_orchestration_mode="legacy",

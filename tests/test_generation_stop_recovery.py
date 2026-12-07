@@ -186,7 +186,7 @@ def test_explicit_ten_million_budget_preserves_retrieval_and_llm_usage():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
     from app.database.models import Base
-    from app.database.runtime_repository import ResearchRuntimeRepository
+    from app.services.durable_runtime import ResearchRuntimeRepository
 
     engine = create_engine('sqlite:///:memory:')
     Base.metadata.create_all(engine)

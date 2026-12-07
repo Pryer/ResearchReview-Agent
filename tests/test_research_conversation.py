@@ -15,7 +15,7 @@ from app.agent.topic_disambiguation import (
     resolve_scope_conversational,
 )
 from app.database.models import Base
-from app.database.repositories import ResearchSessionRepository
+from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest
 from app.services.research_conversation_service import ResearchConversationService
 from app.agent.query_rewrite import rewrite_research_query
@@ -568,7 +568,7 @@ def test_conversational_scope_resolution_understands_semantic_answer():
 
 def test_research_session_repository_round_trip():
     db = _db_session()
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     repo.save(
         session_id="session-1",
         status="needs_clarification",
@@ -631,7 +631,7 @@ def test_conversation_service_resumes_original_request_after_scope_selection():
     assert "概念乙" not in calls[0]["query"]
     assert calls[0]["state"]["research_request"]["required_reference_count"] == 40
     assert calls[0]["state"]["selected_scope"]["scope_id"] == "scope_a"
-    assert ResearchSessionRepository(db).get("session-2")["status"] == "completed"
+    assert ResearchSessionStore(db).get("session-2")["status"] == "completed"
 
 
 def test_waiting_session_treats_next_message_as_clarification_without_flag():
@@ -703,7 +703,7 @@ def test_new_turn_reuses_one_session_and_preserves_conversation_history():
         "基于YOLO的课堂行为识别论文",
         "继续调研师生互动序列分析",
     ]
-    assert ResearchSessionRepository(db).get("one-conversation")["original_query"] == (
+    assert ResearchSessionStore(db).get("one-conversation")["original_query"] == (
         "继续调研师生互动序列分析"
     )
 
@@ -827,7 +827,7 @@ def test_conversation_service_keeps_asking_one_question_until_scope_is_clear():
     )
     assert final["status"] == "completed"
     assert len(calls) == 1
-    saved = ResearchSessionRepository(db).get("free-chat")
+    saved = ResearchSessionStore(db).get("free-chat")
     assert saved["state"]["selected_scope"]["scope_id"] == "user_clarification"
     assert saved["state"]["selected_scope"]["exclude_terms"] == []
 
@@ -938,7 +938,7 @@ def test_quality_gate_failure_enters_multi_turn_decision():
     assert result["clarification"]["kind"] == "quality_decision"
     assert "接受当前篇数" in result["answer"]
     assert len(calls) == 1
-    saved = ResearchSessionRepository(db).get("quality-decision")
+    saved = ResearchSessionStore(db).get("quality-decision")
     assert saved["status"] == "needs_clarification"
     assert len(saved["state"]["editable_research_state"]["paper_cards"]) == 2
 
@@ -1660,7 +1660,7 @@ def test_blocked_session_can_generate_best_effort_draft_without_new_search(monke
     }
     saved_state["editable_research_state"]["paper_cards"] = blocked["paper_cards"]
     saved_state["editable_research_state"]["paper_details"] = blocked["paper_cards"]
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     repo.save(
         session_id="blocked-best-effort",
         status="blocked",
@@ -1841,7 +1841,7 @@ def test_post_generation_citation_gap_auto_recovers_when_pool_is_sufficient(monk
     assert len(regenerated) == 1
     assert regenerated[0]["conservative_regeneration"] is True
     assert regenerated[0]["quality_recovery_attempts"] == 1
-    saved = ResearchSessionRepository(db).get("auto-recover-citation-gap")
+    saved = ResearchSessionStore(db).get("auto-recover-citation-gap")
     assert saved["state"]["editable_research_state"]["quality_recovery_attempts"] == 1
     progress = [
         item for item in saved["state"]["conversation_history"]
@@ -1989,7 +1989,7 @@ def test_released_best_effort_draft_is_persisted_with_partial_status():
     )
 
     assert persisted["status"] == "partial"
-    assert ResearchSessionRepository(db).get("partial-result")["status"] == "partial"
+    assert ResearchSessionStore(db).get("partial-result")["status"] == "partial"
 
 
 def test_unauthorized_failed_draft_is_blocked_instead_of_partial_when_budget_exhausted():
@@ -2029,7 +2029,7 @@ def test_unauthorized_failed_draft_is_blocked_instead_of_partial_when_budget_exh
 
     assert persisted["status"] == "blocked"
     assert "QUARANTINE_SENTINEL" not in persisted["answer"]
-    assert ResearchSessionRepository(db).get("quarantined-result")["status"] == "blocked"
+    assert ResearchSessionStore(db).get("quarantined-result")["status"] == "blocked"
 
 
 def test_budget_stop_with_checkpoint_settles_blocked_not_missing_checkpoint_clarification():
@@ -2058,7 +2058,7 @@ def test_budget_stop_with_checkpoint_settles_blocked_not_missing_checkpoint_clar
 
     # 硬性执行停止优先：不得包装成 needs_clarification 让用户重新提交。
     assert persisted["status"] == "blocked"
-    assert ResearchSessionRepository(db).get("budget-stop")["status"] == "blocked"
+    assert ResearchSessionStore(db).get("budget-stop")["status"] == "blocked"
 
 
 def test_quality_clarification_preserves_authoritative_required_count():
@@ -2108,7 +2108,7 @@ def test_strict_exhausted_recovery_persists_blocked_without_budget_misdiagnosis(
     assert not final["references"]
     assert final["quality_gate"]["passed"] is False
     assert "预算上限" not in final["answer"]
-    saved = ResearchSessionRepository(db).get("strict-empty")
+    saved = ResearchSessionStore(db).get("strict-empty")
     assert saved["status"] == "blocked"
     assert saved["state"]["result_snapshot"]["status"] == "blocked"
 
@@ -2184,7 +2184,7 @@ def test_ending_unsatisfied_research_does_not_become_completed():
     assert final["status"] == "blocked"
     assert final["termination_reason"] == "user_ended_unsatisfied_research"
     assert final["quality_gate"]["passed"] is False
-    assert ResearchSessionRepository(db).get("ended-quality")["status"] == "blocked"
+    assert ResearchSessionStore(db).get("ended-quality")["status"] == "blocked"
 
 
 def test_constraint_authorization_only_changes_explicit_dimension():
@@ -2236,7 +2236,7 @@ def test_multibranch_start_turn_persists_and_dispatches_combined_scope(monkeypat
     )
 
     with _db_session() as db:
-        repo = ResearchSessionRepository(db)
+        repo = ResearchSessionStore(db)
         calls = []
 
         def run(query, initial_state):
@@ -2273,7 +2273,7 @@ def test_profile_reasks_until_ready_then_dispatches_trusted_scope(monkeypatch):
     scope = {"scope_id": "confirmed", "label": "金融欺诈检测"}
 
     with _db_session() as db:
-        repo = ResearchSessionRepository(db)
+        repo = ResearchSessionStore(db)
         calls = []
         progress = []
 
@@ -2345,7 +2345,7 @@ def test_main_agent_clarification_commits_running_before_resume(monkeypatch):
     answer = "引用不少于5篇"
 
     with _db_session() as db:
-        repo = ResearchSessionRepository(db)
+        repo = ResearchSessionStore(db)
         repo.save(
             session_id=session_id, status="needs_clarification", original_query=original,
             clarification={"kind": "main_agent", "needed": True, "question": question},

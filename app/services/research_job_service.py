@@ -16,7 +16,8 @@ from app.agent.public_errors import public_stop_reason, public_result_failure_re
 from app.core.logger import get_logger
 from app.core.config import get_settings
 from app.database.db import SessionLocal
-from app.database.repositories import ResearchJobRepository, ResearchSessionRepository
+from app.database.repositories import ResearchJobRepository
+from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest, ResearchRevisionRequest
 from app.services.research_conversation_service import ResearchConversationService
 
@@ -342,9 +343,9 @@ class ResearchJobService:
                     ResearchRuntimeModel.session_id == job["session_id"],
                     ResearchRuntimeModel.owner.is_(None), ResearchRuntimeModel.cancelled.is_(True),
                 ).values(version=ResearchRuntimeModel.version)).rowcount
-                session = ResearchSessionRepository(db).get(job["session_id"]) if locked else None
+                session = ResearchSessionStore(db).get(job["session_id"]) if locked else None
                 if session is not None:
-                    ResearchSessionRepository(db).save(
+                    ResearchSessionStore(db).save(
                         session_id=job["session_id"],
                         status="cancelled",
                         original_query=session.get("original_query") or "",

@@ -11,12 +11,9 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from app.core.logger import get_logger
+from app.runtime_kernel.exceptions import AgentCancelledError
 
 logger = get_logger(__name__)
-
-
-class AgentCancelledError(RuntimeError):
-    """任务收到协作式取消请求。"""
 
 
 def checkpoint(
@@ -31,7 +28,7 @@ def checkpoint(
     # WHY: 节点边界是最密集的执行闸门；租约失效（owner 被接管/续约终止）
     # 必须在下一个昂贵步骤前被识别为 AgentExecutionStale 终止，而不是等
     # 远程调用层报错后被节点当普通故障降级、继续在失权会话里烧费。
-    from app.agent.execution_budget import check_execution
+    from app.runtime_kernel.context import check_execution
 
     check_execution()
     if should_cancel and should_cancel():

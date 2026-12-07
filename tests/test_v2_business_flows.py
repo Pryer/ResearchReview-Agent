@@ -11,7 +11,7 @@ from tests.test_subagent_react import ScriptedLLM
 
 
 def test_v2_clarification_is_persisted_as_a_resumable_user_question(db, monkeypatch):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.services.research_conversation_service import ResearchConversationService
     current = state()
     current.update(start_year=2020, end_year=2024, year_range_explicit=True, required_reference_count=40,
@@ -25,7 +25,7 @@ def test_v2_clarification_is_persisted_as_a_resumable_user_question(db, monkeypa
     assert output['clarification'] == {'needed': True, 'kind': 'main_agent', 'question': '需要哪个研究方向？'}
     saved = ResearchConversationService(db, llm=None)._persist_or_pause_result('v2', current['user_query'], current, output)
     assert saved['status'] == 'needs_clarification'
-    session = ResearchSessionRepository(db).get('v2')
+    session = ResearchSessionStore(db).get('v2')
     assert session['clarification']['needed']
     editable = session['state']['editable_research_state']
     assert editable['required_reference_count'] == 40 and editable['end_year'] == 2024
@@ -42,7 +42,7 @@ def test_v2_clarification_is_persisted_as_a_resumable_user_question(db, monkeypa
     goal = json.loads(followup.calls[0][1][-1]['content'])['goal']
     assert goal['constraints']['start_year'] == 2021 and goal['constraints']['end_year'] == 2023
     assert goal['constraints']['required_reference_count'] == 40
-    assert ResearchSessionRepository(db).get('v2')['clarification'] is None
+    assert ResearchSessionStore(db).get('v2')['clarification'] is None
 
 
 def test_v2_finalization_reserve_is_applied_before_exposing_search(db):

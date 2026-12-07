@@ -6,7 +6,7 @@ Crossref 提供 DOI 元数据查询，常用于补全论文详情。
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import research_tool
 
 from typing import List, Optional
 import random

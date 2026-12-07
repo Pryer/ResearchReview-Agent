@@ -7,9 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
-from app.services.tool_execution import research_tool
-
-from app.agent.execution_budget import check_execution
+from app.runtime_kernel import check_execution, research_tool
 from app.schemas.retrieval_schema import fingerprint
 from app.schemas.vector_schema import BuildTicket, IndexSpec, VectorIntegrityError, VectorStoreUnavailable
 

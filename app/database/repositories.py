@@ -451,32 +451,7 @@ class ResearchSessionRepository:
         clarification: dict | None = None,
     ) -> ResearchSessionModel:
         row = self.db.get(ResearchSessionModel, session_id)
-        from app.services.research_artifact_service import ResearchArtifactService
-        artifacts = ResearchArtifactService(self.db)
         stored_state = dict(state or {})
-        if isinstance(stored_state.get("conversation_history"), list):
-            from app.services.research_memory_service import ResearchMemoryService
-            stored_state["conversation_history"] = ResearchMemoryService(self.db).archive_history(
-                session_id, stored_state["conversation_history"])
-        from app.services.durable_execution_service import active_runtime
-        runtime = active_runtime()
-        if runtime and runtime.session_id == session_id:
-            runtime.authorize_session_save(status)
-            stored_state["runtime_checkpoint_version"] = runtime.version
-        from app.agent.execution_budget import active_budget
-        active = active_budget()
-        if active is not None:
-            stored_state["agent_execution_budget"] = dict(active["ledger"])
-        if isinstance(stored_state.get("editable_research_state"), dict):
-            if active is not None:
-                stored_state["editable_research_state"] = {
-                    **stored_state["editable_research_state"], "agent_execution_budget": dict(active["ledger"]),
-                }
-            stored_state["editable_research_state"] = artifacts.externalize_state(
-                session_id, stored_state["editable_research_state"]
-            )
-        # WHY: 旧兼容字段也不能成为二进制/PDF 绕过资料边界的旁路。
-        artifacts.validate_payload(stored_state, max_bytes=8 * 1024 * 1024)
         values = {
             "status": status,
             "original_query": original_query,
@@ -496,6 +471,11 @@ class ResearchSessionRepository:
         self.db.flush()
         return row
 
+    def get_runtime_row(self, session_id: str):
+        from app.database.models import ResearchRuntimeModel
+
+        return self.db.get(ResearchRuntimeModel, session_id, populate_existing=True)
+
     def get(self, session_id: str) -> dict | None:
         row = self.db.get(ResearchSessionModel, session_id)
         if not row:
@@ -508,26 +488,6 @@ class ResearchSessionRepository:
                 return default
 
         state = load(row.state_json, {})
-        if isinstance(state.get("editable_research_state"), dict):
-            from app.services.research_artifact_service import ResearchArtifactService
-            state["editable_research_state"] = ResearchArtifactService(self.db).hydrate_state(
-                session_id, state["editable_research_state"]
-            )
-        # WHY: 崩溃可能发生在动作提交后、公开会话保存前；已提交研究快照优先。
-        from app.database.models import ResearchRuntimeModel
-        runtime = self.db.get(ResearchRuntimeModel, session_id, populate_existing=True)
-        if runtime and runtime.version > int(state.get("runtime_checkpoint_version") or 0):
-            from app.services.research_artifact_service import ResearchArtifactService
-            restored = ResearchArtifactService(self.db).hydrate_state(session_id, json.loads(runtime.state_json))
-            restored["agent_execution_budget"] = json.loads(runtime.budget_json)
-            state["editable_research_state"] = restored
-            state["runtime_checkpoint_version"] = runtime.version
-        if runtime:
-            # WHY: 用量结算和显式额度更新不增加研究快照版本，账本必须每次单独刷新。
-            ledger = json.loads(runtime.budget_json)
-            state["agent_execution_budget"] = dict(ledger)
-            if isinstance(state.get("editable_research_state"), dict):
-                state["editable_research_state"]["agent_execution_budget"] = dict(ledger)
         return {
             "session_id": row.session_id,
             "status": row.status,

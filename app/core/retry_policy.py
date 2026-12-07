@@ -20,7 +20,7 @@ _RETRIEVAL_CANCEL = ContextVar("retrieval_cancel", default=None)
 
 
 def check_retrieval_execution() -> None:
-    from app.agent.execution_budget import check_execution
+    from app.runtime_kernel import check_execution
 
     check_execution()
     callback = _RETRIEVAL_CANCEL.get()
@@ -80,7 +80,7 @@ def retry_after_seconds(headers: Mapping[str, str]) -> float:
 
 def bounded_request_timeout(configured_seconds: float) -> float:
     """Bound each HTTP attempt by the active execution's remaining deadline."""
-    from app.agent.execution_budget import active_budget
+    from app.runtime_kernel import active_budget
 
     check_retrieval_execution()
     active = active_budget()

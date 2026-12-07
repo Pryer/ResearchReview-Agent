@@ -1239,7 +1239,7 @@ def _llm_entailment_results(
             # 终止后续批次；吞掉它会让已停止的会话继续发起验证与备用调用（只
             # 烧费），并把"系统停止"误报成"N 条判定失败"。普通 provider 超时、
             # 缺项、解析失败仍按可恢复失败处理：记未完成、保留原因，不伪造否定。
-            from app.agent.execution_budget import is_control_exception
+            from app.runtime_kernel import is_control_exception
 
             if is_control_exception(exc):
                 raise

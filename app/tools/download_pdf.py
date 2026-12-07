@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import is_control_exception, research_tool, submit_with_context
 
 import hashlib
 import os
@@ -13,8 +13,6 @@ from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from urllib.parse import urlsplit
 from app.core.pdf_transport import request_public_pdf
 from app.core.retry_policy import (check_retrieval_execution, bounded_request_timeout, interruptible_sleep, retrieval_cancellation)
-from app.agent.execution_budget import is_control_exception
-from app.agent.execution_budget import submit_with_context
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 

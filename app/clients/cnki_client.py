@@ -15,7 +15,7 @@
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import research_tool
 
 import hashlib
 import io

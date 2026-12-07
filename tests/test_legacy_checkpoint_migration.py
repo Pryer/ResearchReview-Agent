@@ -126,7 +126,7 @@ def test_exhausted_old_rounds_do_not_gain_new_execution_allowance(db, monkeypatc
 
 
 def test_resume_prefers_runtime_checkpoint_and_explicit_architecture_config(db, monkeypatch):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.services.research_conversation_service import ResearchConversationService
     from app.schemas.agent_schema import AgentRequest
     current = legacy(state())
@@ -135,7 +135,7 @@ def test_resume_prefers_runtime_checkpoint_and_explicit_architecture_config(db, 
         active_runtime().snapshot(current, ledger=current['agent_execution_budget'])
         older = copy.deepcopy(current)
         older['effective_config'] = {'revision': 1, 'values': {'agent_architecture_version': 'v1'}}
-        ResearchSessionRepository(db).save('v2', 'failed', 'original', {
+        ResearchSessionStore(db).save('v2', 'failed', 'original', {
             'runtime_checkpoint_version': active_runtime().version, 'editable_research_state': older})
         db.commit()
         seen = {}

@@ -8,7 +8,7 @@ from sqlalchemy import create_engine, select, update, func
 from sqlalchemy.orm import Session
 from app.database.models import (Base, ResearchRuntimeModel, ResearchTaskModel,
     ResearchAttemptModel, ResearchCheckpointModel, ResearchEventModel)
-from app.database.runtime_repository import ResearchRuntimeRepository, RuntimeConflict, cancel_runtime
+from app.services.durable_runtime import ResearchRuntimeRepository, RuntimeConflict, cancel_runtime
 from app.schemas.agent_task_schema import AgentTask, AgentTaskResult, AgentRole, AgentTaskStatus
 from app.services.durable_execution_service import durable_scope
 from app.agent.execution_budget import budget_scope, budgeted_create, AgentExecutionCancelled
@@ -412,7 +412,7 @@ def test_repeated_terminal_calls_do_not_double_settle_or_duplicate_events(db):
 
 
 def test_public_session_save_cannot_publish_after_cancel(db):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     current = state()
     with budget_scope(current):
         with durable_scope(db, "s", current, current["agent_execution_budget"]):
@@ -420,14 +420,14 @@ def test_public_session_save_cannot_publish_after_cancel(db):
                 cancel_runtime(other, "s")
                 other.commit()
             with pytest.raises(RuntimeConflict):
-                ResearchSessionRepository(db).save("s", "completed", "test", {"result_snapshot": {"answer": "late"}})
+                ResearchSessionStore(db).save("s", "completed", "test", {"result_snapshot": {"answer": "late"}})
             db.rollback()
 
 
 def test_session_read_restores_newer_checkpoint_with_structured_diagnostics(db):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.schemas.paper_schema import SourceDiagnostic
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     repo.save("s", "running", "test", {"editable_research_state": {"topic": "old"}})
     db.commit()
     runtime = ResearchRuntimeRepository(db, "s")
@@ -436,7 +436,7 @@ def test_session_read_restores_newer_checkpoint_with_structured_diagnostics(db):
                       "paper_cards": [{"paper_id": "p1"}]}, ledger={"llm_tokens": 12})
     runtime.release({"llm_tokens": 12})
     with Session(db.bind) as fresh:
-        restored = ResearchSessionRepository(fresh).get("s")["state"]["editable_research_state"]
+        restored = ResearchSessionStore(fresh).get("s")["state"]["editable_research_state"]
         assert restored["topic"] == "new"
         assert restored["paper_cards"] == [{"paper_id": "p1"}]
         assert restored["source_diagnostics"][0]["source"] == "cnki"
@@ -486,10 +486,10 @@ def test_additive_runtime_migration_is_idempotent_and_preserves_existing_session
 
 
 def test_explicit_resume_uses_committed_state_and_keeps_budget_and_constraints(db, monkeypatch):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.services.research_conversation_service import ResearchConversationService
     from app.schemas.agent_schema import AgentRequest
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     repo.save("s", "failed", "original topic", {"editable_research_state": {"topic": "old"}})
     db.commit()
     runtime = ResearchRuntimeRepository(db, "s")
@@ -524,14 +524,14 @@ def test_resume_retires_writing_delegation_and_rebuilds_only_stale_card(db, monk
     from app.agent.react_context import ReActContext
     from app.core.config import get_settings
     from app.database.delegation_repository import DelegationRepository
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     from app.schemas.agent_decision_schema import AgentDecision
     from app.schemas.agent_schema import AgentRequest
     from app.schemas.delegation_schema import DelegationGrant
     from app.services.durable_execution_service import active_runtime
     from app.services.research_conversation_service import ResearchConversationService
 
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     repo.save("s", "failed", "test", {"editable_research_state": {"topic": "test"}})
     db.commit()
     runtime = ResearchRuntimeRepository(db, "s")
@@ -937,13 +937,13 @@ def test_check_execution_converts_expired_lease_to_stale_termination(db):
 
 
 def test_explicit_budget_update_preserves_usage_and_survives_restore(db):
-    from app.database.repositories import ResearchSessionRepository
+    from app.services.research_session_store import ResearchSessionStore
     runtime = ResearchRuntimeRepository(db, "budget-update")
     ledger = {"token_limit": 100000, "llm_tokens": 84601, "retrieval_used": 1}
     runtime.acquire({}, ledger)
     runtime.snapshot({"topic": "研究", "required_reference_count": 40}, ledger=ledger)
     runtime.release(ledger)
-    sessions = ResearchSessionRepository(db)
+    sessions = ResearchSessionStore(db)
     sessions.save(session_id="budget-update", status="blocked", original_query="研究",
         state={"runtime_checkpoint_version": runtime.version, "agent_execution_budget": dict(ledger),
                "editable_research_state": {"agent_execution_budget": dict(ledger)}})

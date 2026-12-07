@@ -244,7 +244,7 @@ def test_real_process_exit_recovers_first_section_before_action_commit(tmp_path)
     from sqlalchemy import create_engine, update
     from sqlalchemy.orm import Session
     from app.database.models import ResearchRuntimeModel, ResearchInvocationModel
-    from app.database.runtime_repository import ResearchRuntimeRepository
+    from app.services.durable_runtime import ResearchRuntimeRepository
     from app.schemas.delegation_schema import ActionInvocation
     path = tmp_path / 'section-crash.db'
     script = r'''

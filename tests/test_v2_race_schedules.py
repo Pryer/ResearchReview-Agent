@@ -17,7 +17,7 @@ from app.agent.runtime.action_executor import ActionExecutor
 from app.database.delegation_repository import DelegationRepository
 from app.database.models import (Base, ResearchRuntimeModel as Runtime, ResearchInvocationModel as Invocation,
     ResearchAttemptModel as Attempt, ResearchWorkVersionModel as Work, ResearchEventModel as Event)
-from app.database.runtime_repository import ResearchRuntimeRepository as Repository, cancel_runtime
+from app.services.durable_runtime import ResearchRuntimeRepository as Repository, cancel_runtime
 from app.schemas.delegation_schema import DelegationRequest, ActionInvocation
 from app.services.durable_execution_service import durable_scope, active_runtime
 from tests.test_v2_delegation_runtime import state

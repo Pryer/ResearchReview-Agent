@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from app.core.config import get_settings, _TASK_SETTINGS
+from app.runtime_kernel.context import delivery_mode_of
 
 POLICY_VERSION = "draft-delivery.v1"
 PREFIXES = ("llm_", "writer_", "agent_", "main_context_", "research_memory_", "retrieval_", "rerank_",
@@ -21,9 +22,7 @@ def _snapshot_fields(settings):
             and isinstance(value, (bool, int, float, str))}
 
 def delivery_mode(state):
-    # WHY: 新默认值不追溯放宽旧任务；旧策略只能通过显式修订变更。
-    return str(state.get("delivery_mode") or
-               (state.get("effective_config") or {}).get("values", {}).get("review_delivery_mode") or "strict")
+    return delivery_mode_of(state)
 
 def initialize_delivery(state, query="", *, new_task=False):
     if "delivery_mode" not in state:

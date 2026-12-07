@@ -5,7 +5,7 @@ from collections import OrderedDict
 
 import numpy as np
 
-from app.agent.execution_budget import check_execution
+from app.runtime_kernel import check_execution
 from app.clients.embedding_client import EmbeddingClient
 from app.clients.reranker_client import RerankerClient
 from app.clients.retrieval_http import RetrievalProviderError

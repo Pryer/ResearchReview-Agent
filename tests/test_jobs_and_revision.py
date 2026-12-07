@@ -8,7 +8,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.agent.graph import AgentCancelledError, run_research_agent
 from app.database.models import Base
-from app.database.repositories import ResearchJobRepository, ResearchSessionRepository
+from app.database.repositories import ResearchJobRepository
+from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import ResearchRevisionRequest
 from app.services.research_conversation_service import ResearchConversationService
 from app.services.research_job_service import ResearchJobService
@@ -163,7 +164,7 @@ def test_restart_requeues_waiting_jobs_and_closes_stale_states(monkeypatch):
 
 def test_revision_removes_papers_and_persists_memory(monkeypatch):
     db = _db_session()
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     editable = {
         "intent": "generate_review",
         "topic": "测试主题",
@@ -222,7 +223,7 @@ def test_revision_removes_papers_and_persists_memory(monkeypatch):
 
 def test_revision_can_confirm_deliverable_downgrade_without_deleting_papers(monkeypatch):
     db = _db_session()
-    repo = ResearchSessionRepository(db)
+    repo = ResearchSessionStore(db)
     editable = {
         "intent": "generate_review",
         "topic": "测试主题",
@@ -303,7 +304,7 @@ def test_user_ends_quality_failure_job_and_session_remain_blocked(monkeypatch):
     ResearchJobService._run_job('ended-job')
     with maker() as db:
         job = ResearchJobRepository(db).get('ended-job')
-        session = ResearchSessionRepository(db).get('ended-session')
+        session = ResearchSessionStore(db).get('ended-session')
         assert job['status'] == session['status'] == 'blocked'
         assert job['result']['status'] == session['state']['result_snapshot']['status'] == 'blocked'
         assert job['result']['quality_gate']['draft_released'] is False

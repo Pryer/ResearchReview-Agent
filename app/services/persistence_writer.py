@@ -17,7 +17,7 @@ class PersistenceWriter:
 
     @contextmanager
     def _locked(self):
-        from app.agent.execution_budget import active_budget, AgentBudgetExceeded
+        from app.runtime_kernel import AgentBudgetExceeded, active_budget
         current = active_budget()
         deadline = min(current['deadline'], time.monotonic() + 30.0) if current else time.monotonic() + 30.0
         while not self.runtime.lock.acquire(timeout=min(0.1, max(0, deadline - time.monotonic()))):
@@ -31,7 +31,7 @@ class PersistenceWriter:
     def call(self, method, *args, **kwargs):
         if method not in self.METHODS:
             raise ValueError('worker persistence operation is not permitted')
-        from app.database.runtime_repository import ResearchRuntimeRepository
+        from app.services.durable_runtime import ResearchRuntimeRepository
         # WHY: 同步短事务沿用预算锁→执行锁顺序；锁内不排队、不等Worker/Provider，
         # 也不回调预算逻辑，避免与预算预留的全局临界区构成反向等待。
         with self._locked():

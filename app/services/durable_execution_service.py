@@ -1,28 +1,14 @@
 """执行作用域通过 ContextVar 传播，不把数据库句柄放进模型/任务输入。"""
 from contextlib import contextmanager
-from contextvars import ContextVar
-from app.database.runtime_repository import ResearchRuntimeRepository, RuntimeConflict
-
-_RUNTIME = ContextVar("durable_research_runtime", default=None)
-_TASK = ContextVar("durable_research_task", default=None)
-
-
-def active_runtime():
-    runtime = _RUNTIME.get()
-    return runtime.for_current_thread() if runtime is not None else None
-
-
-def active_task_id():
-    return _TASK.get()
-
-
-@contextmanager
-def task_scope(task_id):
-    token = _TASK.set(task_id)
-    try:
-        yield
-    finally:
-        _TASK.reset(token)
+from app.services.durable_runtime import ResearchRuntimeRepository
+from app.runtime_kernel.context import (
+    _RUNTIME,
+    _TASK,
+    active_runtime,
+    active_task_id,
+    task_scope,
+)
+from app.runtime_kernel.exceptions import RuntimeConflict
 
 
 def standalone_session():

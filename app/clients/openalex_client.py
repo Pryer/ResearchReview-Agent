@@ -6,7 +6,7 @@ OpenAlex 提供完全开放的学术元数据 API，无需 key。
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.runtime_kernel import research_tool
 
 import random
 import threading

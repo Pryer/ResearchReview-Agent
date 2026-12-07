@@ -3,7 +3,7 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 from app.database.models import ResearchRuntimeModel, ResearchInvocationModel
-from app.database.runtime_repository import ResearchRuntimeRepository, cancel_runtime
+from app.services.durable_runtime import ResearchRuntimeRepository, cancel_runtime
 from app.database.delegation_repository import DelegationRepository
 from app.agent.controller import AgentController
 from app.agent.runtime.action_executor import ActionExecutor

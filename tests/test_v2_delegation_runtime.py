@@ -103,7 +103,7 @@ def test_failed_commit_rolls_back_cursor_result_and_version(db, monkeypatch):
 
 
 def test_reopen_recovers_committed_result_without_replaying_handler(db):
-    from app.database.runtime_repository import ResearchRuntimeRepository
+    from app.services.durable_runtime import ResearchRuntimeRepository
     current = state()
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         repo = DelegationRepository(active_runtime())

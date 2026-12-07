@@ -2,108 +2,45 @@
 
 from __future__ import annotations
 
-from app.services.tool_execution import research_tool
+from app.core.logger import get_logger
+from app.core.metrics import prompt_cache_usage
+from app.runtime_kernel.context import (
+    _ACTION_DEADLINE,
+    _ACTION_DEPTH,
+    _ACTIVE,
+    _LOCK,
+    _RESEARCH_STAGE,
+    _check_model_request_budget,
+    _guard_finalization,
+    _runtime_check,
+    _runtime_persist_budget,
+    active_budget,
+    check_execution,
+    finalization_reserve,
+    record_retrieval_request,
+    record_retrieval_usage,
+    reset_research_counters,
+    submit_with_context,
+    update_finalization,
+)
+from app.runtime_kernel.exceptions import (
+    AgentActionTimeout,
+    AgentBudgetExceeded,
+    AgentCancelledError,
+    AgentExecutionCancelled,
+    AgentExecutionStale,
+    AgentFinalizationRequired,
+    is_control_exception,
+)
+from app.runtime_kernel.tool_boundary import research_tool
 
 import time
 import json
-import threading
-from contextvars import ContextVar, copy_context
 from contextlib import contextmanager
 from functools import wraps
 from typing import Any, Callable
-from app.agent.execution import AgentCancelledError
-from app.core.logger import get_logger
-from app.core.metrics import prompt_cache_usage
 
 logger = get_logger(__name__)
-
-
-class AgentBudgetExceeded(RuntimeError):
-    pass
-
-
-class AgentFinalizationRequired(AgentBudgetExceeded):
-    """Soft research stop: return to Main; total budget remains usable for writing."""
-    pass
-
-
-class AgentActionTimeout(AgentBudgetExceeded):
-    """单次Action尝试超时；不得提交部分候选，费用和计算缓存保留。"""
-
-
-class AgentExecutionCancelled(AgentCancelledError):
-    pass
-
-
-class AgentExecutionStale(AgentExecutionCancelled):
-    """持久化租约失效（owner 被接管或租约过期未续约）。
-
-    继承 AgentExecutionCancelled 是为了复用所有已有的取消透传边界；但它
-    语义上不是"用户取消"，主循环必须把结果状态判为 failed 而非 cancelled。
-    一旦抛出，本执行对会话已无所有权，任何节点都不得吞掉它继续跑——
-    否则会继续产生外部调用，最终保存仍会被 CAS 拒绝（只留下烧费空转）。
-    """
-    pass
-
-
-def is_control_exception(exc: BaseException) -> bool:
-    """判断是否为必须立即向执行边界传播的停止信号。
-
-    WHY: 预算耗尽、用户取消、租约失效、账本 CAS 冲突都代表本执行已无权
-    继续。节点若把它们当普通可恢复失败吞掉，会在已停止的会话里继续发起
-    provider 调用、备用切换或覆盖补建（只烧费不产出），并把"系统停止"
-    误报成"质量失败"或"N 条判定失败"。AgentExecutionCancelled/Stale 都是
-    AgentCancelledError 子类，故一并覆盖。
-    """
-    if isinstance(exc, (AgentBudgetExceeded, AgentCancelledError)):
-        return True
-    from app.core.exceptions import LLMProviderUnavailableError
-    if isinstance(exc, LLMProviderUnavailableError):
-        return True
-    from app.database.runtime_repository import RuntimeConflict
-    from app.agent.react_context import ContextBudgetExceeded
-    return isinstance(exc, (RuntimeConflict, ContextBudgetExceeded))
-
-
-def _runtime_check(runtime):
-    """把账本层 RuntimeConflict 转换为图内统一的"执行失效"终止异常。"""
-    from app.database.runtime_repository import RuntimeConflict
-
-    try:
-        runtime.check()
-    except RuntimeConflict as exc:
-        raise AgentExecutionStale(str(exc)) from exc
-
-
-def _runtime_persist_budget(runtime, ledger):
-    """persist_budget 内部也会 check()；同样转换，避免裸 RuntimeConflict 被降级。"""
-    from app.database.runtime_repository import RuntimeConflict
-
-    try:
-        runtime.persist_budget(ledger)
-    except RuntimeConflict as exc:
-        raise AgentExecutionStale(str(exc)) from exc
-
-
-_ACTIVE = ContextVar("research_budget", default=None)
-_ACTION_DEPTH = ContextVar("research_action_depth", default=0)
-_RESEARCH_STAGE = ContextVar("research_stage", default="")
-_ACTION_DEADLINE = ContextVar('research_action_deadline', default=None)
-_LOCK = threading.RLock()
-
-
-def active_budget():
-    return _ACTIVE.get()
-
-
-def reset_research_counters(ledger):
-    """新研究任务边界重置工作计数；会话Token/请求与未决预留始终累计。"""
-    totals = ledger.setdefault("prior_task_usage", {})
-    for name in ("decision_rounds", "retrieval_used", "recovery_used", "actions_reserved", "actions_committed", "elapsed_seconds"):
-        totals[name] = totals.get(name, 0) + (ledger.get(name) or 0)
-        ledger[name] = 0
-    ledger["research_generation"] = int(ledger.get("research_generation") or 0) + 1
-    ledger.pop("finalization_reserve", None)
 
 
 @contextmanager
@@ -159,29 +96,6 @@ def _budget_scope_impl(state, should_cancel):
         _ACTIVE.reset(token)
 
 
-def check_execution():
-    from app.services.durable_execution_service import active_runtime
-    runtime = active_runtime()
-    if runtime:
-        _runtime_check(runtime)
-    current = _ACTIVE.get()
-    if current:
-        current["ledger"]["elapsed_seconds"] = current["elapsed_base"] + time.monotonic() - current["started"]
-        if current.get("exhausted"):
-            raise AgentBudgetExceeded(current["exhausted"])
-        if (int(current["ledger"].get("llm_tokens") or 0)
-                + int(current["ledger"].get("retrieval_model_tokens") or 0)
-                > int(current["ledger"]["token_limit"])):
-            raise AgentBudgetExceeded("actual token usage exceeded the reserved budget")
-        if current["cancel"] and current["cancel"]():
-            raise AgentExecutionCancelled("research execution cancelled")
-        if time.monotonic() >= current["deadline"]:
-            action_deadline = _ACTION_DEADLINE.get()
-            if action_deadline is not None and action_deadline <= current['deadline']:
-                raise AgentActionTimeout('section revision action deadline exceeded')
-            raise AgentBudgetExceeded("research execution deadline exceeded")
-
-
 @contextmanager
 def action_time_budget(seconds):
     current = _ACTIVE.get()
@@ -220,70 +134,6 @@ def consume(kind: str, amount: int = 1):
         runtime = active_runtime()
         if runtime:
             _runtime_persist_budget(runtime, ledger)
-
-
-def _check_model_request_budget(current):
-    """调用者持有_LOCK；计数包含LLM预留尝试及每次检索模型HTTP尝试。"""
-    ledger = current["ledger"]
-    limit = int(ledger.get("model_request_limit") or 0)
-    used = int(ledger.get("llm_requests") or 0) + int(ledger.get("retrieval_model_requests") or 0)
-    if limit > 0 and used >= limit:
-        current["exhausted"] = "total model request budget exhausted"
-        raise AgentBudgetExceeded(current["exhausted"])
-
-
-def record_retrieval_request(kind: str):
-    """远程 embedding/rerank 每次 HTTP 尝试均计入同一执行账本。"""
-    check_execution()
-    current = _ACTIVE.get()
-    if current is None:
-        return
-    from app.core.config import get_settings
-
-    with _LOCK:
-        ledger = current["ledger"]
-        _check_model_request_budget(current)
-        _guard_finalization(current, requests=1)
-        used = int(ledger.get("retrieval_model_requests") or 0)
-        if used >= int(ledger.get("retrieval_model_request_limit", get_settings().retrieval_model_request_limit)):
-            current["state"]["finalization_phase"]="finalizing"
-            current["state"]["finalization_reason"]="retrieval_model_request_limit"
-            raise AgentFinalizationRequired("retrieval model request budget exhausted; finalization allowance retained")
-        ledger["retrieval_model_requests"] = used + 1
-        ledger[f"retrieval_{kind}_requests"] = int(ledger.get(f"retrieval_{kind}_requests") or 0) + 1
-        from app.services.durable_execution_service import active_runtime
-
-        runtime = active_runtime()
-        if runtime:
-            _runtime_persist_budget(runtime, ledger)
-
-
-def record_retrieval_usage(usage):
-    current = _ACTIVE.get()
-    if current is None:
-        return
-    with _LOCK:
-        ledger = current["ledger"]
-        value = usage.get("total_tokens") if isinstance(usage, dict) else None
-        if isinstance(value, (int, float)) and value >= 0:
-            ledger["retrieval_model_tokens"] = int(ledger.get("retrieval_model_tokens") or 0) + int(value)
-        else:
-            ledger["retrieval_usage_unknown_count"] = int(ledger.get("retrieval_usage_unknown_count") or 0) + 1
-        from app.services.durable_execution_service import active_runtime
-
-        runtime = active_runtime()
-        if runtime:
-            _runtime_persist_budget(runtime, ledger)
-    check_execution()
-
-
-def submit_with_context(executor, fn, *args):
-    def run():
-        check_execution()
-        return fn(*args)
-    return executor.submit(copy_context().run, run)
-
-
 
 
 @research_tool('llm_completion')
@@ -470,45 +320,3 @@ def research_stage(state, operation):
     token = _RESEARCH_STAGE.set(operation)
     try: yield
     finally: _RESEARCH_STAGE.reset(token)
-
-def finalization_reserve(state):
-    from app.core.config import get_settings
-    settings = get_settings()
-    # WHY: 收尾额度是总账本内尚未动用的额度，与在途预留分开，不增加总预算。
-    material_bytes = len(json.dumps({k:state.get(k) for k in ("paper_cards","claim_plans","review")}, ensure_ascii=False, default=str).encode())
-    return {"requests":settings.agent_finalization_reserve_requests,
-        "tokens":max(settings.agent_finalization_reserve_tokens, material_bytes*2+int(state.get("target_length") or 600)*4),
-        "seconds":settings.agent_finalization_reserve_seconds,
-        "main_rounds":settings.agent_finalization_reserve_main_rounds}
-
-def update_finalization(state, *, requests=0, tokens=0):
-    from app.agent.delivery import draft_first
-    current = active_budget()
-    if not current or not draft_first(state): return False
-    ledger=current["ledger"]
-    if state.get('intent') == 'search_papers' and not state.get('core_deliverables'):
-        # WHY: 纯检索由代码格式化论文列表，无写作/Check收尾阶段；总预算、截止时间和取消仍按原规则检查。
-        state.pop('finalization_phase', None)
-        state.pop('finalization_reason', None)
-        ledger.pop('finalization_reserve', None)
-        return False
-    reserve=finalization_reserve(state)
-    ledger["finalization_reserve"]=reserve
-    request_limit=int(ledger.get("model_request_limit") or 0)
-    used_requests=int(ledger.get("llm_requests") or 0)+int(ledger.get("retrieval_model_requests") or 0)
-    used_tokens=int(ledger.get("llm_tokens") or 0)+int(ledger.get("retrieval_model_tokens") or 0)+int(ledger.get("tokens_reserved") or 0)
-    reasons=[]
-    if request_limit and request_limit-used_requests-requests <= reserve["requests"]: reasons.append("requests")
-    if int(ledger["token_limit"])-used_tokens-tokens <= reserve["tokens"]: reasons.append("tokens")
-    if current["deadline"]-time.monotonic() <= reserve["seconds"]: reasons.append("deadline")
-    if int(ledger.get("main_round_limit") or 96)-int(ledger.get("decision_rounds") or 0) <= reserve["main_rounds"]: reasons.append("main_rounds")
-    if reasons:
-        state["finalization_phase"]="finalizing"
-        state["finalization_reason"]=",".join(reasons)
-    return state.get("finalization_phase")=="finalizing"
-
-def _guard_finalization(current, *, requests=0, tokens=0):
-    stage=_RESEARCH_STAGE.get()
-    if stage in {"search_and_rank","targeted_search","fetch_metadata","extract_paper_cards","validate_routes","cluster_papers","revise_scope"}:
-        if update_finalization(current["state"], requests=requests, tokens=tokens):
-            raise AgentFinalizationRequired("budget_low: research stopped before consuming finalization reserve")

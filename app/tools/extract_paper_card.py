@@ -90,7 +90,7 @@ def extract_paper_card(
             return _unavailable_card(paper, "invalid_card_structure", topic)
         return card
     except Exception as exc:
-        from app.agent.execution_budget import is_control_exception
+        from app.runtime_kernel import is_control_exception
         if isinstance(exc, (InterruptedError, VectorIntegrityError, VectorStoreUnavailable)) or is_control_exception(exc):
             raise
         # WHY: 模型失败不能被规则抽卡包装成成功；只返回不可用于写作的身份记录。
@@ -116,7 +116,7 @@ def extract_from_full_text(
 ) -> PaperCard:
     """逐块摘录后确定性聚合；保留原文与处理覆盖，不追加聚合模型调用。"""
     from app.core.config import get_settings
-    from app.agent.execution_budget import check_execution, is_control_exception
+    from app.runtime_kernel import check_execution, is_control_exception
     from app.prompt.paper_card import CHUNK_FIELD_EXTRACTION_PROMPT
     from app.schemas.paper_schema import ExtractionCoverage, ExtractionChunkRecord
     from app.tools.chunk_pdf import chunk_pdf, chunk_text_with_continuation
@@ -714,7 +714,7 @@ def batch_extract_paper_cards(
         return []
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    from app.agent.execution_budget import submit_with_context
+    from app.runtime_kernel import submit_with_context
     from app.core.config import get_settings
 
     settings = get_settings()
@@ -732,7 +732,7 @@ def batch_extract_paper_cards(
             # 协作式取消必须向上传播，不能被降级为规则抽取。
             raise
         except Exception as e:
-            from app.agent.execution_budget import is_control_exception
+            from app.runtime_kernel import is_control_exception
             if isinstance(e, (VectorIntegrityError, VectorStoreUnavailable)) or is_control_exception(e):
                 raise
             logger.warning("Failed to extract card for %s: %s", paper_id, e)
