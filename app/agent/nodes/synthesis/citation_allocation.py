@@ -304,36 +304,17 @@ def _backfill_global_citation_union(
     return outputs, validations
 
 
-def _plan_citation_allocation(
+def _resolve_allocation_pool(
     state: "ResearchAgentState",
-    llm,
+    plan,
     ranked_papers: list,
     required_count: int,
-    writing_plan=None,
-    excluded_ids: set[str] | None = None,
-    selection_target: int = 0,
-) -> dict:
-    """生成可执行的逐章节引用计划，并拒绝用低相关论文补齐数量。
+    excluded_ids: set[str] | None,
+    selection_target: int,
+) -> tuple[dict[str, Any], set[str], list[str], list[str], set[str], int]:
+    """构建可用卡片索引、授权论文集合、去重排序候选池与最终分配目标。"""
+    from app.schemas.deliverable_schema import CoreDeliverableType
 
-    LLM 只负责提供语义分配建议；最终输出统一使用 ``paper_id``，并由
-    写作计划限定可分配证据。相关证据不足时由写作前门禁阻止生成。
-
-    ``selection_target`` 是本交付物的引用分配预算（来自
-    ``_citation_allocation_budget`` 的权重拆分）：高于 ``required_count``
-    时按预算多分配证据，让写手能引用超过最低量的论文；验收仍以
-    ``minimum_unique_references``（= 用户下限）为准。缺省 0 保持旧的
-    精确按下限分配行为。
-    """
-    from app.core.json_utils import parse_json_object
-    from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
-
-    plan = (
-        writing_plan
-        if isinstance(writing_plan, WritingPlan)
-        else WritingPlan.model_validate(writing_plan)
-        if writing_plan
-        else None
-    )
     cards_by_id = {
         str(card.get("paper_id") or ""): card
         for card in state.get("paper_cards") or []
@@ -374,10 +355,9 @@ def _plan_citation_allocation(
         # 恰好 N 篇引用，浪费已筛选的证据。
         target = min(selection_budget, len(ordered_ids))
     all_ordered_ids = list(ordered_ids)
-    excluded_ids = {str(value) for value in (excluded_ids or set()) if value}
+    normalized_excluded = {str(value) for value in (excluded_ids or set()) if value}
     fresh_ids = [
-        paper_id for paper_id in ordered_ids
-        if paper_id not in excluded_ids
+        paper_id for paper_id in ordered_ids if paper_id not in normalized_excluded
     ]
     # 优先使用尚未被其他交付物占用的论文。只有剩余论文确实不足时，
     # 才允许复用，确保多个交付物的全局并集能够达到用户要求。
@@ -386,11 +366,29 @@ def _plan_citation_allocation(
     else:
         ordered_ids = [
             *fresh_ids,
-            *[
-                paper_id for paper_id in ordered_ids
-                if paper_id in excluded_ids
-            ],
+            *[paper_id for paper_id in ordered_ids if paper_id in normalized_excluded],
         ]
+    return (
+        cards_by_id,
+        authorized_claim_ids,
+        ordered_ids,
+        all_ordered_ids,
+        normalized_excluded,
+        target,
+    )
+
+
+def _select_round_robin_papers(
+    state: "ResearchAgentState",
+    plan,
+    ordered_ids: list[str],
+    all_ordered_ids: list[str],
+    cards_by_id: dict[str, Any],
+    excluded_ids: set[str],
+    target: int,
+) -> list[str]:
+    """按动态研究路线轮转选文，并做缺失路线复用与章节下限补选兜底。"""
+    from app.schemas.deliverable_schema import CoreDeliverableType
 
     # 按动态研究路线轮转选择最低引用集合，避免单一路线占满全部名额，而其他有证据支持的路线永远进不了 Writer。
     taxonomy = state.get("dynamic_taxonomy") or {}
@@ -430,7 +428,8 @@ def _plan_citation_allocation(
     selection_order = [*preferred_ordered_ids, *fallback_ordered_ids]
     theme_buckets = {
         theme_id: [
-            paper_id for paper_id in preferred_ordered_ids
+            paper_id
+            for paper_id in preferred_ordered_ids
             if theme_by_paper.get(paper_id) == theme_id
         ]
         for theme_id in theme_order
@@ -463,7 +462,11 @@ def _plan_citation_allocation(
     # 后续“研究现状”若完全排除这些论文，会出现有主题标题却
     # 没有任何证据的空节。允许每个缺失路线复用一篇代表论文，
     # 同时保留 target 篇未使用论文，因此不降低整份正文的全局引用并集。
-    if excluded_ids and plan and plan.deliverable_type == CoreDeliverableType.RESEARCH_STATUS:
+    if (
+        excluded_ids
+        and plan
+        and plan.deliverable_type == CoreDeliverableType.RESEARCH_STATUS
+    ):
         represented_themes = {
             theme_by_paper.get(paper_id) for paper_id in selected_ids
         }
@@ -472,7 +475,8 @@ def _plan_citation_allocation(
                 continue
             reusable = next(
                 (
-                    paper_id for paper_id in all_ordered_ids
+                    paper_id
+                    for paper_id in all_ordered_ids
                     if paper_id in excluded_ids
                     and theme_by_paper.get(paper_id) == theme_id
                 ),
@@ -493,7 +497,8 @@ def _plan_citation_allocation(
             if floor <= 0:
                 continue
             own_ids = [
-                str(paper_id) for paper_id in section.supporting_paper_ids
+                str(paper_id)
+                for paper_id in section.supporting_paper_ids
                 if str(paper_id) in cards_by_id
             ]
             chosen = [paper_id for paper_id in own_ids if paper_id in selected_ids]
@@ -509,63 +514,48 @@ def _plan_citation_allocation(
                     chosen.append(paper_id)
                 if len(chosen) >= floor:
                     break
+    return selected_ids
 
-    details_by_id = {
-        str(paper.get("paper_id") or ""): paper
-        for paper in state.get("paper_details") or []
-        if paper.get("paper_id")
-    }
-    summary_ids = [
-        *selected_ids,
-        *[
-            paper_id for paper_id in ordered_ids
-            if paper_id not in selected_ids
-        ][:10],
-    ]
-    paper_summaries = [
-        {
-            "idx": i + 1,
-            "paper_id": paper_id,
-            "title": (
-                details_by_id.get(paper_id, {}).get("title")
-                or cards_by_id.get(paper_id, {}).get("title")
-                or ""
-            ),
-            "year": (
-                details_by_id.get(paper_id, {}).get("year")
-                or cards_by_id.get(paper_id, {}).get("year")
-            ),
-            "abstract": (
-                details_by_id.get(paper_id, {}).get("abstract") or ""
-            )[:200],
-        }
-        for i, paper_id in enumerate(summary_ids)
-    ]
 
+def _build_section_allocation_specs(
+    plan,
+    selected_ids: list[str],
+    authorized_claim_ids: set[str],
+) -> list[dict[str, Any]]:
+    """构造各可分配正文小节的候选论文白名单。"""
     structural_ids = {
-        "scope_definition", "search_scope", "evidence_statement", "abstract", "conclusion"
+        "scope_definition",
+        "search_scope",
+        "evidence_statement",
+        "abstract",
+        "conclusion",
     }
     section_specs: list[dict[str, Any]] = []
     if plan:
         for section in plan.sections:
             section_allowed = [
-                str(paper_id) for paper_id in section.supporting_paper_ids
+                str(paper_id)
+                for paper_id in section.supporting_paper_ids
                 if str(paper_id) in selected_ids
             ]
             if section_allowed and section.id not in structural_ids:
-                section_specs.append({
-                    "section_id": section.id,
-                    "section": section.title,
-                    "purpose": section.purpose,
-                    "allowed_ids": section_allowed,
-                })
+                section_specs.append(
+                    {
+                        "section_id": section.id,
+                        "section": section.title,
+                        "purpose": section.purpose,
+                        "allowed_ids": section_allowed,
+                    }
+                )
     if not section_specs and selected_ids:
-        section_specs = [{
-            "section_id": "body",
-            "section": "正文",
-            "purpose": "按证据组织研究现状",
-            "allowed_ids": list(selected_ids),
-        }]
+        section_specs = [
+            {
+                "section_id": "body",
+                "section": "正文",
+                "purpose": "按证据组织研究现状",
+                "allowed_ids": list(selected_ids),
+            }
+        ]
     if section_specs and authorized_claim_ids:
         # 路线规划只承载核心论文，coverage plan 中的合格论文可能没有原始
         # 路线归属。把它们放入最宽泛的正文节，保持“每个引用都有章节授权”
@@ -576,24 +566,31 @@ def _plan_citation_allocation(
             for paper_id in spec.get("allowed_ids") or []
         }
         uncovered_ids = [
-            paper_id for paper_id in selected_ids
+            paper_id
+            for paper_id in selected_ids
             if paper_id in authorized_claim_ids and paper_id not in assigned_ids
         ]
         if uncovered_ids:
             section_specs[0]["allowed_ids"].extend(uncovered_ids)
+    return section_specs
+
+
+def _collect_llm_section_preferences(
+    state: "ResearchAgentState",
+    llm,
+    selected_ids: list[str],
+    paper_summaries: list[dict[str, Any]],
+    section_specs: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    """向模型征询语义章节偏好；模型失败时优雅降级为空偏好（保留确定性分配）。"""
+    from app.core.json_utils import parse_json_object
 
     proposed: dict[str, list[str]] = {
         spec["section_id"]: [] for spec in section_specs
     }
-    summary_id_by_index = {
-        item["idx"]: item["paper_id"] for item in paper_summaries
-    }
-    section_by_id = {
-        spec["section_id"]: spec for spec in section_specs
-    }
-    section_id_by_title = {
-        spec["section"]: spec["section_id"] for spec in section_specs
-    }
+    summary_id_by_index = {item["idx"]: item["paper_id"] for item in paper_summaries}
+    section_by_id = {spec["section_id"]: spec for spec in section_specs}
+    section_id_by_title = {spec["section"]: spec["section_id"] for spec in section_specs}
 
     prompt = f"""你是学术写作规划助手。给定以下 {len(paper_summaries)} 篇论文和写作章节，
 请为每个章节分配与其研究问题直接相关的论文。
@@ -626,6 +623,7 @@ def _plan_citation_allocation(
     if llm is not None and paper_summaries and section_specs:
         try:
             from app.core.config import get_settings
+
             response = llm.complete(
                 prompt,
                 response_format="json_object",
@@ -652,11 +650,12 @@ def _plan_citation_allocation(
                 )
                 allowed = set(section_by_id[section_id]["allowed_ids"])
                 proposed[section_id].extend(
-                    paper_id for paper_id in raw_ids
+                    paper_id
+                    for paper_id in raw_ids
                     if paper_id in allowed and paper_id not in proposed[section_id]
                 )
         except Exception as exc:
-            from app.agent.execution_budget import is_control_exception
+            from app.runtime_kernel import is_control_exception
 
             if is_control_exception(exc):
                 raise
@@ -665,10 +664,9 @@ def _plan_citation_allocation(
                 exc,
             )
 
-    # 将 LLM 结果当作语义偏好，再确定性编译为“单篇单节”计划。
-    # 旧实现允许同一论文被分配到多节，且只按当前章节长度补齐，
-    # 会把语义不相关的证据硬塞进短章节。
-    preferred_sections: dict[str, list[str]] = {paper_id: [] for paper_id in selected_ids}
+    preferred_sections: dict[str, list[str]] = {
+        paper_id: [] for paper_id in selected_ids
+    }
     for section_id, paper_ids in proposed.items():
         for paper_id in paper_ids:
             if (
@@ -676,17 +674,32 @@ def _plan_citation_allocation(
                 and section_id not in preferred_sections[paper_id]
             ):
                 preferred_sections[paper_id].append(section_id)
+    return preferred_sections
 
+
+def _compile_single_section_assignments(
+    selected_ids: list[str],
+    section_specs: list[dict[str, Any]],
+    preferred_sections: dict[str, list[str]],
+    cards_by_id: dict[str, Any],
+    details_by_id: dict[str, Any],
+    target: int,
+) -> dict[str, list[str]]:
+    """将语义偏好确定性编译为“单篇单节”分配计划。"""
+    # 旧实现允许同一论文被分配到多节，且只按当前章节长度补齐，
+    # 会把语义不相关的证据硬塞进短章节。
     proposed = {spec["section_id"]: [] for spec in section_specs}
-    capacity = max(3, (target + max(1, len(section_specs)) - 1) // max(1, len(section_specs)) + 2)
+    capacity = max(
+        3,
+        (target + max(1, len(section_specs)) - 1) // max(1, len(section_specs)) + 2,
+    )
     for paper_id in selected_ids:
-        eligible = [
-            spec for spec in section_specs if paper_id in spec["allowed_ids"]
-        ]
+        eligible = [spec for spec in section_specs if paper_id in spec["allowed_ids"]]
         if not eligible:
             continue
         under_capacity = [
-            spec for spec in eligible
+            spec
+            for spec in eligible
             if len(proposed[spec["section_id"]]) < capacity
         ]
         candidates = under_capacity or eligible
@@ -702,76 +715,181 @@ def _plan_citation_allocation(
             ),
         )
         proposed[chosen["section_id"]].append(paper_id)
+    return proposed
+
+
+def _rebalance_section_floors(
+    plan,
+    proposed: dict[str, list[str]],
+    section_specs: list[dict[str, Any]],
+    cards_by_id: dict[str, Any],
+    details_by_id: dict[str, Any],
+    target: int,
+) -> list[dict[str, Any]]:
+    """按章节级最低引用契约在盈余小节间迁移授权论文，并返回仍不足的缺口诊断。"""
+    from app.schemas.deliverable_schema import CoreDeliverableType
 
     # 章节级最低引用优先读写作计划的章节契约（WritingSection
     # .minimum_unique_references），计划未携带契约时沿用"高引用量研究现状
     # 每节至少两篇"的既有口径。无可移动证据时不再静默保留稀疏分配，而是把
     # 缺口写成确定性诊断，由交付物校验与最终门禁如实报告。
     section_floor_deficits: list[dict[str, Any]] = []
-    if plan:
-        planned_floors = {
-            str(section.id): int(section.minimum_unique_references or 0)
-            for section in plan.sections
+    if not plan:
+        return section_floor_deficits
+
+    section_by_id = {spec["section_id"]: spec for spec in section_specs}
+    planned_floors = {
+        str(section.id): int(section.minimum_unique_references or 0)
+        for section in plan.sections
+    }
+    legacy_route_floor = (
+        2
+        if plan.deliverable_type == CoreDeliverableType.RESEARCH_STATUS
+        and target >= 20
+        else 0
+    )
+    minimum_by_section: dict[str, int] = {}
+    for spec in section_specs:
+        section_id = str(spec["section_id"])
+        is_route_section = section_id.startswith("theme_") or section_id in {
+            "cross_route_comparison",
+            "research_gaps",
         }
-        legacy_route_floor = (
-            2
-            if plan.deliverable_type == CoreDeliverableType.RESEARCH_STATUS
-            and target >= 20
-            else 0
+        floor = planned_floors.get(section_id) or (
+            legacy_route_floor if is_route_section else 0
         )
-        minimum_by_section: dict[str, int] = {}
-        for spec in section_specs:
-            section_id = str(spec["section_id"])
-            is_route_section = (
-                section_id.startswith("theme_")
-                or section_id in {"cross_route_comparison", "research_gaps"}
-            )
-            floor = planned_floors.get(section_id) or (
-                legacy_route_floor if is_route_section else 0
-            )
-            if floor > 0:
-                minimum_by_section[section_id] = floor
-        for target_section_id, minimum in minimum_by_section.items():
-            target_spec = section_by_id[target_section_id]
-            while len(proposed[target_section_id]) < minimum:
-                movable: list[tuple[float, str, str]] = []
-                for donor_id, donor_ids in proposed.items():
-                    if donor_id == target_section_id or len(donor_ids) <= minimum_by_section.get(donor_id, 1):
+        if floor > 0:
+            minimum_by_section[section_id] = floor
+    for target_section_id, minimum in minimum_by_section.items():
+        target_spec = section_by_id[target_section_id]
+        while len(proposed[target_section_id]) < minimum:
+            movable: list[tuple[float, str, str]] = []
+            for donor_id, donor_ids in proposed.items():
+                if donor_id == target_section_id or len(
+                    donor_ids
+                ) <= minimum_by_section.get(donor_id, 1):
+                    continue
+                donor_spec = section_by_id[donor_id]
+                for paper_id in donor_ids:
+                    if paper_id not in target_spec["allowed_ids"]:
                         continue
-                    donor_spec = section_by_id[donor_id]
-                    for paper_id in donor_ids:
-                        if paper_id not in target_spec["allowed_ids"]:
-                            continue
-                        card = cards_by_id.get(paper_id) or details_by_id.get(paper_id) or {}
-                        gain = (
-                            _citation_section_fit_score(card, target_spec)
-                            - _citation_section_fit_score(card, donor_spec)
-                        )
-                        movable.append((gain, donor_id, paper_id))
-                if not movable:
-                    break
-                _, donor_id, paper_id = max(movable, key=lambda item: item[0])
-                proposed[donor_id].remove(paper_id)
-                proposed[target_section_id].append(paper_id)
-            if len(proposed[target_section_id]) < minimum:
-                section_floor_deficits.append({
+                    card = (
+                        cards_by_id.get(paper_id) or details_by_id.get(paper_id) or {}
+                    )
+                    gain = _citation_section_fit_score(
+                        card, target_spec
+                    ) - _citation_section_fit_score(card, donor_spec)
+                    movable.append((gain, donor_id, paper_id))
+            if not movable:
+                break
+            _, donor_id, paper_id = max(movable, key=lambda item: item[0])
+            proposed[donor_id].remove(paper_id)
+            proposed[target_section_id].append(paper_id)
+        if len(proposed[target_section_id]) < minimum:
+            section_floor_deficits.append(
+                {
                     "section_id": target_section_id,
                     "section": target_spec["section"],
                     "required_unique_references": minimum,
                     "assigned_unique_references": len(proposed[target_section_id]),
                     "authorized_paper_count": len(target_spec["allowed_ids"]),
-                })
-        if section_floor_deficits:
-            logger.warning(
-                "Citation allocation left %d section(s) below the evidence floor: %s",
-                len(section_floor_deficits),
-                [item["section_id"] for item in section_floor_deficits],
+                }
             )
+    if section_floor_deficits:
+        logger.warning(
+            "Citation allocation left %d section(s) below the evidence floor: %s",
+            len(section_floor_deficits),
+            [item["section_id"] for item in section_floor_deficits],
+        )
+    return section_floor_deficits
+
+
+def _plan_citation_allocation(
+    state: "ResearchAgentState",
+    llm,
+    ranked_papers: list,
+    required_count: int,
+    writing_plan=None,
+    excluded_ids: set[str] | None = None,
+    selection_target: int = 0,
+) -> dict:
+    """生成可执行的逐章节引用计划，并拒绝用低相关论文补齐数量。
+
+    LLM 只负责提供语义分配建议；最终输出统一使用 ``paper_id``，并由
+    写作计划限定可分配证据。相关证据不足时由写作前门禁阻止生成。
+
+    ``selection_target`` 是本交付物的引用分配预算（来自
+    ``_citation_allocation_budget`` 的权重拆分）：高于 ``required_count``
+    时按预算多分配证据，让写手能引用超过最低量的论文；验收仍以
+    ``minimum_unique_references``（= 用户下限）为准。缺省 0 保持旧的
+    精确按下限分配行为。
+    """
+    from app.schemas.deliverable_schema import WritingPlan
+
+    plan = (
+        writing_plan
+        if isinstance(writing_plan, WritingPlan)
+        else WritingPlan.model_validate(writing_plan)
+        if writing_plan
+        else None
+    )
+    (
+        cards_by_id,
+        authorized_claim_ids,
+        ordered_ids,
+        all_ordered_ids,
+        normalized_excluded,
+        target,
+    ) = _resolve_allocation_pool(
+        state, plan, ranked_papers, required_count, excluded_ids, selection_target
+    )
+    selected_ids = _select_round_robin_papers(
+        state, plan, ordered_ids, all_ordered_ids, cards_by_id, normalized_excluded, target
+    )
+
+    details_by_id = {
+        str(paper.get("paper_id") or ""): paper
+        for paper in state.get("paper_details") or []
+        if paper.get("paper_id")
+    }
+    summary_ids = [
+        *selected_ids,
+        *[paper_id for paper_id in ordered_ids if paper_id not in selected_ids][:10],
+    ]
+    paper_summaries = [
+        {
+            "idx": i + 1,
+            "paper_id": paper_id,
+            "title": (
+                details_by_id.get(paper_id, {}).get("title")
+                or cards_by_id.get(paper_id, {}).get("title")
+                or ""
+            ),
+            "year": (
+                details_by_id.get(paper_id, {}).get("year")
+                or cards_by_id.get(paper_id, {}).get("year")
+            ),
+            "abstract": (details_by_id.get(paper_id, {}).get("abstract") or "")[:200],
+        }
+        for i, paper_id in enumerate(summary_ids)
+    ]
+
+    section_specs = _build_section_allocation_specs(
+        plan, selected_ids, authorized_claim_ids
+    )
+    preferred_sections = _collect_llm_section_preferences(
+        state, llm, selected_ids, paper_summaries, section_specs
+    )
+    proposed = _compile_single_section_assignments(
+        selected_ids, section_specs, preferred_sections, cards_by_id, details_by_id, target
+    )
+    section_floor_deficits = _rebalance_section_floors(
+        plan, proposed, section_specs, cards_by_id, details_by_id, target
+    )
 
     already_assigned = {
         paper_id for paper_ids in proposed.values() for paper_id in paper_ids
     }
-
     normalized_sections = [
         {
             "section_id": spec["section_id"],
@@ -790,7 +908,7 @@ def _plan_citation_allocation(
         "minimum_unique_references": target,
         "assigned_unique_references": len(already_assigned),
         "reused_paper_ids": sorted(
-            paper_id for paper_id in already_assigned if paper_id in excluded_ids
+            paper_id for paper_id in already_assigned if paper_id in normalized_excluded
         ),
         "sections": normalized_sections,
         "section_floor_deficits": section_floor_deficits,

@@ -97,6 +97,465 @@ def _count_by_source(papers: list) -> dict[str, int]:
     return counts
 
 
+def _is_pure_chinese_query(query: str) -> bool:
+    return bool(re.search(r"[\u4e00-\u9fff]", query)) and not bool(
+        re.search(r"[A-Za-z]{3,}", query)
+    )
+
+
+def _resolve_query_role(query: str, scope_query_roles: dict[str, str]) -> str:
+    role = scope_query_roles.get(str(query).strip().casefold())
+    if role:
+        return role
+    return "topic_recall"
+
+
+def _is_cnki_anchor_query(
+    query: str, scope_query_roles: dict[str, str], topic_anchor: str
+) -> bool:
+    return (
+        _resolve_query_role(query, scope_query_roles) == "topic_recall"
+        and bool(topic_anchor)
+        and topic_anchor in query
+        and _is_pure_chinese_query(query)
+    )
+
+
+def _prepare_search_batch(state: "ResearchAgentState", settings) -> dict[str, Any]:
+    """解析检索年份窗口、关键词角色、配额与去重后的本批检索词。"""
+    from app.agent.nodes.retrieval_keyword_selection import (
+        compute_retrieval_target,
+        finalize_search_keywords,
+        merge_keyword_roles,
+        normalize_keywords_and_roles,
+        order_and_drop_redundant_keywords,
+        promote_topic_anchor,
+        rank_and_select_search_keywords,
+        resolve_raw_keywords_source,
+        resolve_search_year_window,
+        sanitize_and_filter_keywords,
+        select_unseen_keywords,
+    )
+    from app.utils.date_utils import current_year, default_year_range
+
+    default_start, default_end = default_year_range(
+        current_year(), settings.default_year_lookback
+    )
+    incremental_window = state.get("incremental_search_window") or {}
+    search_start_year, search_end_year = resolve_search_year_window(
+        state, incremental_window, default_start, default_end
+    )
+    pending_recovery = state.get("pending_evidence_recovery") or {}
+    raw_keywords = resolve_raw_keywords_source(state, pending_recovery)
+    keywords, keyword_roles = normalize_keywords_and_roles(raw_keywords, state)
+    state["query_roles"] = keyword_roles
+    scope_query_roles = merge_keyword_roles(keyword_roles, state)
+    core_keys = {
+        str(item).strip().casefold()
+        for item in (state.get("core_keywords") or [state.get("topic") or ""])
+        if str(item).strip()
+    }
+    # 规划阶段会先把范围种子查询合并进 keywords；核心主题即使与
+    # 范围查询文本相同，也必须保持 topic_recall 身份，不能被 scope
+    # 精确角色覆盖，否则纯主题词不会获得首选排序和 CNKI 名额。
+    for query in core_keys:
+        scope_query_roles[query] = "topic_recall"
+    state["scope_query_roles"] = scope_query_roles
+    _, max_results_per_keyword = compute_retrieval_target(state, settings)
+    metadata_recovery = state.get("metadata_recovery") or {}
+    candidate_limit = (
+        metadata_recovery["candidate_limit"]
+        if metadata_recovery.get("status") == "searching"
+        else None
+    )
+    remaining_candidates = (
+        max(
+            0,
+            candidate_limit - int(state.get("incremental_search_new_candidates") or 0),
+        )
+        if candidate_limit is not None
+        else None
+    )
+
+    searched_windows = {
+        str(item).lower() for item in (state.get("searched_query_windows") or [])
+    }
+    unseen_keywords = select_unseen_keywords(
+        keywords,
+        state,
+        search_start_year,
+        search_end_year,
+        incremental=bool(incremental_window),
+        searched_windows=searched_windows,
+    )
+    search_keywords = rank_and_select_search_keywords(
+        unseen_keywords, state, settings, core_keys, scope_query_roles
+    )
+    search_keywords, dropped_malformed_keywords = sanitize_and_filter_keywords(
+        search_keywords, state.get("topic")
+    )
+    # CNKI 锚点判定依赖主题核心词：含主题词的纯中文词优先升级为
+    # CNKI 检索词，避免拆分/扩展产生的近义中文词（如“课堂行为”）
+    # 抢占主题核心词（如“课堂行为分析”）的检索位。
+    topic_anchor = str(state.get("topic") or "").strip()
+    search_keywords, dropped_redundant_keywords = order_and_drop_redundant_keywords(
+        search_keywords, scope_query_roles, topic_anchor
+    )
+    search_keywords, anchor_promotion = promote_topic_anchor(
+        search_keywords, unseen_keywords, topic_anchor
+    )
+    search_keywords = finalize_search_keywords(
+        search_keywords, search_start_year, search_end_year, searched_windows
+    )
+    return {
+        "incremental_window": incremental_window,
+        "search_start_year": search_start_year,
+        "search_end_year": search_end_year,
+        "scope_query_roles": scope_query_roles,
+        "max_results_per_keyword": max_results_per_keyword,
+        "remaining_candidates": remaining_candidates,
+        "search_keywords": search_keywords,
+        "dropped_malformed_keywords": dropped_malformed_keywords,
+        "dropped_redundant_keywords": dropped_redundant_keywords,
+        "anchor_promotion": anchor_promotion,
+        "topic_anchor": topic_anchor,
+    }
+
+
+def _assign_keyword_sources(
+    state: "ResearchAgentState",
+    search_keywords: list[str],
+    scope_query_roles: dict[str, str],
+    topic_anchor: str,
+    configured_sources: list[str],
+    *,
+    incremental_window: dict[str, Any],
+) -> list[list[str]]:
+    """按语言路由检索源并串行分配 CNKI 名额（锚点 > 初查 > 让位）。"""
+    # 按关键词语言路由检索源：中文 → Crossref/OpenAlex，英文 → arXiv/SS/OpenAlex
+    from app.core.source_capabilities import compatible_sources
+
+    # 本批预选：含主题核心词的锚点词优先占用 CNKI 检索位；无锚点时
+    # 首个纯中文词作初查。跨批次时锚点若首次出现可再升级一次。
+    cnki_anchor_in_batch = next(
+        (
+            kw
+            for kw in search_keywords
+            if _is_cnki_anchor_query(kw, scope_query_roles, topic_anchor)
+        ),
+        None,
+    )
+    cnki_fallback_in_batch = next(
+        (
+            kw
+            for kw in search_keywords
+            if _resolve_query_role(kw, scope_query_roles) == "topic_recall"
+            and _is_pure_chinese_query(kw)
+        ),
+        None,
+    )
+    # CNKI 浏览器检索成本远高于 API 数据源。每个研究会话最多用两次
+    # CNKI：首个纯中文词初查一次；若含主题核心词的锚点词出现在后续
+    # 批次，允许再用锚点词升级检索一次（避免泛化词抢占唯一名额后，
+    # 更精准的锚点词永远无法进入 CNKI）。
+    cnki_searched = (
+        False
+        if incremental_window
+        else any(
+            str(
+                diag.get("source")
+                if isinstance(diag, dict)
+                else getattr(diag, "source", "")
+            ).lower()
+            == "cnki"
+            for diag in (state.get("source_diagnostics") or [])
+        )
+    )
+    # 历史轮次已检索过 CNKI 时不再初查；锚点名额单独由状态追踪，
+    # 保证跨 refine 轮次仍能补上更精准的锚点检索。
+    cnki_anchor_done = bool(state.get("cnki_anchor_query_used"))
+    # 串行预选：CNKI 名额决策有顺序依赖（锚点 > 初查 > 让位），
+    # 必须先按序定稿每个关键词的来源列表，再做并发派发，保证
+    # CNKI 预算语义与串行版完全一致。
+    keyword_sources: list[list[str]] = []
+    for keyword in search_keywords:
+        sources = compatible_sources(keyword, configured_sources)
+        if "cnki" in sources:
+            is_anchor = _is_cnki_anchor_query(keyword, scope_query_roles, topic_anchor)
+            if cnki_anchor_done:
+                # 锚点完成后不再启动浏览器。
+                sources = [source for source in sources if source != "cnki"]
+            elif is_anchor:
+                # 锚点检索：初查或跨批次升级，本会话最多一次。
+                # 即使本次 CNKI 返回空或超时，也不重复启动浏览器。
+                cnki_searched = True
+                cnki_anchor_done = True
+                state["cnki_anchor_query_used"] = keyword
+            elif cnki_searched or cnki_anchor_in_batch:
+                # 已初查过，或本批后面就有更精准的锚点词，让位。
+                sources = [source for source in sources if source != "cnki"]
+            elif keyword == cnki_fallback_in_batch:
+                cnki_searched = True
+            else:
+                sources = [source for source in sources if source != "cnki"]
+        keyword_sources.append(sources)
+    return keyword_sources
+
+
+def _dispatch_search_keywords(
+    state: "ResearchAgentState",
+    search_keywords: list[str],
+    keyword_sources: list[list[str]],
+    search_start_year: int,
+    search_end_year: int,
+    max_results_per_keyword: int,
+    settings,
+    should_cancel,
+    *,
+    search_papers_fn,
+) -> tuple[
+    dict[int, tuple[int, str, list[str], list, List[SourceDiagnostic]]],
+    set[int],
+]:
+    """按词级并发上限派发检索，隔离单词普通失败并透传控制/取消信号。"""
+
+    def _dispatch_keyword(index: int, keyword: str, sources: list[str]):
+        logger.info("search_node: keyword=%s sources=%s", keyword[:40], sources)
+        # 诊断写入各自独立列表，收集后按原顺序合并，避免并发乱序。
+        local_diagnostics: List[SourceDiagnostic] = []
+        found = search_papers_fn(
+            query=keyword,
+            start_year=search_start_year,
+            end_year=search_end_year,
+            max_results=max_results_per_keyword,
+            sources=sources,
+            diagnostics=local_diagnostics,
+            should_cancel=should_cancel,
+            query_ledger=state.setdefault("search_query_ledger", {}),
+        )
+        return index, keyword, sources, found, local_diagnostics
+
+    # 关键词并发派发：源级并发已有 search_source_max_workers 控制，
+    # 词级并发单独限额，避免叠加放大对 API 限速的压力。各词结果
+    # 先分桶收集，再按原关键词顺序归并，合并/去重/诊断顺序与
+    # 串行版完全一致。
+    keyword_workers = max(
+        1, min(settings.search_keyword_max_workers, len(search_keywords))
+    )
+    dispatched: dict[int, tuple[int, str, list[str], list, List[SourceDiagnostic]]] = {}
+    failed_keyword_indices: set[int] = set()
+    with ThreadPoolExecutor(
+        max_workers=keyword_workers, thread_name_prefix="keyword-search"
+    ) as executor:
+        futures = [
+            submit_with_context(executor, _dispatch_keyword, index, keyword, sources)
+            for index, (keyword, sources) in enumerate(
+                zip(search_keywords, keyword_sources)
+            )
+        ]
+        future_index = {future: index for index, future in enumerate(futures)}
+        for future in as_completed(futures):
+            # 单个关键词失败只作废该词：并发下其他已完成词的结果与
+            # 诊断不能陪葬（原先 future.result() 直接抛出，整批丢弃）。
+            # 全部词都失败时 all_papers 为空，仍由下方 RuntimeError
+            # 走 search_failed 语义。
+            index = future_index[future]
+            try:
+                dispatched[index] = future.result()
+            except Exception as exc:  # noqa: BLE001
+                from app.runtime_kernel import is_control_exception
+
+                if is_control_exception(exc) or isinstance(exc, InterruptedError):
+                    raise
+                failed_keyword_indices.add(index)
+                keyword = search_keywords[index]
+                logger.warning(
+                    "search_node: keyword=%r dispatch failed, keeping other keywords: %s",
+                    str(keyword)[:40],
+                    exc,
+                )
+                dispatched[index] = (index, keyword, keyword_sources[index], [], [])
+    return dispatched, failed_keyword_indices
+
+
+def _collect_and_deduplicate_candidates(
+    state: "ResearchAgentState",
+    search_keywords: list[str],
+    dispatched: dict[int, tuple[int, str, list[str], list, List[SourceDiagnostic]]],
+    scope_query_roles: dict[str, str],
+    remaining_candidates: int | None,
+) -> dict[str, Any]:
+    """按原词顺序归并结果与诊断、写指标、执行 DOI/arXiv/标题联合去重与限额裁剪。"""
+    branch_by_query = {
+        str(query).strip().lower(): str(branch.get("branch_type") or "topic_core")
+        for branch in (state.get("search_branches") or [])
+        for query in (branch.get("queries") or [])
+        if str(query).strip()
+    }
+    all_papers: list[dict[str, Any]] = []
+    per_keyword_debug: list[dict[str, Any]] = []
+    keyword_diagnostics: List[SourceDiagnostic] = []
+    for index, keyword in enumerate(search_keywords):
+        _, _, sources, papers, local_diagnostics = dispatched[index]
+        keyword_diagnostics.extend(local_diagnostics)
+        paper_dicts = [p if isinstance(p, dict) else p.model_dump() for p in papers]
+        branch_type = branch_by_query.get(
+            str(keyword).strip().lower(),
+            _resolve_query_role(keyword, scope_query_roles),
+        )
+        for paper in paper_dicts:
+            paper["_search_branches"] = list(
+                dict.fromkeys(
+                    [
+                        *(paper.get("_search_branches") or []),
+                        branch_type,
+                    ]
+                )
+            )
+        per_keyword_debug.append(
+            {
+                "keyword": keyword,
+                "branch_type": branch_type,
+                "sources": sources,
+                "returned": len(paper_dicts),
+                "sample": _summarize_papers(paper_dicts, limit=5),
+            }
+        )
+        all_papers.extend(paper_dicts)
+
+    # 把本轮各关键词各数据源的诊断写入 state（追加模式，保留历史）
+    existing_diags = list(state.get("source_diagnostics") or [])
+    state["source_diagnostics"] = existing_diags + keyword_diagnostics
+    try:
+        from app.core.metrics import get_metrics_collector
+
+        collector = get_metrics_collector()
+        for diag in keyword_diagnostics:
+            collector.record_source(
+                diag.source,
+                success=diag.status in ("success", "empty"),
+                count=diag.returned_count,
+            )
+    except Exception:
+        logger.debug("metrics recording skipped for source_diagnostics", exc_info=True)
+
+    previous_candidates = list(state.get("candidate_papers") or [])
+    combined_papers = previous_candidates + all_papers
+    combined_dicts = [
+        paper if isinstance(paper, dict) else paper.model_dump()
+        for paper in combined_papers
+    ]
+    from app.utils.deduplicate import deduplicate_papers, normalize_title
+
+    # 在搜索节点就执行 DOI/arXiv/标题联合去重。此前只按数据库 paper_id
+    # 去重，同一论文来自 OpenAlex、Crossref、S2 时会被重复计数。
+    previous_unique = deduplicate_papers(previous_candidates)
+    papers = deduplicate_papers(combined_dicts)
+
+    def candidate_key(paper: dict) -> str:
+        return (
+            str(paper.get("doi") or "").strip().lower()
+            or str(paper.get("arxiv_id") or "").strip().lower()
+            or normalize_title(str(paper.get("title") or ""))
+            or str(paper.get("paper_id") or "")
+        )
+
+    previous_keys = {candidate_key(paper) for paper in previous_unique}
+    new_papers = [
+        paper for paper in papers if candidate_key(paper) not in previous_keys
+    ]
+    if remaining_candidates is not None:
+        # WHY: 跨库补全 DOI 后身份键可能改变，保留旧 paper_id 避免将旧论文算作新增。
+        previous_ids = {
+            paper["paper_id"] for paper in previous_candidates if paper.get("paper_id")
+        }
+        new_papers = [
+            paper for paper in new_papers if paper.get("paper_id") not in previous_ids
+        ]
+        if len(new_papers) > remaining_candidates:
+            new_papers = new_papers[:remaining_candidates]
+            kept_keys = previous_keys | {
+                candidate_key(paper) for paper in new_papers
+            }
+            papers = [
+                paper
+                for paper in papers
+                if paper.get("paper_id") in previous_ids
+                or candidate_key(paper) in kept_keys
+            ]
+    newly_added_unique = len(new_papers)
+    # 新增身份用于诊断；全局BM25/RRF重算，昂贵模型通过内容缓存增量复用。
+    if state.get("incremental_retrieval"):
+        state["incremental_new_paper_keys"] = list(
+            dict.fromkeys(
+                [
+                    *(state.get("incremental_new_paper_keys") or []),
+                    *(_paper_identity_key(paper) for paper in new_papers),
+                ]
+            )
+        )
+    # 各源真实贡献观测：本轮新增唯一论文与累计候选池按来源统计，
+    # 与“各源返回量”诊断对照即可识别高返回低贡献的源。
+    state["candidate_papers"] = papers
+    return {
+        "papers": papers,
+        "previous_candidates_count": len(previous_candidates),
+        "raw_returned": len(all_papers),
+        "newly_added_unique": newly_added_unique,
+        "duplicate_count": len(combined_dicts) - len(papers),
+        "new_by_source": _count_by_source(new_papers),
+        "pool_by_source": _count_by_source(papers),
+        "per_keyword_debug": per_keyword_debug,
+    }
+
+
+def _record_completed_search_queries(
+    state: "ResearchAgentState",
+    search_keywords: list[str],
+    dispatched: dict[int, tuple[int, str, list[str], list, List[SourceDiagnostic]]],
+    failed_keyword_indices: set[int],
+    search_start_year: int,
+    search_end_year: int,
+    newly_added_unique: int,
+    incremental_window: dict[str, Any],
+) -> None:
+    """将成功/空结果完成的关键词与年份窗口写回历史记录与增量计数。"""
+    searched_keywords = list(state.get("searched_keywords") or [])
+    completed_keywords = [
+        keyword
+        for index, keyword in enumerate(search_keywords)
+        if index not in failed_keyword_indices
+        and all(
+            getattr(d, "status", "failed") in {"success", "empty"}
+            for d in dispatched[index][4]
+        )
+    ]
+    for keyword in completed_keywords:
+        if keyword not in searched_keywords:
+            searched_keywords.append(keyword)
+    state["searched_keywords"] = searched_keywords
+    query_windows = list(state.get("searched_query_windows") or [])
+    for keyword in completed_keywords:
+        window_key = (
+            f"{str(keyword).strip().lower()}|{search_start_year}|{search_end_year}"
+        )
+        if window_key not in query_windows:
+            query_windows.append(window_key)
+        normalized_key = _normalized_window_key(
+            keyword, search_start_year, search_end_year
+        )
+        if normalized_key not in query_windows:
+            query_windows.append(normalized_key)
+    state["searched_query_windows"] = query_windows
+    # 精化循环应依据真正新增的唯一论文，而不是各数据源返回量之和。
+    state["last_search_new_results"] = newly_added_unique
+    if incremental_window:
+        state["incremental_search_new_candidates"] = (
+            int(state.get("incremental_search_new_candidates") or 0)
+            + newly_added_unique
+        )
+
+
 @node(name="search", category="retrieval", description="调用论文检索工具，获取候选论文")
 @requires("topic", "keywords", "start_year", "end_year", "max_papers", "retrieval_target")
 @provides(
@@ -110,347 +569,78 @@ def search_node(
 ) -> "ResearchAgentState":
     """调用论文检索工具，获取候选论文。"""
     from app.agent.execution_budget import consume
+
     consume("retrieval")
     t0 = time.time()
     # search_failed 由本节点唯一写入：进入时清零，失败时置位。
     # 调用方不再散落手动重置，标志始终反映最近一次检索的结果。
     state["search_failed"] = False
     try:
-        from app.tools.search_papers import search_papers
-        from app.tools.search_papers import merge_search_results
         from app.core.config import get_settings
-        from app.utils.date_utils import default_year_range, current_year
-        from app.agent.nodes.retrieval_keyword_selection import (
-            compute_retrieval_target,
-            finalize_search_keywords,
-            merge_keyword_roles,
-            normalize_keywords_and_roles,
-            order_and_drop_redundant_keywords,
-            promote_topic_anchor,
-            rank_and_select_search_keywords,
-            resolve_raw_keywords_source,
-            resolve_search_year_window,
-            sanitize_and_filter_keywords,
-            select_unseen_keywords,
-        )
+        from app.tools.search_papers import search_papers
 
         settings = get_settings()
-        default_start, default_end = default_year_range(
-            current_year(), settings.default_year_lookback
-        )
-        incremental_window = state.get("incremental_search_window") or {}
-        search_start_year, search_end_year = resolve_search_year_window(
-            state, incremental_window, default_start, default_end
-        )
-        pending_recovery = state.get("pending_evidence_recovery") or {}
-        raw_keywords = resolve_raw_keywords_source(state, pending_recovery)
-        keywords, keyword_roles = normalize_keywords_and_roles(raw_keywords, state)
-        state["query_roles"] = keyword_roles
-        scope_query_roles = merge_keyword_roles(keyword_roles, state)
-        core_keys = {
-            str(item).strip().casefold()
-            for item in (state.get("core_keywords") or [state.get("topic") or ""])
-            if str(item).strip()
-        }
-        # 规划阶段会先把范围种子查询合并进 keywords；核心主题即使与
-        # 范围查询文本相同，也必须保持 topic_recall 身份，不能被 scope
-        # 精确角色覆盖，否则纯主题词不会获得首选排序和 CNKI 名额。
-        for query in core_keys:
-            scope_query_roles[query] = "topic_recall"
-        state["scope_query_roles"] = scope_query_roles
-        _, max_results_per_keyword = compute_retrieval_target(state, settings)
-        all_papers = []
-        metadata_recovery = state.get("metadata_recovery") or {}
-        candidate_limit = (metadata_recovery["candidate_limit"]
-                           if metadata_recovery.get("status") == "searching" else None)
-        remaining_candidates = (max(0, candidate_limit - int(state.get("incremental_search_new_candidates") or 0))
-                                if candidate_limit is not None else None)
-
-        searched_windows = {
-            str(item).lower() for item in (state.get("searched_query_windows") or [])
-        }
-        unseen_keywords = select_unseen_keywords(
-            keywords, state, search_start_year, search_end_year,
-            incremental=bool(incremental_window), searched_windows=searched_windows,
-        )
-
-        search_keywords = rank_and_select_search_keywords(
-            unseen_keywords, state, settings, core_keys, scope_query_roles
-        )
-
-        search_keywords, dropped_malformed_keywords = sanitize_and_filter_keywords(
-            search_keywords, state.get("topic")
-        )
-
-        # CNKI 锚点判定依赖主题核心词：含主题词的纯中文词优先升级为
-        # CNKI 检索词，避免拆分/扩展产生的近义中文词（如“课堂行为”）
-        # 抢占主题核心词（如“课堂行为分析”）的检索位。
-        topic_anchor = str(state.get("topic") or "").strip()
-
-        search_keywords, dropped_redundant_keywords = order_and_drop_redundant_keywords(
-            search_keywords, scope_query_roles, topic_anchor
-        )
-
-        search_keywords, anchor_promotion = promote_topic_anchor(
-            search_keywords, unseen_keywords, topic_anchor
-        )
-
-        search_keywords = finalize_search_keywords(
-            search_keywords, search_start_year, search_end_year, searched_windows
-        )
-
-        def _is_pure_chinese_query(query: str) -> bool:
-            return bool(re.search(r"[\u4e00-\u9fff]", query)) and not bool(
-                re.search(r"[A-Za-z]{3,}", query)
-            )
-
-        def _query_role(query: str) -> str:
-            role = scope_query_roles.get(str(query).strip().casefold())
-            if role:
-                return role
-            return "topic_recall"
-
-        def _is_cnki_anchor(query: str) -> bool:
-            return (
-                _query_role(query) == "topic_recall"
-                and bool(topic_anchor)
-                and topic_anchor in query
-                and _is_pure_chinese_query(query)
-            )
-
-        # 本批预选：含主题核心词的锚点词优先占用 CNKI 检索位；无锚点时
-        # 首个纯中文词作初查。跨批次时锚点若首次出现可再升级一次。
-        cnki_anchor_in_batch = next(
-            (kw for kw in search_keywords if _is_cnki_anchor(kw)), None,
-        )
-        cnki_fallback_in_batch = next(
-            (
-                kw for kw in search_keywords
-                if _query_role(kw) == "topic_recall" and _is_pure_chinese_query(kw)
-            ),
-            None,
-        )
-
-        # 按关键词语言路由检索源：中文 → Crossref/OpenAlex，英文 → arXiv/SS/OpenAlex
-        from app.core.source_capabilities import compatible_sources
+        batch = _prepare_search_batch(state, settings)
+        search_keywords = batch["search_keywords"]
+        search_start_year = batch["search_start_year"]
+        search_end_year = batch["search_end_year"]
+        scope_query_roles = batch["scope_query_roles"]
+        incremental_window = batch["incremental_window"]
+        remaining_candidates = batch["remaining_candidates"]
+        max_results_per_keyword = batch["max_results_per_keyword"]
 
         configured_sources = settings.search_sources_list
-        per_keyword_debug = []
-        keyword_diagnostics: List[SourceDiagnostic] = []
-        # CNKI 浏览器检索成本远高于 API 数据源。每个研究会话最多用两次
-        # CNKI：首个纯中文词初查一次；若含主题核心词的锚点词出现在后续
-        # 批次，允许再用锚点词升级检索一次（避免泛化词抢占唯一名额后，
-        # 更精准的锚点词永远无法进入 CNKI）。
-        cnki_searched = False if incremental_window else any(
-            str(
-                diag.get("source") if isinstance(diag, dict) else getattr(diag, "source", "")
-            ).lower() == "cnki"
-            for diag in (state.get("source_diagnostics") or [])
+        keyword_sources = _assign_keyword_sources(
+            state,
+            search_keywords,
+            scope_query_roles,
+            batch["topic_anchor"],
+            configured_sources,
+            incremental_window=incremental_window,
         )
-        # 历史轮次已检索过 CNKI 时不再初查；锚点名额单独由状态追踪，
-        # 保证跨 refine 轮次仍能补上更精准的锚点检索。
-        cnki_anchor_done = bool(state.get("cnki_anchor_query_used"))
-        branch_by_query = {
-            str(query).strip().lower(): str(branch.get("branch_type") or "topic_core")
-            for branch in (state.get("search_branches") or [])
-            for query in (branch.get("queries") or [])
-            if str(query).strip()
-        }
-        # 串行预选：CNKI 名额决策有顺序依赖（锚点 > 初查 > 让位），
-        # 必须先按序定稿每个关键词的来源列表，再做并发派发，保证
-        # CNKI 预算语义与串行版完全一致。
-        keyword_sources: list[list[str]] = []
-        for keyword in search_keywords:
-            sources = compatible_sources(keyword, configured_sources)
-            if "cnki" in sources:
-                is_anchor = _is_cnki_anchor(keyword)
-                if cnki_anchor_done:
-                    # 锚点完成后不再启动浏览器。
-                    sources = [source for source in sources if source != "cnki"]
-                elif is_anchor:
-                    # 锚点检索：初查或跨批次升级，本会话最多一次。
-                    # 即使本次 CNKI 返回空或超时，也不重复启动浏览器。
-                    cnki_searched = True
-                    cnki_anchor_done = True
-                    state["cnki_anchor_query_used"] = keyword
-                elif cnki_searched or cnki_anchor_in_batch:
-                    # 已初查过，或本批后面就有更精准的锚点词，让位。
-                    sources = [source for source in sources if source != "cnki"]
-                elif keyword == cnki_fallback_in_batch:
-                    cnki_searched = True
-                else:
-                    sources = [source for source in sources if source != "cnki"]
-            keyword_sources.append(sources)
-
         if remaining_candidates is not None:
             source_requests = max(1, sum(len(sources) for sources in keyword_sources))
-            max_results_per_keyword = min(max_results_per_keyword, max(1, math.ceil(remaining_candidates / source_requests)))
-
-        def _dispatch_keyword(index: int, keyword: str, sources: list[str]):
-            logger.info("search_node: keyword=%s sources=%s", keyword[:40], sources)
-            # 诊断写入各自独立列表，收集后按原顺序合并，避免并发乱序。
-            local_diagnostics: List[SourceDiagnostic] = []
-            found = search_papers(
-                query=keyword,
-                start_year=search_start_year,
-                end_year=search_end_year,
-                max_results=max_results_per_keyword,
-                sources=sources,
-                diagnostics=local_diagnostics,
-                should_cancel=should_cancel,
-                query_ledger=state.setdefault("search_query_ledger", {}),
+            max_results_per_keyword = min(
+                max_results_per_keyword,
+                max(1, math.ceil(remaining_candidates / source_requests)),
             )
-            return index, keyword, sources, found, local_diagnostics
 
-        # 关键词并发派发：源级并发已有 search_source_max_workers 控制，
-        # 词级并发单独限额，避免叠加放大对 API 限速的压力。各词结果
-        # 先分桶收集，再按原关键词顺序归并，合并/去重/诊断顺序与
-        # 串行版完全一致。
-        keyword_workers = max(
-            1, min(settings.search_keyword_max_workers, len(search_keywords))
+        dispatched, failed_keyword_indices = _dispatch_search_keywords(
+            state,
+            search_keywords,
+            keyword_sources,
+            search_start_year,
+            search_end_year,
+            max_results_per_keyword,
+            settings,
+            should_cancel,
+            search_papers_fn=search_papers,
         )
-        dispatched: dict[int, tuple[int, str, list[str], list, List[SourceDiagnostic]]] = {}
-        failed_keyword_indices=set()
-        with ThreadPoolExecutor(
-            max_workers=keyword_workers, thread_name_prefix="keyword-search"
-        ) as executor:
-            futures = [
-                submit_with_context(executor, _dispatch_keyword, index, keyword, sources)
-                for index, (keyword, sources) in enumerate(
-                    zip(search_keywords, keyword_sources)
-                )
-            ]
-            future_index = {future: index for index, future in enumerate(futures)}
-            for future in as_completed(futures):
-                # 单个关键词失败只作废该词：并发下其他已完成词的结果与
-                # 诊断不能陪葬（原先 future.result() 直接抛出，整批丢弃）。
-                # 全部词都失败时 all_papers 为空，仍由下方 RuntimeError
-                # 走 search_failed 语义。
-                index = future_index[future]
-                try:
-                    dispatched[index] = future.result()
-                except Exception as exc:  # noqa: BLE001
-                    from app.agent.execution_budget import is_control_exception
-                    if is_control_exception(exc) or isinstance(exc, InterruptedError): raise
-                    failed_keyword_indices.add(index)
-                    keyword = search_keywords[index]
-                    logger.warning(
-                        "search_node: keyword=%r dispatch failed, keeping other keywords: %s",
-                        str(keyword)[:40], exc,
-                    )
-                    dispatched[index] = (index, keyword, keyword_sources[index], [], [])
-        for index, keyword in enumerate(search_keywords):
-            _, _, sources, papers, local_diagnostics = dispatched[index]
-            keyword_diagnostics.extend(local_diagnostics)
-            paper_dicts = [p if isinstance(p, dict) else p.model_dump() for p in papers]
-            branch_type = branch_by_query.get(str(keyword).strip().lower(), _query_role(keyword))
-            for paper in paper_dicts:
-                paper["_search_branches"] = list(dict.fromkeys([
-                    *(paper.get("_search_branches") or []),
-                    branch_type,
-                ]))
-            per_keyword_debug.append({
-                "keyword": keyword,
-                "branch_type": branch_type,
-                "sources": sources,
-                "returned": len(paper_dicts),
-                "sample": _summarize_papers(paper_dicts, limit=5),
-            })
-            all_papers.extend(paper_dicts)
-        # 把本轮各关键词各数据源的诊断写入 state（追加模式，保留历史）
-        existing_diags = list(state.get("source_diagnostics") or [])
-        state["source_diagnostics"] = existing_diags + keyword_diagnostics
-        try:
-            from app.core.metrics import get_metrics_collector
-
-            collector = get_metrics_collector()
-            for diag in keyword_diagnostics:
-                collector.record_source(
-                    diag.source,
-                    success=diag.status in ("success", "empty"),
-                    count=diag.returned_count,
-                )
-        except Exception:
-            logger.debug("metrics recording skipped for source_diagnostics", exc_info=True)
-        previous_candidates = list(state.get("candidate_papers") or [])
-        combined_papers = previous_candidates + all_papers
-        combined_dicts = [
-            paper if isinstance(paper, dict) else paper.model_dump()
-            for paper in combined_papers
-        ]
-        from app.utils.deduplicate import deduplicate_papers, normalize_title
-
-        # 在搜索节点就执行 DOI/arXiv/标题联合去重。此前只按数据库 paper_id
-        # 去重，同一论文来自 OpenAlex、Crossref、S2 时会被重复计数。
-        previous_unique = deduplicate_papers(previous_candidates)
-        papers = deduplicate_papers(combined_dicts)
-
-        def candidate_key(paper: dict) -> str:
-            return (
-                str(paper.get("doi") or "").strip().lower()
-                or str(paper.get("arxiv_id") or "").strip().lower()
-                or normalize_title(str(paper.get("title") or ""))
-                or str(paper.get("paper_id") or "")
-            )
-
-        previous_keys = {candidate_key(paper) for paper in previous_unique}
-        new_papers = [
-            paper for paper in papers if candidate_key(paper) not in previous_keys
-        ]
-        if remaining_candidates is not None:
-            # WHY: 跨库补全 DOI 后身份键可能改变，保留旧 paper_id 避免将旧论文算作新增。
-            previous_ids = {paper["paper_id"] for paper in previous_candidates if paper.get("paper_id")}
-            new_papers = [paper for paper in new_papers if paper.get("paper_id") not in previous_ids]
-            if len(new_papers) > remaining_candidates:
-                new_papers = new_papers[:remaining_candidates]
-                kept_keys = previous_keys | {candidate_key(paper) for paper in new_papers}
-                papers = [paper for paper in papers
-                          if paper.get("paper_id") in previous_ids or candidate_key(paper) in kept_keys]
-        newly_added_unique = len(new_papers)
-        # 新增身份用于诊断；全局BM25/RRF重算，昂贵模型通过内容缓存增量复用。
-        if state.get("incremental_retrieval"):
-            state["incremental_new_paper_keys"] = list(dict.fromkeys([
-                *(state.get("incremental_new_paper_keys") or []),
-                *(_paper_identity_key(paper) for paper in new_papers),
-            ]))
-        # 各源真实贡献观测：本轮新增唯一论文与累计候选池按来源统计，
-        # 与“各源返回量”诊断对照即可识别高返回低贡献的源。
-        new_by_source = _count_by_source(new_papers)
-        pool_by_source = _count_by_source(papers)
-        raw_returned = len(all_papers)
-        duplicate_count = len(combined_dicts) - len(papers)
-        state["candidate_papers"] = papers
-        searched_keywords = list(state.get("searched_keywords") or [])
-        completed_keywords = [keyword for index, keyword in enumerate(search_keywords)
-            if index not in failed_keyword_indices and all(getattr(d, "status", "failed") in {"success", "empty"} for d in dispatched[index][4])]
-        for keyword in completed_keywords:
-            if keyword not in searched_keywords:
-                searched_keywords.append(keyword)
-        state["searched_keywords"] = searched_keywords
-        query_windows = list(state.get("searched_query_windows") or [])
-        for keyword in completed_keywords:
-            window_key = f"{str(keyword).strip().lower()}|{search_start_year}|{search_end_year}"
-            if window_key not in query_windows:
-                query_windows.append(window_key)
-            normalized_key = _normalized_window_key(
-                keyword, search_start_year, search_end_year
-            )
-            if normalized_key not in query_windows:
-                query_windows.append(normalized_key)
-        state["searched_query_windows"] = query_windows
-        # 精化循环应依据真正新增的唯一论文，而不是各数据源返回量之和。
-        state["last_search_new_results"] = newly_added_unique
-        if incremental_window:
-            state["incremental_search_new_candidates"] = (
-                int(state.get("incremental_search_new_candidates") or 0)
-                + newly_added_unique
-            )
-        if not papers:
+        merged = _collect_and_deduplicate_candidates(
+            state,
+            search_keywords,
+            dispatched,
+            scope_query_roles,
+            remaining_candidates,
+        )
+        _record_completed_search_queries(
+            state,
+            search_keywords,
+            dispatched,
+            failed_keyword_indices,
+            search_start_year,
+            search_end_year,
+            merged["newly_added_unique"],
+            incremental_window,
+        )
+        if not merged["papers"]:
             raise RuntimeError(
                 "所有论文数据源均未返回结果，可能发生接口限流或网络异常，请稍后重试"
             )
         append_step(
-            state, "search", "success",
+            state,
+            "search",
+            "success",
             tool_name="search_papers",
             input_data={
                 "keywords": search_keywords,
@@ -459,22 +649,24 @@ def search_node(
                 "end_year": search_end_year,
                 "incremental": bool(incremental_window),
                 "max_results_per_keyword": max_results_per_keyword,
-                "previous_candidates": len(previous_candidates),
+                "previous_candidates": merged["previous_candidates_count"],
             },
             output_data={
-                "count": len(papers),
-                "raw_returned_count": raw_returned,
-                "new_unique_count": newly_added_unique,
-                "duplicate_removed_count": duplicate_count,
+                "count": len(merged["papers"]),
+                "raw_returned_count": merged["raw_returned"],
+                "new_unique_count": merged["newly_added_unique"],
+                "duplicate_removed_count": merged["duplicate_count"],
                 # 兼容旧日志消费者；语义调整为“本轮新增唯一论文数”。
-                "new_count": newly_added_unique,
-                "dropped_malformed_keywords": dropped_malformed_keywords,
-                "dropped_redundant_keywords": dropped_redundant_keywords,
-                "anchor_promotion": anchor_promotion,
-                "new_by_source": new_by_source,
-                "pool_by_source": pool_by_source,
-                "per_keyword": per_keyword_debug,
-                "deduplicated_sample": _summarize_papers(state["candidate_papers"], limit=10),
+                "new_count": merged["newly_added_unique"],
+                "dropped_malformed_keywords": batch["dropped_malformed_keywords"],
+                "dropped_redundant_keywords": batch["dropped_redundant_keywords"],
+                "anchor_promotion": batch["anchor_promotion"],
+                "new_by_source": merged["new_by_source"],
+                "pool_by_source": merged["pool_by_source"],
+                "per_keyword": merged["per_keyword_debug"],
+                "deduplicated_sample": _summarize_papers(
+                    state["candidate_papers"], limit=10
+                ),
             },
             duration_ms=int((time.time() - t0) * 1000),
         )
@@ -483,7 +675,7 @@ def search_node(
 
         raise AgentCancelledError(str(exc)) from exc
     except Exception as e:
-        from app.agent.execution import AgentCancelledError as _AgentCancelledError
+        from app.runtime_kernel import AgentCancelledError as _AgentCancelledError
 
         if isinstance(e, _AgentCancelledError):
             # WHY: 取消/租约失效必须立即终止，不能标记 search_failed 后继续
@@ -494,12 +686,16 @@ def search_node(
         from app.agent.exceptions import ServiceUnavailableError
 
         error = ServiceUnavailableError(
-            str(e), step="search", original_error=e,
+            str(e),
+            step="search",
+            original_error=e,
         )
         logger.error("search_node failed: %s", e)
         state["search_failed"] = True
         state.setdefault("errors", []).append(f"search: {e}")
-        append_step(state, "search", "failed", error=str(e), output_data=error.to_dict())
+        append_step(
+            state, "search", "failed", error=str(e), output_data=error.to_dict()
+        )
     return state
 
 
