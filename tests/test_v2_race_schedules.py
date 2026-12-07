@@ -29,7 +29,22 @@ SCHEDULES = json.loads(MANIFEST.read_text(encoding='utf-8'))['schedules']
 @pytest.fixture(scope='module')
 def race_engine(tmp_path_factory):
     engine = create_engine('sqlite:///' + str(tmp_path_factory.mktemp('race-matrix') / 'races.db'),
-        connect_args={'check_same_thread': False, 'timeout': 5})
+        connect_args={'check_same_thread': False, 'timeout': 30})
+
+    # WHY: 生产环境 app/database/db.py 统一启用 WAL + synchronous=NORMAL + busy_timeout=30000；
+    # 若测试沿用默认 DELETE + FULL，每次提交都会在 NTFS 上反复创建/刷盘/删除 -journal 文件，
+    # 在 Windows CI 虚拟盘上会放大 10 倍延迟并在 refreshes>0 + worker=True 时放大读锁竞争，
+    # 导致 gate_or_done.wait() 误报超时。WAL 仍保持 SQLite 单写者排他锁，不削弱任何 CAS/竞态校验。
+    @event.listens_for(engine, 'connect')
+    def _configure_sqlite(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute('PRAGMA journal_mode=WAL')
+            cursor.execute('PRAGMA busy_timeout=30000')
+            cursor.execute('PRAGMA synchronous=NORMAL')
+        finally:
+            cursor.close()
+
     Base.metadata.create_all(engine)
     yield engine
     engine.dispose()
@@ -60,7 +75,7 @@ def test_seeded_commit_and_ack_interleavings(race_engine, monkeypatch, schedule)
         if name == phase and getattr(local, 'target', False):
             gate.set()
             gate_or_done.set()
-            assert resume.wait(10), f'scheduler did not release {schedule}'
+            assert resume.wait(30), f'scheduler did not release {schedule}'
 
     def before_sql(conn, cursor, sql, params, context, many):
         if sql.startswith('UPDATE research_runtime'):
@@ -190,19 +205,19 @@ def test_seeded_commit_and_ack_interleavings(race_engine, monkeypatch, schedule)
             # WHY: 动作在到达屏障前退出时，优先暴露线程异常，不能误报为等待屏障超时。
             first.add_done_callback(lambda _: gate_or_done.set())
             try:
-                assert gate_or_done.wait(10), f'gate not reached: {schedule}'
+                assert gate_or_done.wait(30), f'gate not reached: {schedule}'
                 if not gate.is_set():
                     first.result()
                     pytest.fail(f'action completed before gate: {schedule}')
                 second = pool.submit(interrupt_thread)
                 if phase == 'cas_locked':
-                    assert interrupt_sql.wait(5), f'writer did not enter SQL: {schedule}'
+                    assert interrupt_sql.wait(15), f'writer did not enter SQL: {schedule}'
                 else:
-                    assert interrupt_done.wait(5), f'interrupt did not finish: {schedule}'
+                    assert interrupt_done.wait(15), f'interrupt did not finish: {schedule}'
             finally:
                 resume.set()
-            first.result(timeout=15)
-            second.result(timeout=15)
+            first.result(timeout=30)
+            second.result(timeout=30)
     finally:
         resume.set()
         event.remove(race_engine, 'before_cursor_execute', before_sql)

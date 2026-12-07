@@ -9,7 +9,8 @@
 - 抽离无上层依赖的 `app/runtime_kernel/`（控制异常、执行/取消上下文与 `@research_tool` 边界），将导入期层违例从 13 降为 0，并保留既有导入路径兼容。
 - 将会话持久化与租约/CAS 运行编排迁入 `app/services/research_session_store.py` 与 `app/services/durable_runtime.py`，`app/database/` 回归纯 ORM 与底层租约原语，路由层不再直连数据库仓储。
 - 按职责拆分 `base_renderer.py`（抽离 `section_text.py` 与 `section_rewriter.py` 并消除 `deliverables → agent` 依赖）、`quality_decision_handlers.py`（抽离 `quality_decision_parser.py`），以及质量门禁、引用分配和检索主节点长函数，同时新增质量门禁行为快照测试 `tests/test_quality_gate_snapshots.py`。
-- 离线验证：Windows `rragent` 环境全量回归 **2921 passed、17 skipped**（`RRA_OFFLINE_TESTS=1`，`CNKI_ENABLED=false`）；本轮未重跑原生 pgvector、真实外部模型与独立人工评审。
+- 稳定 Windows 离线 CI 回归：为 `tests/test_retrieval_failure_policy.py` 冷却上限断言补充与 `test_openalex_rate_limit.py` 一致的 `1e-8` 浮点时钟容差；为 `tests/test_v2_race_schedules.py` 的 SQLite 测试引擎对齐生产 `WAL` / `synchronous=NORMAL` / `busy_timeout=30000` 并放宽屏障等待上限，消除虚拟盘刷盘慢引发的 `gate_or_done.wait` 超时。
+- 离线验证：Windows `rragent` 环境全量回归 **2921 passed、17 skipped**（`RRA_OFFLINE_TESTS=1`，`CNKI_ENABLED=false`）；定向复验 `test_v2_race_schedules.py`（301 passed，耗时由 152.96s 降至 73.90s）与 `test_retrieval_failure_policy.py` / `test_openalex_rate_limit.py` / `test_v2_acquire_clock.py`（78 passed）；本轮未重跑原生 pgvector、真实外部模型与独立人工评审。
 
 ## 2026-12-04 — 修复离线回归误报和 Windows 任务时限
 

@@ -478,7 +478,9 @@ def test_semantic_scholar_caps_huge_cooldown_without_shortening_existing_one(mon
     monkeypatch.setattr(s2.settings, "semantic_scholar_max_cooldown_seconds", 10.0)
     s2._enter_cooldown(1000000)
     first = s2._S2_COOLDOWN_UNTIL
-    assert 0 < first - time.monotonic() <= 10
+    # WHY: Windows time.monotonic() 精度约 15.6ms，连续读取可能返回同一时间戳；
+    # IEEE-754 浮点加减允许产生约 1e-13 的舍入尾差，沿用 test_openalex_rate_limit 的 1e-8 容差。
+    assert 0 < first - time.monotonic() <= 10 + 1e-8
     s2._enter_cooldown(1)
     assert s2._S2_COOLDOWN_UNTIL == first
 
@@ -640,7 +642,8 @@ def test_server_retry_after_is_not_shortened_by_local_cooldown_ceiling(provider,
         if provider == "semantic_scholar"
         else module._COOLDOWN_UNTIL
     )
-    assert 99 < deadline - time.monotonic() <= 100
+    # WHY: 同上，避免 Windows 粗粒度 monotonic 时钟下 (t + 100) - t 因二进制浮点舍入略大于 100。
+    assert 99 < deadline - time.monotonic() <= 100 + 1e-8
 
 
 def test_arxiv_successful_retry_does_not_leave_failure_diagnostic(monkeypatch, retry_clock):
