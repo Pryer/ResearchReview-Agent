@@ -121,17 +121,7 @@ _GAP_PHRASING_RULES = {
 _WEAK_ACCESS_LEVELS = {"metadata_only", "title_and_keywords", "abstract"}
 
 
-def _paper_id_from_evidence(evidence_id: str) -> str:
-    """从 evidence_id 还原 paper_id。
-
-    evidence_id 格式为 ``{paper_id}:eNNN``，而 paper_id 本身含冒号
-    （如 ``s2:hash`` / ``doi:10.x/xx``），因此必须从最后一个冒号切分；
-    ``split(":")[0]`` 只能拿到数据源前缀，会导致卡片查询全部落空。
-    """
-    text = str(evidence_id or "")
-    if ":" not in text:
-        return ""
-    return text.rsplit(":", 1)[0]
+from app.core.citation_syntax import paper_id_from_evidence as _paper_id_from_evidence
 
 
 def _card_access_level(card: dict[str, Any]) -> str:

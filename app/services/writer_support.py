@@ -155,7 +155,7 @@ def normalize_writer_citations(text, cards, *, trusted_numbers=None):
 
 def authorized_writer_claims(state, paper_id):
     card = next((c for c in state.get("paper_cards") or [] if c.get("paper_id") == paper_id), {})
-    from app.agent.claim_plan import _paper_id_from_evidence
+    from app.core.citation_syntax import paper_id_from_evidence as _paper_id_from_evidence
     spans = {s["evidence_id"]: s for s in independent_spans(card)
              if _paper_id_from_evidence(str(s["evidence_id"])) == paper_id}
     claims = []

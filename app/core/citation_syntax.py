@@ -132,3 +132,16 @@ def _is_citation_id(value: str, allowed: set[str]) -> bool:
         or bool(_STABLE_ID_RE.fullmatch(value))
         or bool(_SOURCE_LIKE_ID_RE.fullmatch(value))
     )
+
+
+def paper_id_from_evidence(evidence_id: str) -> str:
+    """从 evidence_id 还原 paper_id。
+
+    evidence_id 格式为 ``{paper_id}:eNNN``，而 paper_id 本身含冒号
+    （如 ``s2:hash`` / ``doi:10.x/xx``），因此必须从最后一个冒号切分；
+    ``split(":")[0]`` 只能拿到数据源前缀，会导致卡片查询全部落空。
+    """
+    text = str(evidence_id or "")
+    if ":" not in text:
+        return ""
+    return text.rsplit(":", 1)[0]
