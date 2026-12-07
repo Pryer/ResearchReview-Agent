@@ -234,15 +234,14 @@ been calculated display as “尚未统计” rather than zero.
   not count as progress. Persisted rejection history also constrains section rewrites
   through action availability, direct Controller calls and the recovery controller.
 
-For a worked, mock-friendly narrative see docs/react_workflow_example.md. Canonical
-machine-readable inputs are under examples/.
+Canonical machine-readable inputs and expected states are under [examples/](../../examples/README.md); see [the delegation diagram](assets/research-review-flow.svg) for the v2 workflow overview.
 # 混合检索候选筛选
 
 新任务可通过 `RETRIEVAL_RANKING_MODE=hybrid` 选择 BM25、dense embedding、RRF 与专用文本 reranker。输入是去重候选的标题、摘要、关键词；检索 query 由语义主题、已确认范围和检索路线派生。语言及定向恢复路线获得有限检查机会，排名不会代替语义准入。缺少摘要的论文仍可凭标题参与排序，完全没有文本的记录保留在候选池并报告数量。
 
 hybrid 把主题别名、分支来源和语义范围的词面未命中标为待核验。已知年份超界、学位论文及明确的标题排除条件仍直接排除。进入详情和证据流程前，LLM 必须返回 `include`、`direct/near`、可用交付物，并逐项确认用户已确认的必要条件。LLM 缺项、失败或详情改变后未重新确认的记录不得计入正式候选。最终引用和主张支持继续由原有门禁判定。
 
-`rules` 是默认模式；`hybrid_shadow` 只记录候选数量、融合与模型调用诊断，不改变规则结果。检索 profile 随会话保存；旧会话缺 profile 时使用 `rules`。向量和精排分数是可重建缓存，筛选结论按文本、范围、协议、prompt 和模型指纹失效。
+当前业务统一采用论文级混合检索（`hybrid`）；旧版 `rules` 与 `hybrid_shadow` 排序路径已于 2026-10-28 移除，旧会话恢复时按现行规则撤销旧排序授权并保留原始证据与约束（详见[分层检索配置](../guides/hierarchical-rag-migration.md)）。向量和精排分数是可重建缓存，筛选结论按文本、范围、协议、prompt 和模型指纹失效。
 
 确定性硬过滤只判断年份、文献类型和显式范围规则，不重写已有的逐篇语义结论。融合候选在排序入口标记 pending；详情复核只复用内容、用户语义范围和完整合同均有效的授权。新增检索分支或关键词不改变用户确认的准入范围指纹；真实范围或逐篇协议变化仍需重新筛选。无 LLM 时 pending 留在候选层，详情动作不可消费它。检查点若停在 pending 窗口且没有新查询，下一次检索动作直接完成语义准入。
 

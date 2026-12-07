@@ -35,6 +35,7 @@ Run the command for the behavior you changed from the repository root in the
 | Mapping a PDF quote back to its original text and offsets | `python -m pytest -q tests/test_source_alignment.py` |
 | Publishing a draft with a reference shortfall | `python -m pytest -q tests/test_draft_delivery_policy.py` |
 | Passing revised sections back to Check before completion | `python -m pytest -q tests/test_v2_frozen_business.py::test_section_revision_hands_off_to_check_again_before_finish` |
+| Enforcing package layering boundaries and zero circular imports | `python -m pytest -q tests/test_architecture_boundaries.py` |
 
 ## Non-Negotiable Rules
 
@@ -64,7 +65,7 @@ Before modifying code:
 - Trace the component's role in the research workflow.
 - Preserve existing behavior unless the requested change explicitly changes it.
 - Prefer minimal targeted changes over large rewrites.
-- Keep `clients`, `tools`, `services`, `agent`, and `schemas` logically separate.
+- Keep `core`, `runtime_kernel`, `schemas`, `database`, `clients`, `deliverables`, `tools`, `services`, and `agent` logically separate (enforced by `tests/test_architecture_boundaries.py`).
 - Keep prompts in `app/prompt/`; use the existing deliverable renderer pipeline for
   writing changes.
 - Do not remove provenance, validation, quality gates, uncertainty handling, or

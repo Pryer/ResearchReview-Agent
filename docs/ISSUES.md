@@ -16,8 +16,9 @@
 
 **现状**：`docs/core/architecture.md` 结尾明确写道"Formal review quality,
 independent human review and strategy comparisons remain open"
-（正式综述质量评估、独立人工评审与策略对比仍是未完成项）。离线回归套件
-（`rragent` 中 2,769 项）验证的是流程正确性与证据链约束，不等同于对最终综述
+（正式综述质量评估、独立人工评审与策略对比仍是未完成项）。自动化回归套件
+（v2 发布时 `rragent` 含原生 pgvector 共 2,769 项；2026-12-07 架构重构后离线全量
+2,921 项通过、17 项跳过）验证的是流程正确性与证据链约束，不等同于对最终综述
 文本质量的系统性人工评分。
 
 **影响范围**：`final_answer_node`（`app/agent/nodes/synthesis/final_answer.py`）产出的正文
