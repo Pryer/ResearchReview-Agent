@@ -49,7 +49,7 @@ ResearchReview-Agent/
 │   │   ├── runtime/           # 统一委派/Action执行器、策略和进展摘要
 │   │   ├── policy/ / registry/ # 服务端Grant、准入、能力和验收
 │   │   ├── subagents/         # 四角色Action执行器与字段权限
-│   │   ├── execution.py       # 执行原语：AgentCancelledError、节点边界检查、LLM 工厂
+│   │   ├── execution.py       # 节点边界检查、LLM 工厂与 runtime_kernel 控制异常兼容导出
 │   │   ├── retrieval_loop.py  # ReAct 检索精化循环（从 graph 下沉的策略层）
 │   │   ├── recovery/          # 核验反馈、生成恢复、证据恢复与跨动作交接
 │   │   ├── planner.py / slot_extractor.py / intent.py  # 规划、槽位提取与意图识别
@@ -102,7 +102,7 @@ ResearchReview-Agent/
 │   ├── inspect_eval_bundle.py # 评估包内容检查
 │   └── build_claim_verifier_dataset.py / export_claim_verification_data.py
 │
-├── tests/                     # pytest 用例（熔断、并发、引用、意图、质量门控等）
+├── tests/                     # pytest 用例（架构分层守卫、熔断、并发、引用、意图、质量门控快照等）
 ├── examples/                  # 标准场景（叙述性综述/相关工作/不支持请求）与对应的预期状态
 ├── docs/                      # 核心设计、使用指南、技术参考和验证记录
 └── data/、logs/               # 应用按运行需要生成的本地数据与日志
@@ -177,7 +177,7 @@ Search 和 Analysis 的多步流程逐动作提交。Writing 提交候选后，M
   8. 收尾   Main 申请交付 → Controller 复核当前检查版本 → final_answer_node（复用门禁结果并组装答案）→ 自动导出评估包到 data/eval_bundles/
 ```
 
-协作式取消在每个节点边界检查（`agent/execution.py: checkpoint`，抛 `AgentCancelledError`）；
+协作式取消在每个节点边界检查（底层原语位于 `app/runtime_kernel/context.py`，由 `agent/execution.py: checkpoint` 封装调用，抛 `AgentCancelledError`）；
 后台 job 与执行账本持久化在 SQLite。重启恢复会重新排队 queued job，并将中断的
 running job 标为失败、完成待取消 job 的取消；它不自动重放在途研究动作。
 中断研究通过 `resume_from_checkpoint=true` 显式恢复，保留累计预算和原约束，
@@ -198,7 +198,7 @@ running job 标为失败、完成待取消 job 的取消；它不自动重放在
 
 ## 4. 关键机制
 
-- **后台任务模型**：长任务经 job 服务异步执行，前端轮询 `GET /jobs/{job_id}` 获取步骤与进度；节点边界支持协作式取消（`agent/execution.py`）。
+- **后台任务模型**：长任务经 job 服务异步执行，前端轮询 `GET /jobs/{job_id}` 获取步骤与进度；节点边界支持协作式取消（底层位于 `app/runtime_kernel/`，`agent/execution.py` 保留兼容导出）。
 - **多轮会话**：`research_conversation_service` 保存澄清问答、论文集合、生成版本；支持按序号/标题排除论文。
 - **节点契约**：节点经 `@node/@requires/@provides`（`agent/decorators.py`）声明输入输出；必需输入缺失写入 `contract_violations` 并随任务结果导出供审计。
 - **动作契约**：`action_contracts.py` 定义专业动作的输入和输出字段；未知新增字段默认不可见、不可提交，任务不能修改用户硬约束或共享预算。
@@ -237,6 +237,8 @@ pytest tests/
 [运行机制](docs/core/agent-runtime-and-cache.md)。
 
 v2 发布时，`rragent` 全量回归通过 **2769 项**，包含原生 pgvector 集成测试。真实 HTTP Job 完成精确论文检索，草稿优先场景交付了一份引用 5 篇论文的 `partial` 草稿。正式综述质量、独立人工审查和自主策略收益仍待验收。见[部署与真实任务记录](docs/validation/2026-11-18-v2-live-closeout.md)及[旧运行时迁移记录](docs/validation/2026-11-18-v2-runtime-retirement.md)。
+
+2026-12-07 完成分层解耦与核心模块拆分（`app/runtime_kernel/` 下沉、会话与持久化编排迁入 `app/services/`、`deliverables` 解耦 `agent` 依赖，以及质量门禁/引用分配/检索节点拆分），并新增静态架构边界与零循环导入棘轮测试 `tests/test_architecture_boundaries.py`（导入期层违例 0、全仓循环导入 0）。该轮离线全量回归在 Windows `rragent` 环境下通过 **2921 项、跳过 17 项**（未重跑原生 pgvector、真实外部模型与独立人工评审）。
 
 
 ## 可用草稿交付与增量处理（2026-11-10）

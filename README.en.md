@@ -188,7 +188,7 @@ See the [documentation index](docs/README.md) for the full catalog.
 
 | Topic | Guide |
 | --- | --- |
-| System architecture and request flow | [Architecture](ARCHITECTURE.md) |
+| System architecture and request flow | [Architecture](ARCHITECTURE.md) · [Layered architecture](docs/core/architecture.md) |
 | UI and multi-turn research | [UI guide](docs/guides/CHAT_FRONTEND_GUIDE.md) · [Research sessions](docs/guides/multi_turn_research.md) |
 | Retrieval models and vector storage | [Retrieval configuration](docs/guides/hierarchical-rag-migration.md) · [.env.example](.env.example) |
 | Evidence and sentence-level verification | [Evidence model](docs/core/evidence-model.md) · [Claim verification](docs/core/check-agent-and-feedback.md) |
@@ -203,9 +203,15 @@ CNKI is available through a Selenium adapter that deployment operators can expli
 ## Development and contributions
 
 ```bash
+# Full offline regression suite
 python -m pytest -q
+
+# Static architecture layering and zero-import-cycle guard
+python -m pytest -q tests/test_architecture_boundaries.py
 ```
 
-Application code lives in `app/`, tests in `tests/`, and standard requests in `examples/`. See [AGENTS.md](AGENTS.md) for development conventions.
+Application code lives in `app/`, tests in `tests/`, and standard requests in `examples/`. See [layered architecture](docs/core/architecture.md) and [AGENTS.md](AGENTS.md) for layering rules and development conventions.
+
+The latest offline regression run on 2026-12-07 passed **2,921 tests (17 skipped)**; native pgvector integration, live provider runs, and independent human review are tracked separately in the validation record above.
 
 Bug reports, feedback, feature ideas, and pull requests are welcome. Open an [Issue](https://github.com/Pryer/ResearchReview-Agent/issues) with your environment, reproduction steps, and redacted error details.

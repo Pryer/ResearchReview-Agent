@@ -3,6 +3,14 @@
 本文件记录面向使用者的变化和验证边界。详细开发流水、个人准备材料和发布前备份
 仅在本地保存，不纳入版本控制。架构与使用说明见 README 的文档索引。
 
+## 2026-12-07 — 分层解耦、架构边界护栏与核心模块拆分
+
+- 新增静态架构分层与零循环导入棘轮测试 `tests/test_architecture_boundaries.py`，防止底层反向依赖和循环导入回流。
+- 抽离无上层依赖的 `app/runtime_kernel/`（控制异常、执行/取消上下文与 `@research_tool` 边界），将导入期层违例从 13 降为 0，并保留既有导入路径兼容。
+- 将会话持久化与租约/CAS 运行编排迁入 `app/services/research_session_store.py` 与 `app/services/durable_runtime.py`，`app/database/` 回归纯 ORM 与底层租约原语，路由层不再直连数据库仓储。
+- 按职责拆分 `base_renderer.py`（抽离 `section_text.py` 与 `section_rewriter.py` 并消除 `deliverables → agent` 依赖）、`quality_decision_handlers.py`（抽离 `quality_decision_parser.py`），以及质量门禁、引用分配和检索主节点长函数，同时新增质量门禁行为快照测试 `tests/test_quality_gate_snapshots.py`。
+- 离线验证：Windows `rragent` 环境全量回归 **2921 passed、17 skipped**（`RRA_OFFLINE_TESTS=1`，`CNKI_ENABLED=false`）；本轮未重跑原生 pgvector、真实外部模型与独立人工评审。
+
 ## 2026-12-04 — 修复离线回归误报和 Windows 任务时限
 
 - OpenAlex 冷却测试允许时钟计算的浮点舍入误差。Windows 离线回归任务上限调为 30 分钟，两个平台都会输出最慢用例。

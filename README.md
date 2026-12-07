@@ -186,7 +186,7 @@ Writing 提交候选后，独立 Check 把核验结果绑定到该版本和证�
 
 | 我想了解… | 阅读入口 |
 | --- | --- |
-| 系统结构与一次请求的完整路径 | [架构介绍](ARCHITECTURE.md) |
+| 系统结构与一次请求的完整路径 | [架构介绍](ARCHITECTURE.md) · [分层架构](docs/core/architecture.md) |
 | 前端操作和多轮研究 | [界面指南](docs/guides/CHAT_FRONTEND_GUIDE.md) · [多轮会话](docs/guides/multi_turn_research.md) |
 | 检索、模型和向量库配置 | [分层检索配置](docs/guides/hierarchical-rag-migration.md) · [.env.example](.env.example) |
 | 论文证据与逐句引用核验 | [证据模型](docs/core/evidence-model.md) · [主张核验](docs/core/check-agent-and-feedback.md) |
@@ -201,9 +201,15 @@ CNKI 可通过 Selenium 适配器接入，由部署方在具备访问授权后�
 ## 开发与贡献
 
 ```bash
+# 运行全量离线回归
 python -m pytest -q
+
+# 运行架构分层与零循环导入守卫
+python -m pytest -q tests/test_architecture_boundaries.py
 ```
 
-代码位于 `app/`，测试位于 `tests/`，标准请求位于 `examples/`。开发约定见 [AGENTS.md](AGENTS.md)。
+代码位于 `app/`，测试位于 `tests/`，标准请求位于 `examples/`。架构分层约束与开发约定见 [分层架构](docs/core/architecture.md) 与 [AGENTS.md](AGENTS.md)。
+
+2026-12-07 架构重构后的本地离线全量回归为 **2921 项通过、17 项跳过**（未包含原生 pgvector、真实模型调用与独立人工评审，相关边界仍以上方历史验收记录为准）。
 
 欢迎通过 [Issues](https://github.com/Pryer/ResearchReview-Agent/issues) 提交问题、使用反馈和功能建议，也欢迎提交 Pull Request。复现问题时，请附上运行环境、复现步骤和脱敏后的错误信息。

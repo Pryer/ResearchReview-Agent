@@ -13,8 +13,17 @@ local flows. Both can use ReAct, and Analysis evidence building can also use Pla
 - app/agent/controller.py: task identity, typed input/output, evidence invalidation and atomic commit.
 - app/clients and tools: source adapters and research operations.
 - app/schemas and database: grants, invocations, attempts, leases, budgets and checkpoints.
-- app/deliverables and prompt: writing specifications, renderers and role prompts.
+- app/deliverables and prompt: writing specifications, renderers (`base_renderer`, `section_text`, `section_rewriter`) and role prompts; shared citation/evidence-ID syntax lives in `app/core/citation_syntax.py` so deliverables never import `app/agent`.
 - app/runtime_kernel: low-level control exceptions, execution-context primitives and `@research_tool` boundary shared across layers (depends only on stdlib and `app/core`).
+
+## Layering Boundaries
+
+`tests/test_architecture_boundaries.py` statically parses `app/` with AST on every test run and enforces a ratchet baseline:
+
+- Zero circular imports across `app/`.
+- Zero import-time layer violations across all guarded boundaries (`core`, `runtime_kernel`, `schemas`, `utils`, `prompt`, `database`, `clients`, `storage`, `deliverables`).
+- `app/database/` stays pure ORM/DB primitives (`research_session_store.py` and `durable_runtime.py` live in `app/services/`).
+- `app/deliverables/` does not depend on `app/agent/`.
 
 ## Ownership Rules
 
@@ -85,8 +94,7 @@ Changing local strategy is a separate operation.
 
 The former Main loop, policy, subagent loop and delegation-context builder have
 been removed from app/. Historical protocol references live only under
-tests/reference_v1 with an explicit manifest. Production and scripts cannot import
-them; a static regression checks that boundary.
+tests/reference_v1 with an explicit manifest. Production and scripts cannot import them; static regressions check both that boundary (`tests/test_runtime_retirement.py`) and the package layering ratchet (`tests/test_architecture_boundaries.py`).
 
 API and Streamlit use run_api.py and run_chat_frontend.py. Configuration lives in
 app/core/config.py and .env.example. Restart services after upgrading code.
@@ -94,5 +102,8 @@ The v2 release `rragent` regression passed 2,769 tests, including native pgvecto
 integration. Live runs verified exact-title retrieval through the HTTP Job API
 and produced a partial draft with five references. Formal review quality,
 independent human review and strategy comparisons remain open.
+Following the 2026-12-07 layering refactor and core-module decomposition, the
+offline regression suite passed 2,921 tests (17 skipped; native pgvector, live
+provider runs, and independent human review were not re-executed in that pass).
 See the [live validation record](../validation/2026-11-18-v2-live-closeout.md) and
 [runtime retirement record](../validation/2026-11-18-v2-runtime-retirement.md).

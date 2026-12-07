@@ -72,8 +72,7 @@ Main五字段、局部PlanningContext和具体Action输入分别投影。规划�
 语义历史，旧原生调用和思考协议留在归档。`recall_context` 按证据 ID/引用查询
 当前轨迹可达历史，返回有界摘要；扫描不完整会明确标记，历史不授予当前证据权限。
 
-持久化路径是 `ResearchConversationService.handle/revise`。执行期数据库对象通过
-ContextVar 传播，不进入模型上下文。直接调用graph也建立持久化作用域；已有服务作用域时复用，预算与Artifact Store不会另起一套。
+持久化路径是 `ResearchConversationService.handle/revise`，会话持久化门面位于 `app/services/research_session_store.py`，租约/CAS 与持久化运行编排位于 `app/services/durable_runtime.py` 与 `app/services/durable_execution_service.py`（`app/database/runtime_repository.py` 仅保留底层 SQLite 租约时钟与取消原语）。执行期取消、租约状态和控制异常判定（`is_control_exception`）下沉至 `app/runtime_kernel/`，经 `ContextVar` 传播，不进入模型上下文。直接调用 graph 也建立持久化作用域；已有服务作用域时复用，预算与 Artifact Store 不会另起一套。
 
 - `research_runtime`：会话租约、CAS 版本、取消位、最新状态和累计预算。
 - `research_tasks`：动作幂等键、来源版本、运行/完成/失败/阻断/过期/取消/中断状态。

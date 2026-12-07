@@ -51,13 +51,13 @@ Search/Analysis 阶段的局部执行策略，但代码与文档中都没有不�
 
 ## 3. SQLite 并发模型假设"单会话单执行者"，未设计多进程/多机水平扩展
 
-**现状**：`app/database/runtime_repository.py` 的租约（lease）+ 乐观锁（CAS）
+**现状**：`app/services/durable_runtime.py`（依赖 `app/database/runtime_repository.py` 的底层 SQLite 租约时钟与取消原语）的租约（lease）+ 乐观锁（CAS）
 模型，以及 `app/database/db.py` 对 SQLite 的 WAL 配置，均建立在"同一会话
 只有一个执行者、单文件数据库"的假设上。若后续需要把后台任务 worker
 水平扩展到多进程或多机器，现在基于 `threading.RLock()` + 进程内
-`ContextVar` 的账本实现将不再适用，需要重新设计为跨进程的分布式预算账本。
+`ContextVar`（`app/runtime_kernel/context.py`）的账本实现将不再适用，需要重新设计为跨进程的分布式预算账本。
 
-**相关代码**：`app/database/runtime_repository.py`、`app/database/db.py`。
+**相关代码**：`app/services/durable_runtime.py`、`app/database/runtime_repository.py`、`app/runtime_kernel/context.py`、`app/database/db.py`。
 
 ---
 
@@ -156,23 +156,11 @@ Search/Analysis 阶段的局部执行策略，但代码与文档中都没有不�
 
 ---
 
-## 5. 架构评审里"路由层只做转发"的描述需要收窄（2026-12-02 复核更正）
+## 已关闭 · 路由层直接调用数据库仓储层（2026-12-07 随服务层抽离闭合）
 
-**现状**：本文件及会话总结报告此前沿用了架构评审的说法"路由层只做参数校验+
-异常转译，业务逻辑全部转发给 services 层"。经核实，这个说法对 `/jobs` 系列
-接口准确，但不是全部路由都遵守——`app/api/routes_review.py` 里至少两处直接
-调用了 repository 层，跳过了 service 层：
+此前 `app/api/routes_review.py` 中的 `revise_configuration_api` 与 `get_research_session_api` 直接调用 `app/database/` 中的仓储类。2026-12-07 完成仓储层瘦身后，两处入口已改为调用服务层 `app/services/durable_runtime.py`（`ResearchRuntimeRepository`）与 `app/services/research_session_store.py`（`ResearchSessionStore`），`app/database/` 仅保留纯 ORM 与底层 SQLite 租约原语，由 `tests/test_architecture_boundaries.py` 守卫分层边界。
 
-- `revise_configuration_api`（约91行）：直接
-  `ResearchRuntimeRepository(db, session_id).revise_configuration(...)`。
-- `get_research_session_api`（约122行）：直接
-  `ResearchSessionRepository(db).get(session_id)`。
-
-这不是缺陷，只是说明路由层职责划分不是严格统一的规则，评审报告和历史总结
-里"全部转发给services"的表述需要收窄为"业务提交/修订类接口转发给service层；
-部分只读查询与配置修订接口直接调用repository层"。
-
-**相关代码**：`app/api/routes_review.py`。
+**相关代码**：`app/api/routes_review.py`、`app/services/durable_runtime.py`、`app/services/research_session_store.py`。
 
 ---
 

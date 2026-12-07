@@ -12,7 +12,7 @@ must affect execution, draft status, output wording, or recovery options.
 | Claim-evidence | app/agent/claim_plan.py and app/agent/nodes/verification.py | Binds claims to evidence and lowers language strength or blocks generation readiness |
 | Global evidence | app/agent/global_evidence_gate.py | Deterministically measures citation, recency, route balance, quality, and claim support |
 | Deliverable validation | app/tools/validate_deliverable.py | Rejects invalid structure, unauthorized citations, leakage, and evidence-limited sections |
-| Post-generation quality | app/agent/nodes/synthesis.py | Quarantines an unfit draft, marks partial success, blocks formal delivery, or records an explicit warning |
+| Post-generation quality | app/agent/nodes/synthesis/quality_gate.py | Quarantines an unfit draft, marks partial success, blocks formal delivery, or records an explicit warning |
 | Claim verification | app/tools/verify_claims.py | Marks unsupported claims and supplies revision/removal decisions |
 
 ## Per-Route Evidence Targets
@@ -220,6 +220,7 @@ Focused behavior is covered by tests/test_unsupported_task_guard.py,
 tests/test_route_validator.py, tests/test_route_targets.py,
 tests/test_route_recovery_gold.py, tests/test_evidence_recovery.py,
 tests/test_global_evidence_gate.py, tests/test_generation_quality_gate.py,
+tests/test_quality_gate_snapshots.py,
 tests/test_verify_claims.py, tests/test_deliverables.py,
 tests/test_generation_recovery.py, tests/test_hybrid_retrieval.py, and
 tests/test_hybrid_retrieval_integration.py.
