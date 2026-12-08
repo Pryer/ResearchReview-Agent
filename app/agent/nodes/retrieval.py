@@ -675,10 +675,10 @@ def search_node(
 
         raise AgentCancelledError(str(exc)) from exc
     except Exception as e:
-        from app.runtime_kernel import AgentCancelledError as _AgentCancelledError
+        from app.runtime_kernel import is_control_exception
 
-        if isinstance(e, _AgentCancelledError):
-            # WHY: 取消/租约失效必须立即终止，不能标记 search_failed 后继续
+        if is_control_exception(e):
+            # WHY: 取消/预算/租约失效等控制异常必须立即终止，不能标记 search_failed 后继续
             # 加深——后者会继续触发外部检索调用且最终保存必被 CAS 拒绝。
             raise
         # 用 ServiceUnavailableError 包装底层异常，保留结构化错误信息；
@@ -801,10 +801,9 @@ def rank_node(state: "ResearchAgentState", llm=None, should_cancel=None) -> "Res
 
         raise AgentCancelledError(str(exc)) from exc
     except Exception as exc:
-        from app.agent.execution import AgentCancelledError
-        from app.agent.execution_budget import AgentBudgetExceeded
+        from app.runtime_kernel import is_control_exception
 
-        if isinstance(exc, (AgentCancelledError, AgentBudgetExceeded)):
+        if is_control_exception(exc):
             raise
         from app.agent.exceptions import DegradableAgentError
 
@@ -1006,10 +1005,10 @@ def refine_search_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentS
             duration_ms=int((time.time() - t0) * 1000),
         )
     except Exception as e:
-        from app.agent.execution import AgentCancelledError
+        from app.runtime_kernel import is_control_exception
 
-        if isinstance(e, AgentCancelledError):
-            # WHY: 用户取消或租约失效（AgentExecutionStale）是终止信号，
+        if is_control_exception(e):
+            # WHY: 取消/预算/租约失效等控制异常是终止信号，
             # 不能降级为"继续用旧关键词"，否则会在已失权的执行里继续检索。
             raise
         # P1 集成：关键词精化失败可降级（继续用旧关键词），非致命。
@@ -1245,6 +1244,10 @@ def expand_search_year_node(
 
         raise AgentCancelledError(str(exc)) from exc
     except Exception as e:
+        from app.runtime_kernel import is_control_exception
+
+        if is_control_exception(e):
+            raise
         from app.agent.exceptions import DegradableAgentError
 
         error = DegradableAgentError(str(e), step="expand_year", original_error=e)
@@ -1571,9 +1574,9 @@ def fetch_detail_node(
         # 协作式取消必须继续向上传播，不能被当作普通失败吞掉。
         raise
     except Exception as e:
-        from app.agent.execution_budget import AgentBudgetExceeded
+        from app.runtime_kernel import is_control_exception
 
-        if isinstance(e, AgentBudgetExceeded):
+        if is_control_exception(e):
             raise
         from app.agent.exceptions import ServiceUnavailableError
 

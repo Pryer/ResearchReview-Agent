@@ -71,9 +71,7 @@ CARD_VECTOR_DB_FAILURE_POLICY=fail
 删除 ENABLE_LLM_CARD_EXTRACTION，内容抽取现在始终需要模型。
 
 已有部署将 `CARD_EXTRACTION_CHUNK_CHARS` 替换为 `CARD_EXTRACTION_CHUNK_TOKENS`，并重新安装依赖。
-新切块和跨页向量化输入使用各自的快照指纹。配置、出处偏移和上下文边界见[全文抽取](../reference/full-text-extraction.md)。
-
-数据库部署、显式迁移与回滚步骤见 [持久化向量索引与运维](../reference/vector-index.md)。
+新切块和跨页向量化输入使用各自的快照指纹（配置与边界实现见 `app/tools/chunk_pdf.py`、`app/storage/pgvector_store.py` 与 `tests/test_full_text_extraction.py`、`tests/test_pgvector_store.py`）。
 
 ```powershell
 python scripts/manage_vectorstore.py migrate
@@ -83,6 +81,15 @@ python scripts/check_rag_runtime.py
 启动检查为只读，不调用模型或自动建表。检查扩展可访问性、迁移版本、向量维度和运行表。
 --config-only 只看配置，不能证明数据库已连通。ready=true 也不证明 Provider 端点可用、
 模型字段准确或综述成功。进程中的 Settings 有缓存，修改配置后重启服务再执行新任务。
+
+### 向量库运维与回滚
+
+迁移账号需要创建扩展和表的权限，运行账号只需读写业务使用的向量表。迁移后可用
+`python scripts/manage_vectorstore.py health` 检查向量库。
+
+需要暂时停用 PostgreSQL 向量检索时，可改用 `CARD_VECTOR_BACKEND=numpy` 并重启服务，现有向量表会保留。
+若确实需要移除专用向量库中的表与索引，先确认 `CARD_VECTOR_DATABASE_URL` 指向预期的数据库并备份所需数据，再运行
+`python scripts/manage_vectorstore.py rollback --confirm-vector-data-loss`。该命令会删除该库里的向量表及表内数据，保留 `vector` 扩展。
 
 ## 验收与实际环境边界
 

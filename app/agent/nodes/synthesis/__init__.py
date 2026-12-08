@@ -1,9 +1,8 @@
 """路线验证、聚类、综述与交付物生成节点包。
 
 WHY: 原文件 app/agent/nodes/synthesis.py（2316 行）按职责拆分为本包下的 5 个子模块
-（taxonomy / citation_allocation / deliverable_generation / quality_gate / final_answer），
-见 docs/ISSUES.md 和 workspace里的 refactor_plan_graph_controller_synthesis.md 方案。本文件
-显式重新导出全部公共符号，保证 ``from app.agent.nodes.synthesis import X`` 这类现有导入
+（taxonomy / citation_allocation / deliverable_generation / quality_gate / final_answer）。
+本文件显式重新导出全部公共符号，保证 ``from app.agent.nodes.synthesis import X`` 这类现有导入
 语句完全不受影响；同时 ``get_settings`` / ``get_review_threshold_policy`` /
 ``_apply_final_quality_gate`` 三个符号在本包命名空间里保持可被
 ``monkeypatch.setattr("app.agent.nodes.synthesis.xxx", ...)`` 正常打补（对应

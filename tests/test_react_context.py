@@ -642,3 +642,17 @@ def test_irreducible_status_view_budget_blocks_without_dropping_original_request
     )
     assert not llm.requests
     assert current["user_query"].endswith("不可删除的硬要求")
+
+
+def test_react_context_reexports_core_token_estimation():
+    from app.core import token_estimation
+    from app.tools import cluster_papers
+
+    assert encode is token_estimation.encode
+    assert estimate_tokens is token_estimation.estimate_tokens
+    assert cluster_papers.estimate_tokens is token_estimation.estimate_tokens
+    assert encode({"b": 1, "a": "中文"}) == '{"a":"中文","b":1}'
+    messages = [{"role": "user", "content": "中文"}]
+    tools = [{"type": "function", "function": {"name": "search"}}]
+    expected = len(encode({"messages": messages, "tools": tools}).encode("utf-8")) + 64
+    assert estimate_tokens(messages, tools) == expected

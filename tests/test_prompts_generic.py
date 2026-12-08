@@ -87,15 +87,8 @@ def test_writer_and_taxonomy_constraints_do_not_force_technical_dimensions():
 
 def test_prompt_contracts_do_not_reintroduce_domain_examples():
     root = Path(__file__).resolve().parents[1]
-    prompt_dir = root / "app" / "agent" / "prompt_templates"
-    combined = "\n".join(
-        path.read_text(encoding="utf-8") for path in sorted(prompt_dir.glob("*.md"))
-    ).lower()
-
-    for term in BIASED_TERMS:
-        assert term.lower() not in combined
-    assert "不得预设" in combined
-    assert "输入" in combined
+    dead_prompt_md = sorted((root / "app").rglob("*prompt*.md"))
+    assert not dead_prompt_md, f"运行时提示词必须集中于 app/prompt/*.py，禁止新增冗余 Markdown 模板：{dead_prompt_md}"
 
 
 def test_query_prompt_uses_semantic_diversity_instead_of_fixed_taxonomy():

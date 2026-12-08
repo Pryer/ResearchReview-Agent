@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.agent.delivery import public_draft_result
 from app.agent.public_errors import public_final_answer_result
 from app.core.logger import get_logger
 from app.database.db import get_db
@@ -69,7 +70,7 @@ def get_research_job_api(job_id: str, db: Session = Depends(get_db)):
     if not job:
         raise HTTPException(status_code=404, detail="研究任务不存在")
     if job.get("result") is not None:
-        job = {**job, "result": public_final_answer_result(job["result"])}
+        job = {**job, "result": public_draft_result(public_final_answer_result(job["result"]))}
     return APIResponse.ok(job)
 
 
@@ -81,7 +82,7 @@ def cancel_research_job_api(job_id: str, db: Session = Depends(get_db)):
     if not job:
         raise HTTPException(status_code=404, detail="研究任务不存在")
     if job.get("result") is not None:
-        job = {**job, "result": public_final_answer_result(job["result"])}
+        job = {**job, "result": public_draft_result(public_final_answer_result(job["result"]))}
     return APIResponse.ok(job)
 
 
@@ -134,7 +135,7 @@ def get_research_session_api(session_id: str, db: Session = Depends(get_db)):
     state = session.get("state") or {}
     from app.services.research_artifact_service import ResearchArtifactService
     public=ResearchArtifactService(db).read_published_delivery(session_id,status=session.get("status") or "running")
-    snapshot = public_final_answer_result(state.get("result_snapshot"))
+    snapshot = public_draft_result(public_final_answer_result(state.get("result_snapshot")))
     return APIResponse.ok(
         {
             "session_id": session_id,

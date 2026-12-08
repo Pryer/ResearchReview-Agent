@@ -167,7 +167,7 @@ FORBIDDEN_LAYER_TARGETS: dict[str, frozenset[str]] = {
 # 棘轮规则：只允许保持为 0，禁止新增任何低层→高层顶层依赖。
 IMPORT_TIME_LAYER_VIOLATION_BASELINE: frozenset[tuple[str, str]] = frozenset()
 
-# R3-3 基线：仅出现在函数/方法体内的逻辑分层违例（R0 30 → R1 20 → R2 8 → R3-3 7；deliverables→agent 已清零）。
+# R3-3 基线：仅出现在函数/方法体内的逻辑分层违例（R0 30 → R1 20 → R2 8 → R3-3 7 → 6；deliverables→agent 与 tools→agent 已清零）。
 # 棘轮规则：只允许删减，不允许新增。
 LAZY_ONLY_LAYER_VIOLATION_BASELINE: frozenset[tuple[str, str]] = frozenset(
     {
@@ -177,7 +177,6 @@ LAZY_ONLY_LAYER_VIOLATION_BASELINE: frozenset[tuple[str, str]] = frozenset(
         ("app.deliverables.renderers.base_renderer", "app.services.writer_support"),
         ("app.deliverables.renderers.base_renderer", "app.tools.validate_deliverable"),
         ("app.schemas.check_schema", "app.agent.action_registry"),
-        ("app.tools.cluster_papers", "app.agent.react_context"),
     }
 )
 
@@ -425,3 +424,21 @@ def helper():
         )
     )
     assert cycles == [["app.core.alpha", "app.database.repo"]]
+
+
+def test_api_layer_does_not_import_database_internals():
+    """API 路由层只能经 app.database.db 获取 Session 依赖，不得直接导入 ORM 或仓储。"""
+    top_graph, lazy_only_graph = _scan_app_import_graph()
+    allowed_db_modules = {"app.database.db"}
+    violations: list[tuple[str, str]] = []
+    for graph in (top_graph, lazy_only_graph):
+        for src, targets in graph.items():
+            if _layer_of(src) != "api":
+                continue
+            for dst in targets:
+                if _layer_of(dst) == "database" and dst not in allowed_db_modules:
+                    violations.append((src, dst))
+    assert not violations, (
+        "API 层禁止直接依赖 app.database 内部模型或仓储（请改经 app.services）：\n"
+        + "\n".join(f"  {src} -> {dst}" for src, dst in sorted(violations))
+    )

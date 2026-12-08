@@ -68,5 +68,4 @@ python run_chat_frontend.py
 服务重启不自动重放运行中的研究；恢复保留累计预算，预算耗尽可能继续阻断。
 如果进度不更新，应查询任务状态和来源诊断；不要仅凭界面等待时间认定成功或失败。
 
-架构和本地验证边界见 [执行与恢复说明](../core/agent-runtime-and-cache.md)及
-[2026-09-22 验收记录](../validation/2026-09-22-runtime-cache.md)。
+架构与持久化执行契约以 `app/` 与 `tests/` 为准，历史验收见 [2026-09-22 验收记录](../validation/2026-09-22-runtime-cache.md)。

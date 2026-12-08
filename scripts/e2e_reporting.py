@@ -61,8 +61,7 @@ def configuration(settings):
              "enable_claim_verification", "claim_verification_max_context_chars")
     values = {name: getattr(settings, name) for name in names}
     # WHY: CNKI 域已完成配置拆分阶段2真实迁移（settings.cnki_enabled 已改为
-    # settings.cnki.enabled，见 app/core/config.py 与 docs/ISSUES.md 第 4
-    # 条）；上面的 names 元组走的是扁平 getattr(settings, name)，不能再直接
+    # settings.cnki.enabled）；上面的 names 元组走的是扁平 getattr(settings, name)，不能再直接
     # 放 "cnki_enabled" 这个已不存在的扁平属性名。显式取值，保持本报告导出
     # 的 "cnki_enabled" 这个键名不变，不影响任何读取这份 manifest 的下游消费者。
     values["cnki_enabled"] = settings.cnki.enabled

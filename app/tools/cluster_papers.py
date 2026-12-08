@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 from app.core.logger import get_logger
+from app.core.token_estimation import estimate_tokens
 from app.schemas.taxonomy_schema import (
     DynamicTaxonomy,
     PaperThemeAssignment,
@@ -410,6 +411,9 @@ def generate_cluster_summary(clusters: List[Dict[str, Any]], llm=None, topic: st
             if str(response or "").strip():
                 return str(response).strip()
         except Exception as exc:
+            from app.runtime_kernel import is_control_exception
+            if is_control_exception(exc):
+                raise
             logger.warning("LLM cluster summary failed, using deterministic fallback: %s", exc)
 
     # 规则生成摘要
@@ -520,7 +524,6 @@ def compile_dynamic_taxonomy(
                     paper_cards_json=json.dumps(payload, ensure_ascii=False),
                 )
 
-            from app.agent.react_context import estimate_tokens
             prompt = induction_prompt(induction_cards)
             input_limit = settings.agent_context_window_tokens - settings.llm_max_tokens
             def input_cost(prompt_text):
@@ -568,6 +571,9 @@ def compile_dynamic_taxonomy(
                 }
                 return taxonomy, validation
         except Exception as exc:
+            from app.runtime_kernel import is_control_exception
+            if is_control_exception(exc):
+                raise
             logger.warning(
                 "LLM taxonomy induction failed, using evidence-field fallback: %s", exc
             )

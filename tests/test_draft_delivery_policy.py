@@ -439,3 +439,154 @@ def test_retrieval_subquota_preserves_total_budget_for_writer(monkeypatch):
         with pytest.raises(AgentFinalizationRequired):record_retrieval_request('rerank')
         with research_stage(s,'generate_deliverables'):budgeted_create(client,messages=[],max_tokens=10)
         assert len(calls)==1 and s['agent_execution_budget']['retrieval_model_requests']==1
+
+
+@pytest.mark.parametrize('leak_snippet', [
+    '临时缓存位于 /tmp/run_123/output.pdf 中。',
+    '缓存目录位于 /var/folders/ab/cdef1234/T/tmp999.pdf。',
+    '本地目录 /Users/researcher/work/draft.md 不可公开。',
+    '服务器路径 /home/runner/workspace/paper.txt 不可公开。',
+    '服务器路径位于/home/研究员/workspace/paper.txt。',
+    '服务器目录位于 /home/runner/workspace/private。',
+    '请查看 file:///tmp/paper.pdf 获取原始文件。',
+    '服务绑定在 http://0.0.0.0:8000/api 上。',
+    '本地回环地址 http://[::1]:8501/chat 尚未关闭。',
+    'Windows 路径 D:/workspace/output/report.md 泄漏。',
+    'Traceback (most recent call last):\n  File "/app/agent/delivery.py", line 58, in draft_preflight',
+    '[openalex_W123](https://example.org/paper)',
+])
+def test_preflight_blocks_paths_loopbacks_traces_and_disguised_links(leak_snippet):
+    s = draft_state()
+    original = s['review'] + f'\n\n{leak_snippet}'
+    s['review'] = original
+    s['citation_rendered_text'] = original
+    result = draft_preflight(s)
+    assert not result['ready']
+    assert 'internal_or_placeholder_content' in result['errors']
+    assert s['review'] == original
+    with pytest.raises(ValueError, match='internal_or_placeholder_content'):
+        publish_draft(s)
+
+
+@pytest.mark.parametrize('raw_id', [
+    '[openalex_W123]', '[s2_abc123]', '[arxiv_2401.00001]',
+    '[crossref_10.1000/xyz]', '[paper_id:e001]', '[p1:e001]', '[p1]', '〔s2_abc123〕',
+])
+def test_preflight_blocks_unrendered_internal_ids_in_rendered_prose(raw_id):
+    s = draft_state()
+    assert s['citation_source_text'] != s['review']
+    original = s['review'] + f'\n\n补充分析见 {raw_id}。'
+    s['review'] = original
+    s['citation_rendered_text'] = original
+    result = draft_preflight(s)
+    assert not result['ready']
+    assert 'internal_or_placeholder_content' in result['errors']
+    assert s['review'] == original
+    with pytest.raises(ValueError, match='internal_or_placeholder_content'):
+        publish_draft(s)
+
+
+@pytest.mark.parametrize('academic_prose', [
+    '多项研究 [1] 与后续对比 [2, 3] 验证了归一化区间 [0, 1] 与切片 arr[::1] 的稳定性。',
+    '代表性综述 [Smith et al., 2024] 与超链接 [arXiv:2401.12345](https://arxiv.org/abs/2401.12345) 给出了基准。',
+    '原文见 https://doi.org/10.1000/xyz 与 https://arxiv.org/abs/2401.12345。',
+    '公开路由示例 /users/guide 与 /home/overview 以及镜像 https://example.org/tmp/archive 均可访问。',
+    '公开路由 /home/overview/details 关联文献 [PMID:12345678] 和预印本 [arXiv:2401.12345]。',
+    '测试子网 10.0.0.0/8 与标识符 mylocalhost_proxy 不属于回环泄漏。',
+])
+def test_preflight_allows_legitimate_academic_prose_and_recurring_edge_cases(academic_prose):
+    s = draft_state()
+    rendered = s['review'] + f'\n\n{academic_prose}'
+    s['review'] = rendered
+    s['citation_rendered_text'] = rendered
+    result = draft_preflight(s)
+    assert result['ready'], result
+    assert result['errors'] == []
+
+
+@pytest.mark.parametrize('source_mode', ['unset', 'equals_review'])
+def test_unrendered_source_drafts_with_internal_ids_stay_private(source_mode):
+    s = draft_state()
+    raw_id = 'openalex_W123'
+    s['paper_cards'][0]['paper_id'] = raw_id
+    s['paper_cards'][0]['evidence_spans'][0]['evidence_id'] = f'{raw_id}:e001'
+    s['paper_details'][0]['paper_id'] = raw_id
+    unrendered = (
+        '## 研究背景\n\n'
+        + f'相关研究通过外部知识检索为开放域问答提供可更新的文本材料，并将检索结果用于生成过程[{raw_id}]。' * 4
+    )
+    s['review'] = unrendered
+    s['citation_validation'] = {'valid': True, 'cited_ids': [raw_id]}
+    if source_mode == 'unset':
+        s.pop('citation_source_text', None)
+        s.pop('citation_rendered_text', None)
+    else:
+        s['citation_source_text'] = unrendered
+        s['citation_rendered_text'] = unrendered
+    before = copy.deepcopy(s)
+    result = draft_preflight(s)
+    assert not result['ready']
+    assert 'internal_or_placeholder_content' in result['errors']
+    assert s == before
+    with pytest.raises(ValueError, match='internal_or_placeholder_content'):
+        publish_draft(s)
+    assert s == before
+
+
+def test_registered_arxiv_id_requires_its_public_link_in_prose():
+    s = draft_state()
+    s['citation_map']['arxiv:2401.12345'] = 2
+    text = s['review'] + '\n\n[arXiv:2401.12345]'
+    for url, expected in [('https://arxiv.org/abs/2401.12345', True), ('https://example.org/abs/2401.12345', False)]:
+        s['review'] = s['citation_rendered_text'] = f'{text}({url})'
+        assert draft_preflight(s)['ready'] is expected
+
+
+@pytest.mark.parametrize('surface', ['pending_claim', 'reference', 'reference_not_appended'])
+def test_draft_publication_checks_appended_text_and_structured_references(surface):
+    from app.agent.controller import AgentController
+
+    s = draft_state()
+    previous = AgentController().publish_draft(s)
+    if surface == 'pending_claim':
+        s['claim_verification'] = {'claims': [
+            {'support_status': 'unsupported', 'sentence': '待核验材料位于 /tmp/agent/run.json。'},
+        ]}
+    else:
+        s['references'] = ['Local source file:///tmp/review/source.pdf']
+        if surface == 'reference_not_appended':
+            s['review'] += '\n\n## 参考文献\n\n已列出参考文献。'
+            s['citation_rendered_text'] = s['review']
+    before = copy.deepcopy(s)
+
+    assert 'internal_or_placeholder_content' in draft_preflight(s)['errors']
+    with pytest.raises(ValueError, match='internal_or_placeholder_content'):
+        AgentController().publish_draft(s)
+    assert s == before
+    assert delivery_output(s, {})['body'] == previous['body']
+
+
+def test_unpublished_draft_with_internal_text_cannot_fall_back_to_public_body():
+    from app.agent.graph import _build_output
+
+    s = draft_state()
+    s['review'] += '\n\n内部缓存位于 /tmp/review/run.json。'
+    s['citation_rendered_text'] = s['review']
+    s.update(quality_gate={'passed': True}, result_status='completed', answer=s['review'])
+
+    output = _build_output(s)
+    assert output['status'] == 'blocked'
+    assert output['body'] == ''
+    assert '草稿含有内部内容' in output['answer']
+    assert '/tmp/review' not in output['answer']
+    assert output['references'] == []
+
+
+def test_reading_publication_falls_back_from_unsafe_legacy_record():
+    s = draft_state()
+    first = publish_draft(s)
+    s['published_versions'].append({**first, 'version': 2, 'references': ['file:///tmp/old/paper.pdf']})
+
+    out = delivery_output(s, {})
+    assert out['published_draft_version'] == 1
+    assert out['references'] == first['references']

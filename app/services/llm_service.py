@@ -28,6 +28,7 @@ from app.agent.execution_budget import (
 )
 from app.core.logger import get_logger
 from app.core.metrics import prompt_cache_usage
+from app.core.token_estimation import estimate_tokens
 
 logger = get_logger(__name__)
 
@@ -775,7 +776,6 @@ class LLMService:
     def _checked_create(self, client, **kwargs):
         window = getattr(self, 'context_window_tokens', None)
         if window is not None:
-            from app.agent.react_context import estimate_tokens
             # WHY: 校验最终请求，覆盖主备切换、思考模式及扩额重试；不裁证据、不退已发生费用。
             if estimate_tokens(kwargs.get('messages') or [], kwargs.get('tools') or []) + int(kwargs['max_tokens']) > window:
                 raise ContextBudgetExceeded('role_context_window_exceeded')

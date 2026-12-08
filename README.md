@@ -33,7 +33,7 @@ ResearchReview-Agent 是一个面向学术文献综述的 AI Agent。输入研�
 
 - **多源发现论文** — 联合检索 arXiv、Semantic Scholar、OpenAlex 和 Crossref，合并去重并复核元数据。
 - **两层混合检索** — 在论文层筛选相关文献，在全文层检索字段证据；结合 BM25、向量召回、RRF 融合与 Reranker 重排。
-- **把论文变成证据** — 用 PyMuPDF 逐页解析 PDF，先识别章节，再在页内按默认最多 512 tokens、目标重叠 15% 切块。按字段检索研究问题、方法、数据、结果与局限，摘录保留页码和原文位置。跨页续接时，上页尾文可辅助理解，引用仍从当前页逐字回查。见[全文抽取](docs/reference/full-text-extraction.md)。
+- **把论文变成证据** — 用 PyMuPDF 逐页解析 PDF，先识别章节，再在页内按默认最多 512 tokens、目标重叠 15% 切块。按字段检索研究问题、方法、数据、结果与局限，摘录保留页码和原文位置。跨页续接时，上页尾文可辅助理解，引用仍从当前页逐字回查（实现见 `app/tools/chunk_pdf.py` 与 `app/tools/extract_paper_card.py`）。
 - **按任务协作的研究 Agent** — Main 选择阶段能力，Search、Analysis、Writing 和 Check 在各自授权范围内推进工作。每步结果独立提交，Check 发现问题后可定向修订并复验。
 - **逐句回查引用** — 将正文主张关联到证据，检查引用身份、语义支持、数字及研究约束。
 - **持续研究与修订** — 支持多轮澄清、论文排除、检查点恢复和增量生成，复用已有研究成果。
@@ -163,13 +163,13 @@ Main 根据当前研究状态选择能力、目标和范围，服务端从能力
 
 Writing 提交候选后，独立 Check 把核验结果绑定到该版本和证据。Main 可以根据问题定向委派修订，再对新稿复验。草稿优先模式允许先发布通过预检的草稿，再继续核验。后台 Job 与直接 Python 入口共用持久化机制，检查点和预算按会话保存。直接调用未提供会话 ID 时会创建新会话。
 
-完整模块与数据流见 [架构介绍](ARCHITECTURE.md)和[综述委派流程图](docs/core/assets/research-review-flow.svg)。
+完整委派流见 [综述委派流程图](docs/core/assets/research-review-flow.svg)，分层边界由 `tests/test_architecture_boundaries.py` 静态守卫。
 
 ## 评测结果
 
 在三个主题、480 条冻结候选的混合来源标签上，RRF＋Reranker 的 Precision@72 为 **94.91%**，Dense 为 **87.04%**，提高 **7.87 个百分点**；Recall@120 分别为 95.43% 和 95.70%。
 
-12 项受控核验案例检出全部 8 项引用/数字错误，4 项原样对照均未误报；确定性检查与加入语义模型的结果一致。指标口径、复现入口及缓存回放结果见 [评测报告](docs/reference/benchmarks.md)。
+12 项受控核验案例检出全部 8 项引用/数字错误，4 项原样对照均未误报；确定性检查与加入语义模型的结果一致（复现入口见 `scripts/benchmark_review_quality.py` 与 `tests/test_review_quality_benchmark.py`）。
 
 | 2026-11-18 验收场景 | 当时的观察结果 |
 | --- | --- |
@@ -186,15 +186,11 @@ Writing 提交候选后，独立 Check 把核验结果绑定到该版本和证�
 
 | 我想了解… | 阅读入口 |
 | --- | --- |
-| 系统结构与一次请求的完整路径 | [架构介绍](ARCHITECTURE.md) · [分层架构](docs/core/architecture.md) |
+| 委派流程与历史验收 | [综述委派流程图](docs/core/assets/research-review-flow.svg) · [历史验收记录](docs/validation/2026-11-18-v2-live-closeout.md) |
 | 前端操作和多轮研究 | [界面指南](docs/guides/CHAT_FRONTEND_GUIDE.md) · [多轮会话](docs/guides/multi_turn_research.md) |
-| 检索、模型和向量库配置 | [分层检索配置](docs/guides/hierarchical-rag-migration.md) · [.env.example](.env.example) |
-| 论文证据与逐句引用核验 | [证据模型](docs/core/evidence-model.md) · [主张核验](docs/core/check-agent-and-feedback.md) |
-| Agent 的上下文与记忆 | [上下文设计](docs/core/agent-context-architecture.md) |
-| 任务恢复、缓存与预算 | [运行机制](docs/core/agent-runtime-and-cache.md) |
-| 草稿交付与质量反馈 | [交付策略](docs/core/draft-delivery-and-incremental-retrieval.md) · [质量恢复](docs/core/main-quality-feedback-loop.md) |
-| 导出研究执行过程 | [HTML 运行报告](docs/guides/execution-reports.md) |
-| 版本变化 | [更新记录](CHANGELOG.md) |
+| 检索、模型和向量库配置 | [分层检索配置](docs/guides/hierarchical-rag-migration.md) · [Windows Conda 与 pgvector](docs/guides/windows-conda-pgvector.md) · [.env.example](.env.example) |
+| 导出研究执行过程与人工核查 | [HTML 运行报告](docs/guides/execution-reports.md) · [原文字段审查](docs/guides/field-review-workflow.md) · [真实任务验收](docs/guides/real-e2e-audit.md) |
+| 版本变化与开发约定 | [更新记录](CHANGELOG.md) · [AGENTS.md](AGENTS.md) |
 
 CNKI 可通过 Selenium 适配器接入，由部署方在具备访问授权后显式启用；配置见 [.env.example](.env.example)。
 
@@ -208,7 +204,7 @@ python -m pytest -q
 python -m pytest -q tests/test_architecture_boundaries.py
 ```
 
-代码位于 `app/`，测试位于 `tests/`，标准请求位于 `examples/`。架构分层约束与开发约定见 [分层架构](docs/core/architecture.md) 与 [AGENTS.md](AGENTS.md)。
+代码位于 `app/`，测试位于 `tests/`，标准请求位于 `examples/`。分层守卫与不变量检查位于 `tests/test_architecture_boundaries.py` 与 `tests/test_doc_invariants_guard.py`，最小化 Agent 约定见 [AGENTS.md](AGENTS.md)。
 
 2026-12-07 架构重构后的本地离线全量回归为 **2921 项通过、17 项跳过**（未包含原生 pgvector、真实模型调用与独立人工评审，相关边界仍以上方历史验收记录为准）。
 

@@ -822,7 +822,7 @@ def _build_output(state: ResearchAgentState) -> Dict[str, Any]:
     output_status = derive_result_status(state)
     quality_gate = state.get("quality_gate") or {}
     from app.agent.checking import check_is_current
-    from app.agent.delivery import published_delivery
+    from app.agent.delivery import draft_first, draft_publication_leaks, published_delivery
     published_for_output=published_delivery(state)
     if not published_for_output and (state.get("pending_result_validation") or (
         state.get("intent") != "search_papers" and state.get("result_status") not in {"waiting_user", "failed", "cancelled"}
@@ -830,6 +830,13 @@ def _build_output(state: ResearchAgentState) -> Dict[str, Any]:
     )):
         # WHY: 即使 renderer 的局部门禁通过，独立分析未完成的候选也不能公开。
         state["result_status"] = "blocked"
+        output_status = "blocked"
+    if (not published_for_output and draft_first(state) and state.get("intent") != "search_papers"
+        and state.get("result_status") not in {"waiting_user", "blocked", "failed", "cancelled"}
+        and draft_publication_leaks(state)):
+        # WHY: 旧完成路径可直接从候选组装正文，必须遵守同一公开内容边界。
+        state["result_status"] = "blocked"
+        state.setdefault("errors", []).append({"code": "internal_or_placeholder_content"})
         output_status = "blocked"
     terminal_without_draft = state.get("result_status") in {"waiting_user", "blocked", "failed", "cancelled"}
     public_quality_gate = {**quality_gate, "draft_released": False, "draft_disposition": "quarantined"} if terminal_without_draft else quality_gate

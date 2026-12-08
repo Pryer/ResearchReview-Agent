@@ -6,13 +6,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.database.db import engine
 from app.database.models import (
     ResearchRuntimeModel, ResearchTaskModel, ResearchAttemptModel,
-    ResearchCheckpointModel, ResearchEventModel, ResearchMemoryModel,
+    ResearchCheckpointModel, ResearchEventModel, ResearchWorkVersionModel,
+    ResearchDelegationModel, ResearchInvocationModel, ResearchMemoryModel,
 )
 
 
 def migrate(bind):
     for model in (ResearchRuntimeModel, ResearchTaskModel, ResearchAttemptModel,
-                  ResearchCheckpointModel, ResearchEventModel, ResearchMemoryModel):
+                  ResearchCheckpointModel, ResearchEventModel, ResearchWorkVersionModel,
+                  ResearchDelegationModel, ResearchInvocationModel, ResearchMemoryModel):
         model.__table__.create(bind=bind, checkfirst=True)
 
 

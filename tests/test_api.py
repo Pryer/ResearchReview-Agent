@@ -45,6 +45,34 @@ def test_legacy_final_answer_error_is_redacted_on_read(monkeypatch, endpoint):
     assert detail in str(stored)
 
 
+@pytest.mark.parametrize("endpoint", ["get_research_job_api", "cancel_research_job_api", "get_research_session_api"])
+def test_legacy_draft_text_is_quarantined_on_read(monkeypatch, endpoint):
+    from app.api import routes_review
+    from app.services.research_artifact_service import ResearchArtifactService
+    from app.services.research_job_service import ResearchJobService
+    from app.services.research_session_store import ResearchSessionStore
+
+    stored = {
+        "delivery_status": "draft", "draft_released": True, "status": "partial",
+        "body": "Draft text", "answer": "Draft text",
+        "references": ["file:///tmp/old/paper.pdf"], "research_state": {"review": "private"},
+        "published_artifact_ref": "state://published-draft/1", "published_draft_version": 1,
+    }
+    monkeypatch.setattr(ResearchJobService, "get", lambda *_: {"result": stored})
+    monkeypatch.setattr(ResearchJobService, "cancel", lambda *_: {"result": stored})
+    monkeypatch.setattr(ResearchSessionStore, "get", lambda *_: {
+        "status": "partial", "state": {"result_snapshot": stored},
+    })
+    monkeypatch.setattr(ResearchArtifactService, "read_published_delivery", lambda *a, **kw: None)
+
+    public = getattr(routes_review, endpoint)("fixture", db=None).data["result"]
+    assert public["status"] == "blocked"
+    assert public["body"] == "" and public["references"] == []
+    assert public["published_artifact_ref"] is None and not public["draft_released"]
+    assert "research_state" not in public
+    assert stored["references"] == ["file:///tmp/old/paper.pdf"]
+
+
 def test_health_endpoint():
     client = TestClient(app)
 

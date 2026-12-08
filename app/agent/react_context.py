@@ -5,9 +5,9 @@ from __future__ import annotations
 import copy
 import json
 from uuid import uuid4
-from typing import Any
 
 from app.core.config import get_settings
+from app.core.token_estimation import encode, estimate_tokens
 from app.runtime_kernel.exceptions import ContextBudgetExceeded
 
 
@@ -30,10 +30,6 @@ def working_memory(records, settings):
         records[i].get("sequence") for i in pinned if i in selected}
 
 
-def encode(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-
-
 def status_projection(status, observations):
     from app.agent.context_builder import _clean_text
     result = copy.deepcopy(status)
@@ -54,14 +50,6 @@ def status_projection(status, observations):
     if view.get('remaining_action_budget') == view.get('budget_remaining', {}).get('recovery'):
         view.pop('remaining_action_budget', None)
     return result
-
-
-def estimate_tokens(messages: list[dict], tools: list[dict]) -> int:
-    # WHY: 不混用不同厂商的 tokenizer；UTF-8 字节上界加消息开销是保守估算，
-    # 实际 usage 单独记录。窗口必须配置为主备模型可用窗口的较小值。
-    return len(encode({"messages": messages, "tools": tools}).encode("utf-8")) + 32 * (
-        len(messages) + len(tools)
-    )
 
 
 def archive_payload(state: dict, kind: str, payload: dict, *, scope_id: str | None = None,

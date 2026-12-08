@@ -14,6 +14,7 @@ _LABELS = {
     "agent_round_limit": "已达到最大决策轮数",
     "search_results_empty": "未检索到符合当前范围的论文",
     "final_answer_failed": FINAL_ANSWER_FAILURE_MESSAGE.rstrip("。"),
+    "internal_or_placeholder_content": "草稿含有内部内容，重新核验后才能发布",
     "required_recovery_action_unavailable": "已选定的恢复动作当前无法执行",
     "main_context_invalid": "研究上下文校验未通过",
     "invalid_agent_decision": "模型未返回当前允许的有效动作",

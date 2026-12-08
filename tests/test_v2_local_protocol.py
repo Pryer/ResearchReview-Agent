@@ -3,7 +3,7 @@ import json
 import pytest
 
 from app.agent.execution_budget import AgentExecutionCancelled, budget_scope
-from tests.reference_v1.main_policy import AgentDecisionError
+from app.agent.runtime.errors import AgentDecisionError
 from app.agent.policy.authorization import AuthorizationPolicy
 from app.agent.runtime.search_strategy import RoleReActStrategy, RolePlanAndActStrategy
 from app.agent.task_main import TaskMainLoop

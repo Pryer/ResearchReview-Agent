@@ -4,6 +4,8 @@ import copy
 import hashlib
 import re
 import time
+from pathlib import PurePosixPath
+
 from app.agent.runtime_config import delivery_mode
 
 def draft_first(state):
@@ -55,15 +57,192 @@ def supplement_draft_plans(state):
             "claims":claims,"total_claims":len(claims),"total_evidence_papers":len(claims),
             "strong_plus_claims":0,"single_evidence_claims":len(claims)}]
 
+_INTERNAL_OR_PLACEHOLDER_LEAK_RE = re.compile(
+    r"正式正文已被|正文生成已阻止"
+    r"|(?<![A-Za-z0-9_-])localhost(?![A-Za-z0-9_-])"
+    r"|(?<![\d.])(?:127\.0\.0\.1|0\.0\.0\.0)(?![\d.])"
+    r"|(?<![A-Za-z0-9_\]\)])\[::1\](?::\d+)?"
+    r"|(?:https?|wss?)://\[::\](?::\d+)?"
+    r"|(?<![A-Za-z0-9_+.-])(?:state|artifact|file)://"
+    r"|<svg"
+    r"|(?<![A-Za-z0-9_])[A-Za-z]:\\"
+    r"|(?<![A-Za-z0-9_])[A-Za-z]:/(?!/)[A-Za-z0-9._-]+/"
+    r"|Traceback\s*\(\s*most recent call last\s*\)"
+    r'|File\s+"[^"\r\n]+",\s+line\s+\d+'
+    r"|(?:During handling of the above exception,\s+another exception occurred"
+    r"|The above exception was the direct cause of the following exception):"
+    r"|<[^<>\r\n]*\bat\s+0x[0-9a-f]{6,}>",
+    re.I,
+)
+# WHY: /Users 和 /tmp 等目录可直接判断，/home 也用于 Web 路由，需要文件路径特征。
+_PATH_COMPONENT = r"[^\s\"'`<>()\[\]{}（）【】，。；,;?&#]"
+_PATH_START = r"(?<![A-Za-z0-9_./:-])/"
+_POSIX_LOCAL_PATH_RE = re.compile(
+    _PATH_START + r"(?:"
+    r"(?:private/)?(?:tmp|var/folders|var/tmp|dev/shm)(?![\w.-])"
+    rf"|(?:Users|root)/{_PATH_COMPONENT}+"
+    r")"
+)
+_HOME_PATH_RE = re.compile(_PATH_START + rf"home/{_PATH_COMPONENT}+")
+_WEB_ROUTE_CONTEXT_RE = re.compile(
+    r"(?:(?i:\b(?:route|endpoint|URL)\b)|\b(?:GET|POST|PUT|PATCH|DELETE)\b|路由|网址|接口|访问路径|网页)"
+    r"[^\r\n。！？!?]{0,56}$"
+)
+_BRACKET_GROUP_RE = re.compile(r"\[([^\]\r\n]+)\]|〔([^〕\r\n]+)〕")
+_INTERNAL_UNDERSCORE_ID_RE = re.compile(
+    r"^(?:openalex|s2|arxiv|crossref|cnki|doi|pubmed|pmid|pmcid|paper_id|evidence_id)_[^\s\[\]〔〕,，;；]+$",
+    re.I,
+)
+_INTERNAL_COLON_ID_RE = re.compile(
+    r"^(?:openalex|s2|arxiv|crossref|cnki|doi|pubmed|pmid|pmcid|paper_id|evidence_id):[^\s\[\]〔〕,，;；]+$",
+    re.I,
+)
+_INTERNAL_EVIDENCE_ID_RE = re.compile(
+    r"^(?!https?://)[^\s\[\]〔〕,，;；]+:(?:e\d+|chunk:\d+)$",
+    re.I,
+)
+_PUBLIC_CITATION_LABEL_RE = re.compile(
+    r"(?:arxiv:(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})(?:v\d+)?"
+    r"|doi:10\.\d{4,9}/\S+|(?:pmid|pubmed):\d+|pmcid:PMC\d+)",
+    re.I,
+)
+_PUBLIC_CITATION_LINK_PREFIXES = {
+    "arxiv": "arxiv.org/abs/",
+    "doi": "doi.org/",
+    "pmid": "pubmed.ncbi.nlm.nih.gov/",
+    "pubmed": "pubmed.ncbi.nlm.nih.gov/",
+    "pmcid": "pmc.ncbi.nlm.nih.gov/articles/",
+}
+
+
+def _known_internal_citation_ids(state) -> set[str]:
+    """收集当前状态中已登记的非数字内部 paper_id 与 evidence_id。"""
+    known: set[str] = {"paper_id", "evidence_id"}
+
+    def _add(raw) -> None:
+        val = str(raw or "").strip()
+        if val and not val.isdigit() and not re.search(r"\s", val):
+            known.add(val.casefold())
+
+    for coll in (state.get("paper_cards") or (), state.get("paper_details") or ()):
+        for item in coll:
+            if not isinstance(item, dict):
+                continue
+            _add(item.get("paper_id"))
+            for span in item.get("evidence_spans") or ():
+                if isinstance(span, dict):
+                    _add(span.get("evidence_id"))
+            for claim in item.get("claims") or ():
+                if isinstance(claim, dict):
+                    _add(claim.get("evidence_id"))
+    for plan in state.get("claim_plans") or ():
+        if isinstance(plan, dict):
+            for claim in plan.get("claims") or ():
+                if isinstance(claim, dict):
+                    for eid in claim.get("evidence_ids") or ():
+                        _add(eid)
+    for pid in (state.get("citation_map") or {}).keys():
+        _add(pid)
+    for pid in (state.get("citation_validation") or {}).get("cited_ids") or ():
+        _add(pid)
+    return known
+
+
+def _has_unrendered_internal_citations(text: str, known_ids: set[str]) -> bool:
+    """检查公开文本中的内部引用标记。"""
+    from app.core.citation_syntax import split_citation_group
+
+    for match in _BRACKET_GROUP_RE.finditer(text):
+        raw_group = match.group(1) if match.group(1) is not None else match.group(2)
+        for token in split_citation_group(raw_group):
+            if token.isdigit() or token.casefold().startswith(("http://", "https://")):
+                continue
+            if _INTERNAL_EVIDENCE_ID_RE.fullmatch(token) or _INTERNAL_UNDERSCORE_ID_RE.fullmatch(token):
+                return True
+            if _PUBLIC_CITATION_LABEL_RE.fullmatch(token):
+                if token.casefold() not in known_ids:
+                    continue
+                # WHY: 有些公开编号也是内部键。只有链接确实指向该公开编号才保留同名标签。
+                prefix, identifier = token.split(":", 1)
+                destination = _PUBLIC_CITATION_LINK_PREFIXES[prefix.casefold()] + identifier
+                if match.group(1) == token and re.match(
+                    rf"\(https?://{re.escape(destination)}/?(?=[)\s?#])", text[match.end():], re.I
+                ):
+                    continue
+            if token.casefold() in known_ids or _INTERNAL_COLON_ID_RE.fullmatch(token):
+                return True
+    return False
+
+
+def _has_local_or_debug_text(text: str) -> bool:
+    if _INTERNAL_OR_PLACEHOLDER_LEAK_RE.search(text) or _POSIX_LOCAL_PATH_RE.search(text):
+        return True
+    for match in _HOME_PATH_RE.finditer(text):
+        path = PurePosixPath(match.group().rstrip("."))
+        if len(path.parts) <= 3:
+            continue
+        prefix = text[max(0, match.start() - 64):match.start()]
+        # WHY: 只放行有网页上下文且不像文件的路径。没有扩展名的路径也可能是本地目录。
+        if path.suffix or any(part.startswith(".") for part in path.parts[3:]) or not _WEB_ROUTE_CONTEXT_RE.search(prefix):
+            return True
+    return False
+
+
+def _publication_has_internal_content(state, *texts: str) -> bool:
+    known_ids = _known_internal_citation_ids(state)
+    return any(
+        _has_local_or_debug_text(text) or _has_unrendered_internal_citations(text, known_ids)
+        for text in (*texts, *(str(ref) for ref in state.get("references") or ()))
+    ) or any(
+        _has_local_or_debug_text(str(claim.get("sentence") or ""))
+        for claim in (state.get("claim_verification") or {}).get("claims") or ()
+    )
+
+
+def publication_content_is_safe(record):
+    texts = dict.fromkeys(str(record[key]) for key in ("body", "answer", "related_work", "introduction")
+                         if record.get(key))
+    return not _publication_has_internal_content(record, *texts)
+
+
+def public_draft_result(result):
+    """旧结果只投影可公开文本，原始持久化快照继续用于诊断和恢复。"""
+    if not result or result.get("delivery_status") not in {"draft", "final"} or publication_content_is_safe(result):
+        return result
+    public = dict(result)
+    public.pop("research_state", None)
+    if public.get("status") in {"completed", "partial", "success"}:
+        public["status"] = "blocked"
+    public.update(
+        answer="这份草稿未通过公开内容检查，请重新核验后发布。",
+        body="", related_work=None, introduction=None, related_work_data=None, introduction_data=None,
+        references=[], claim_verification={}, published_quality_report={}, verification_status="not_started",
+        published_draft_version=None, published_artifact_ref=None, delivery_status="none",
+        requirements_satisfied=False, draft_available=False, draft_released=False, draft_disposition="quarantined",
+        quality_gate={**(result.get("quality_gate") or {}), "passed": False,
+                      "draft_released": False, "draft_disposition": "quarantined", "published_version": None},
+    )
+    return public
+
+
 def draft_preflight(state):
+    return _inspect_draft(state)[0]
+
+
+def draft_publication_leaks(state, *, preflight=None):
+    """检查草稿预检以及旧完成路径可能使用的正文、答案和章节。"""
+    preflight = preflight if preflight is not None else draft_preflight(state)
+    return "internal_or_placeholder_content" in preflight["errors"] or not publication_content_is_safe(state)
+
+
+def _inspect_draft(state):
     from app.services.writer_support import substantive
     from app.core.citation_syntax import extract_citation_ids
-    text=str(state.get("review") or "").strip()
+    raw_text = str(state.get("review") or "")
+    text = raw_text.strip()
     errors=[]
     if not substantive(text) or len(re.sub(r"\s", "", text))<100:
         errors.append("no_substantive_body")
-    if re.search(r"正式正文已被|正文生成已阻止|localhost|127\.0\.0\.1|(?:state|artifact)://|<svg|[A-Za-z]:\\",text,re.I):
-        errors.append("internal_or_placeholder_content")
     source=str(state.get("citation_source_text") or text)
     # WHY: 数字编号必须绑定同版渲染前正文，不能按当前卡片顺序猜测。
     if state.get("citation_source_text") and state.get("citation_rendered_text") != text:
@@ -82,10 +261,23 @@ def draft_preflight(state):
     issues=(report.get("issues") or []) if current_check else []
     if any(i.get("blocks_draft",True) for i in issues): errors.append("draft_blocking_issue")
     actual=len(ids & set(materials))
-    return {"ready":not errors,"errors":errors,"cited_paper_ids":sorted(ids & set(materials)),
+    preflight = {"errors":errors,"cited_paper_ids":sorted(ids & set(materials)),
         "metadata_warnings":validation.get("incomplete_metadata") or validation.get("unknown_publication_status") or [],
         "actual_reference_count":actual,"requested_reference_count":int(state.get("required_reference_count") or 0),
         "verification_status":"complete" if current_check and report.get("verdict")=="passed" else "partial" if report else "not_started"}
+    final = _publication_is_final(state, preflight, current_check)
+    public_text = _public_draft_text(state, preflight, raw_text, final)
+    if _publication_has_internal_content(state, public_text):
+        errors.append("internal_or_placeholder_content")
+    preflight["ready"] = not errors
+    return preflight, public_text
+
+
+def _publication_is_final(state, preflight, current_check):
+    return bool((state.get("quality_gate") or {}).get("passed") is True and current_check
+        and (state.get("check_report") or {}).get("verdict") == "passed"
+        and (not preflight["requested_reference_count"] or
+             preflight["actual_reference_count"] >= preflight["requested_reference_count"]))
 
 def publication_identity(state):
     from app.agent.delegation_memory import task_identity
@@ -98,20 +290,25 @@ def _published_artifact_ref(version):
 
 def published_delivery(state):
     # WHY: 同会话可以有不同研究任务；旧任务草稿不能冒充当前任务产物。
+    versions = state.get("published_versions") or ()
+    if not versions:
+        return None
     reviews=state.get("publication_reviews") or {}
-    matches=[v for v in state.get("published_versions") or [] if v.get("task_identity")==publication_identity(state)
-             and not (reviews.get(str(v.get("version"))) or {}).get("withdrawn")]
-    return copy.deepcopy(matches[-1]) if matches else None
+    identity = publication_identity(state)
+    for version in reversed(versions):
+        if version.get("task_identity") != identity or (reviews.get(str(version.get("version"))) or {}).get("withdrawn"):
+            continue
+        # WHY: 历史发布可能早于正文和附加字段共用的预检。按该版本的证据检查，不借用当前候选。
+        if publication_content_is_safe(version):
+            return copy.deepcopy(version)
+    return None
 
 def publication_fingerprint(state, preflight=None):
     """绑定公开内容及核验语义，供准入与发布共用；随机报告ID不产生新版本。"""
     import json
     from app.agent.checking import check_is_current, check_input_fingerprint
     preflight = preflight or draft_preflight(state)
-    final = bool((state.get("quality_gate") or {}).get("passed") is True and check_is_current(state)
-        and (state.get("check_report") or {}).get("verdict") == "passed"
-        and (not preflight["requested_reference_count"] or
-             preflight["actual_reference_count"] >= preflight["requested_reference_count"]))
+    final = _publication_is_final(state, preflight, check_is_current(state))
     report = state.get("check_report") or {}
     payload = {"grade": "final" if final else "draft", "input": check_input_fingerprint(state),
         "references": state.get("references") or [], "citation_map": state.get("citation_map") or {},
@@ -133,20 +330,7 @@ def has_unpublished_draft(state):
     return not previous or previous.get("fingerprint") != publication_fingerprint(state, preflight)[1]
 
 
-def publish_draft(state):
-    from app.agent.execution_budget import check_execution
-    check_execution()
-    if not draft_first(state): raise ValueError("draft publication is not authorized by task policy")
-    preflight=draft_preflight(state)
-    if not preflight["ready"]: raise ValueError("draft preflight failed: "+",".join(preflight["errors"]))
-    from app.agent.checking import check_input_fingerprint
-    text=str(state["review"])
-    grade,digest=publication_fingerprint(state, preflight)
-    final=grade == "final"
-    versions=state.setdefault("published_versions",[])
-    previous=published_delivery(state)
-    if previous and previous["fingerprint"]==digest: return previous
-    version=len(versions)+1
+def _public_draft_text(state, preflight, text, final):
     notes=[]
     if not final:
         notes.append("草稿")
@@ -163,9 +347,26 @@ def publish_draft(state):
             public_text+="\n\n## 待完善内容\n\n以下论述仍需收窄或补充直接证据，暂不作为已确认结论：\n\n"+"\n".join("- “"+x[:240]+"”" for x in pending[:12])
         if preflight.get("metadata_warnings"):
             public_text+="\n\n部分书目信息或出版状态尚待补全。"
-    refs=copy.deepcopy(state.get("references") or [])
+    refs=state.get("references") or []
     if refs and not re.search(r"^#{1,6}\s*参考文献",public_text,re.M):
         public_text+="\n\n## 参考文献\n\n"+"\n".join(str(x) for x in refs)
+    return public_text
+
+
+def publish_draft(state):
+    from app.agent.execution_budget import check_execution
+    check_execution()
+    if not draft_first(state): raise ValueError("draft publication is not authorized by task policy")
+    preflight, public_text = _inspect_draft(state)
+    if not preflight["ready"]: raise ValueError("draft preflight failed: "+",".join(preflight["errors"]))
+    from app.agent.checking import check_input_fingerprint
+    grade,digest=publication_fingerprint(state, preflight)
+    final=grade == "final"
+    versions=state.setdefault("published_versions",[])
+    previous=published_delivery(state)
+    if previous and previous["fingerprint"]==digest: return previous
+    version=len(versions)+1
+    refs=copy.deepcopy(state.get("references") or [])
     record={"version":version,"fingerprint":digest,"task_identity":publication_identity(state),
         "body":public_text,"answer":public_text,"references":refs,"grade":grade,
         "verification_status":preflight["verification_status"],"requirements_satisfied":final,

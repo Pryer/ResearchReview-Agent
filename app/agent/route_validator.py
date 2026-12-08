@@ -236,6 +236,9 @@ def _llm_anchor_expansions(routes: list[dict[str, Any]], llm) -> dict[str, list[
             if isinstance(item, dict) and item.get("route_id")
         }
     except Exception as exc:
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(exc):
+            raise
         logger.warning("Route anchor expansion failed; using planner anchors: %s", exc)
         return {}
 
@@ -830,6 +833,9 @@ def _sub_route_name(
         )
         return fallback
     except Exception as exc:  # noqa: BLE001
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(exc):
+            raise
         logger.warning("Sub-route naming failed, using deterministic name: %s", exc)
         return fallback
 

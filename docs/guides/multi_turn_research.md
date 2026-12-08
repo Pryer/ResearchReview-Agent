@@ -1,13 +1,10 @@
 # 多轮研究会话与恢复
 
-更新：2026-09-22。正式入口为 `POST /api/reviews/jobs`，后台任务经
-`ResearchConversationService` 进入持久化执行范围。主 Agent 每轮只读五字段，
-按一个动作推进；原始证据、任务补丁、历史事件和预算保存在服务端。
+正式入口为 `POST /api/reviews/jobs`，后台任务经 `ResearchConversationService` 进入持久化执行范围。`TaskMainLoop` 读取五字段状态栏并按服务端授权委派专业角色推进；原始证据、任务补丁、历史事件和预算保存在服务端。
 
 ## 状态与数据
 
-`research_sessions` 保存公开会话及研究状态；runtime、task、attempt、checkpoint、
-event 和 memory-cursor 表保存执行提交、用量、检查点与增量历史。
+`research_sessions` 保存公开会话及研究状态；`app/database/models.py` 中的执行运行时表保存租约、工作版本、委派、动作调用、任务、尝试、检查点、事件与增量记忆游标。
 
 后台任务从 `queued` 进入 `running`，可结束为 `completed`、`partial`、`blocked`、
 `needs_clarification`、`failed` 或 `cancelled`。`cancel_requested` 表示取消尚在处理。
@@ -62,7 +59,7 @@ API 返回的 `data` 中包含 `job_id`、`session_id`；使用
 
 新配置默认额度不会覆盖旧账本。需要调整原会话额度时，先使用
 `scripts/update_session_budget.py` 显式更新空闲会话预算，再提交恢复请求；
-累计消耗保持不变，命令与并发限制见 [预算说明](../core/agent-runtime-and-cache.md)。
+累计消耗保持不变，并发限制由 `tests/test_durable_runtime.py` 回归覆盖。
 
 服务重启会重新排队 `queued` 任务，将中断的 `running` 任务标记失败，并完成已请求
 的取消；不会自动重放未知是否已计费的外部请求。待澄清会话应回答澄清，已完成结果
@@ -80,7 +77,6 @@ API 返回的 `data` 中包含 `job_id`、`session_id`；使用
 摘要按持久化游标增量更新。旧版本已截断的历史无法补造，缺失会被记录。
 
 前端目前没有检查点恢复按钮或数据库历史会话自动重建功能，详见
-[前端指南](CHAT_FRONTEND_GUIDE.md)。完整契约见
-[执行提交、恢复与缓存边界](../core/agent-runtime-and-cache.md)，示例见
+[前端指南](CHAT_FRONTEND_GUIDE.md)。示例见
 [检查点恢复请求](../../examples/checkpoint_resume_request.json)。
 真实验收进展见 [2026-09-22 验收记录](../validation/2026-09-22-runtime-cache.md)。

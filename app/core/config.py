@@ -84,7 +84,7 @@ def get_review_threshold_policy() -> ReviewThresholdPolicy:
 
 
 # ============================================================
-# 只读分组配置视图（阶段1：配置拆分的零风险预演，见 docs/ISSUES.md 第 4 条）
+# 只读分组配置视图
 # ============================================================
 # WHY: 这些 frozen dataclass + Settings 上的 @property 不是真正的嵌套配置对象——
 # 底层仍然是同一批扁平字段（如 settings.cnki_enabled），环境变量名、.env 格式、
@@ -148,7 +148,7 @@ class ExternalRetrievalApiConfigView:
     openalex: OpenAlexConfigView
 
 
-# WHY: CNKI 域是配置拆分阶段2的真实迁移试点（见 docs/ISSUES.md 第 4 条）。
+# WHY: CNKI 域已迁移为独立配置。
 # CNKIConfigView 这个只读视图 dataclass 已被下方真正的嵌套 CNKISettings
 # （定义在 pydantic_settings 导入之后）取代；两者字段名完全相同，不再需要
 # 重复维护一份影子定义。
@@ -323,7 +323,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class CNKISettings(BaseSettings):
     """知网（CNKI）Selenium 客户端配置（对应 app/clients/cnki_client.py）。
 
-    WHY: 这是配置拆分阶段2（真实迁移，见 docs/ISSUES.md 第 4 条）的试点域——
+    WHY: 让 CNKI 设置独立加载，同时保留部署使用的环境变量名。
     用 ``env_prefix="CNKI_"`` 让这个独立的 BaseSettings 子类在被 ``Settings``
     实例化时（见下方 ``Settings.cnki`` 字段）自行从环境变量/.env 读取配置，
     字段名与原有扁平环境变量名完全一致（如 ``enabled`` 字段读取
@@ -455,9 +455,8 @@ class Settings(BaseSettings):
     search_query_retry_seconds: int = Field(default=60, ge=0)
     agent_main_max_rounds: int = Field(default=96, ge=1)
     agent_architecture_version: Literal['v2'] = 'v2'
-    # WHY: 这两个策略开关尚无系统性的质量/成本/延迟对比评测，只有默认组合
-    # （deterministic / inherit）有完整端到端测试覆盖；已知局限见
-    # docs/ISSUES.md 第 2 条，切换前请先阅读。
+    # WHY: 局部策略已有离线发布链路覆盖，质量、成本和延迟的同条件对比仍待完成。
+    # 详见 docs/README.md 的当前已知局限。
     agent_v2_local_strategy: Literal['deterministic', 'react'] = 'deterministic'
     agent_v2_analysis_strategy: Literal['inherit', 'deterministic', 'react', 'plan_and_act'] = 'inherit'
     agent_subagent_max_rounds: int = Field(default=12, ge=1, le=64)
@@ -500,8 +499,8 @@ class Settings(BaseSettings):
     # ---------- CNKI（知网）Selenium 客户端：配置拆分阶段2真实迁移试点 ----------
     # WHY: 原先这里是 16 个 cnki_* 扁平字段；现在真正嵌套为 CNKISettings 子
     # 配置对象（定义见上方，env_prefix="CNKI_" 保证环境变量名不变）。字段
-    # 访问方式从 settings.cnki_enabled 变为 settings.cnki.enabled。详见
-    # docs/ISSUES.md 第 4 条。请求来源列表和旧会话配置不代表访问授权；
+    # 访问方式从 settings.cnki_enabled 变为 settings.cnki.enabled。
+    # 请求来源列表和旧会话配置不代表访问授权；
     # 必须由部署方单独显式启用（CNKI_ENABLED=true）。
     cnki: CNKISettings = Field(default_factory=CNKISettings)
 
@@ -524,7 +523,7 @@ class Settings(BaseSettings):
     # ---------- Agent 参数 ----------
     # 本大节字段数量多，用下列子分节注释标记逻辑分组，便于审阅与交叉影响
     # 排查；这是纯注释边界，不改变任何字段名或环境变量名，也不是真正的
-    # 嵌套配置对象。已知局限见 docs/ISSUES.md。
+    # 嵌套配置对象。
     # 子分节：检索与任务调度
     default_max_papers: int = 30
     default_year_lookback: int = 3

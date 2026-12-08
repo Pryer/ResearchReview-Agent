@@ -56,9 +56,10 @@ def evaluate_finish_condition(ctx: ActionHandlerContext, current: ResearchAgentS
             current.setdefault("errors", []).append({"code": "search_results_empty", "message": ""})
         graph.final_answer_node(current)
         return True
-    from app.agent.delivery import draft_first, draft_preflight, published_delivery
+    from app.agent.delivery import draft_first, draft_preflight, draft_publication_leaks, published_delivery
     if draft_first(current):
-        if draft_preflight(current)["ready"]:
+        preflight = draft_preflight(current)
+        if preflight["ready"]:
             from app.agent.controller import AgentController
             AgentController().publish_draft(current)
         published=published_delivery(current)
@@ -66,6 +67,8 @@ def evaluate_finish_condition(ctx: ActionHandlerContext, current: ResearchAgentS
             # WHY: 新候选失败不能阻止Main结束并交付此前仍有效的版本。
             current["result_status"]="completed" if published["grade"]=="final" else "partial"
             return True
+        if draft_publication_leaks(current, preflight=preflight):
+            return False
     if not str(current.get("review") or "").strip():
         return False
     if current.get("pending_result_validation"):

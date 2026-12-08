@@ -9,15 +9,16 @@ write `result_*` files to the current directory. These outputs are not tracked.
 - `update_session_budget.py`: explicitly update an idle session's persistent token
   limit with `--session-id`, `--expected-limit` and `--token-limit`. Preserves usage,
   rejects active jobs/leases/unsettled requests, and records an audit event. It does
-  not start or resume research; see the [budget contract](../docs/core/agent-runtime-and-cache.md).
+  not start or resume research (enforced by `tests/test_durable_runtime.py`).
 
 - `check_llm_api.py`: validate the primary or backup OpenAI-compatible LLM endpoint.
 - `submit_research.py`: submit a research job from the command line.
 - `monitor_job.py`: monitor a submitted background job.
 - `show_metrics.py`: inspect in-process metrics during local debugging.
 - `migrate_db_v1.3.0.py`: migrate databases created before the v1.3 schema change.
-- `migrate_agent_runtime.py`: idempotently add the six runtime, task, attempt,
-  checkpoint, event and memory-cursor tables to the configured `DATABASE_URL`.
+- `migrate_agent_runtime.py`: idempotently add all runtime tables declared in
+  `app/database/models.py` (runtime, task, attempt, checkpoint, event, work-version,
+  delegation, action-invocation, and memory-cursor) to the configured `DATABASE_URL`.
   Run `python scripts/migrate_agent_runtime.py` from the repository root.
   Normal API startup also creates missing tables; this does not replay jobs.
 

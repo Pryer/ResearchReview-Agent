@@ -129,3 +129,43 @@ def test_inventory_is_read_only_and_aggregates_without_private_state(db):
     assert result['classification']['malformed_snapshot'] == 1
     assert 'private-' not in json.dumps(result)
     assert [(row.session_id, row.state_json, row.budget_json) for row in db.scalars(select(ResearchRuntimeModel))] == before
+
+
+def test_reference_v1_imports_stay_confined_to_manifest_and_migration_tests():
+    """tests.reference_v1 仅允许历史清单与显式迁移/对比测试引用，严禁 v2 测试反向依赖。"""
+    root = Path(__file__).resolve().parents[1]
+    tests_dir = root / "tests"
+    manifest = json.loads((tests_dir / "reference_v1" / "manifest.json").read_text(encoding="utf-8"))
+    manifest_modules = set(manifest["test_modules"])
+    # 校验清单中登记的每个测试文件真实存在
+    missing = sorted(name for name in manifest_modules if not (tests_dir / name).exists())
+    assert not missing, f"tests/reference_v1/manifest.json 引用了不存在的测试文件：{missing}"
+
+    # WHY: 以下两个文件不走 conftest 的 v1 管线注入，但分别显式覆盖历史检查点迁移
+    # 与 v1/v2 上下文超限一致性对比。
+    explicit_parity_allowlist = {
+        "test_legacy_checkpoint_migration.py",
+        "test_role_model_profiles.py",
+    }
+    allowed_importers = manifest_modules | explicit_parity_allowlist
+    leaks: list[str] = []
+    for path in sorted(tests_dir.glob("test_*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+        imports_v1 = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tests.reference_v1"):
+                imports_v1 = True
+                break
+            if isinstance(node, ast.Import) and any(
+                alias.name == "tests.reference_v1" or alias.name.startswith("tests.reference_v1.")
+                for alias in node.names
+            ):
+                imports_v1 = True
+                break
+        if imports_v1:
+            assert not path.name.startswith("test_v2_"), (
+                f"v2 专项测试不得导入退役参考实现：{path.name}"
+            )
+            if path.name not in allowed_importers:
+                leaks.append(path.name)
+    assert not leaks, f"未在 tests/reference_v1/manifest.json 登记却导入了 reference_v1：{leaks}"

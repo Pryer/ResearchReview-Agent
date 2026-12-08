@@ -477,6 +477,9 @@ def plan_node(state: "ResearchAgentState", llm=None, current_year: int | None = 
             duration_ms=int((time.time() - t0) * 1000),
         )
     except Exception as e:
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(e):
+            raise
         logger.error("plan_node failed: %s", e)
         # 通用异常同样必须置位：graph 在规划后检查该标志短路检索。
         # 缺失时会带空计划继续跑，把规划失败伪装成下游的"接口限流"。
@@ -571,6 +574,9 @@ def provisional_route_node(state: "ResearchAgentState", llm=None) -> "ResearchAg
                 duration_ms=int((time.time() - t0) * 1000),
             )
     except Exception as e:
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(e):
+            raise
         logger.warning("provisional_route_node failed: %s", e)
         state["provisional_framework"] = {}
         append_step(state, "provisional_routes", "failed", error=str(e))
@@ -609,6 +615,9 @@ def diagnose_evidence_gaps_node(
             duration_ms=int((time.time() - t0) * 1000),
         )
     except Exception as exc:
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(exc):
+            raise
         logger.warning("diagnose_evidence_gaps_node failed: %s", exc)
         state["evidence_gap_report"] = {
             "needs_recovery": False,
@@ -673,6 +682,9 @@ def recovery_controller_node(state: "ResearchAgentState") -> "ResearchAgentState
             duration_ms=int((time.time() - t0) * 1000),
         )
     except Exception as exc:
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(exc):
+            raise
         logger.warning("recovery_controller_node failed: %s", exc)
         state["recovery_decision"] = {
             "action": "DEGRADE",
@@ -723,6 +735,9 @@ def scope_revision_node(state: "ResearchAgentState", llm=None) -> "ResearchAgent
             duration_ms=int((time.time() - t0) * 1000),
         )
     except Exception as exc:
+        from app.runtime_kernel import is_control_exception
+        if is_control_exception(exc):
+            raise
         logger.warning("scope_revision_node failed: %s", exc)
         state["scope_revision_failed"] = True
         state.setdefault("errors", []).append(f"scope_revision: {exc}")
