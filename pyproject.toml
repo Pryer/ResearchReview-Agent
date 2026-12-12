@@ -18,3 +18,39 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
 ignore = ["E501"]
+
+[tool.mypy]
+follow_imports = "silent"
+check_untyped_defs = true
+files = [
+    "app/agent/action_handlers/analysis.py",
+    "app/agent/action_handlers/verification.py",
+    "app/agent/candidate_routes.py",
+    "app/agent/checking.py",
+    "app/agent/deliverable_router.py",
+    "app/agent/global_evidence_gate.py",
+    "app/agent/nodes/planning.py",
+    "app/agent/nodes/synthesis/citation_allocation.py",
+    "app/agent/nodes/verification.py",
+    "app/agent/planner.py",
+    "app/agent/provisional_routes.py",
+    "app/agent/quality_recovery_policy.py",
+    "app/agent/recovery/delegation_recovery.py",
+    "app/agent/recovery/evidence_recovery.py",
+    "app/agent/recovery/generation_recovery.py",
+    "app/agent/recovery/quality_feedback.py",
+    "app/agent/recovery/recovery_loop.py",
+    "app/agent/route_targets.py",
+    "app/agent/state.py",
+    "app/api/routes_library.py",
+    "app/clients/diagnostics.py",
+    "app/core/config.py",
+    "app/core/retry_policy.py",
+    "app/database/db.py",
+    "app/database/models.py",
+    "app/database/repositories.py",
+    "app/runtime_kernel",
+    "app/schemas",
+    "app/services/library_service.py",
+    "app/tools/validate_deliverable.py",
+]

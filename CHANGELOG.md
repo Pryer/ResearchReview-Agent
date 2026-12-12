@@ -3,6 +3,15 @@
 本文件记录面向使用者的变化和验证边界。详细开发流水、个人准备材料和发布前备份
 仅在本地保存，不纳入版本控制。架构与使用说明见 README 的文档索引。
 
+## 2026-12-12 — 控制异常传播、证据恢复闭环、架构解耦与静态检查加固
+
+- **控制异常传播与停止边界**：在语义解析、检索规划、关键词生成、临时路线、查询改写、证据缺口诊断、范围修订、PDF 下载、向量索引清理和失败记忆写入中统一透传取消、预算耗尽与租约失效异常，禁止静默降级或掩盖停止信号。
+- **证据诊断降级与引用资格一致**：证据缺口诊断失败时统一进入 `DEGRADED` 状态，禁止被判定为无需恢复或被主张恢复逻辑覆盖；`evidence_recovery_min_query_novelty` 异常配置不再静默退回 `0.0`；引用回填统一采用 `unconfirmed_reference_ids(state)` 排除未确认论文，并同步修正有模型提示词与无模型兜底分支清理无效引用的逻辑；部分达标草稿输出补齐全局证据门禁提示横幅。
+- **本地 PDF 导入与来源持久化**：`POST /api/library/import_pdf` 接入分析模型执行卡片抽取，抽取失败或无原文证据时保留既有有效卡片；`PaperCardModel` 与仓储补齐 `source` 字段，SQLite 自动迁移（版本号升至 2）并将旧记录缺失来源标为 `unknown`。
+- **消除剩余 6 处跨层反向依赖并拆分长函数**：抽离 `app/schemas/action_spec.py`、下沉检索诊断到 `app/clients/diagnostics.py`、以 `retrieval_execution_scope` 解耦 `core/retry_policy.py` 与 `runtime_kernel`、以 `RendererDependencies` 解耦渲染器与服务/校验层，架构测试 `LAZY_ONLY_LAYER_VIOLATION_BASELINE` 清零；拆分规划、重排、交付物校验、交付物生成、主张核验与恢复循环等超长函数。
+- **测试真实化、状态契约与 CI 静态检查**：清理核心质量门控与校验器的伪造通过替身，改用真实核验与门控实现，并以 `observe_calls`（支持链式转发 profiler）观测真实调用；离线测试默认使用 V2 调度器与临时 SQLite，旧版兼容性用例显式声明 `legacy_pipeline`；补齐 `ResearchAgentState` 字段声明并扩大不变量守卫范围；清理全仓库 Ruff 问题并在 CI 加入 `ruff` 与 `mypy`（`follow_imports = "silent"`，覆盖 57 个核心文件）。
+- **验证边界**：Windows `rragent` 环境全量离线回归 **3,025 passed、18 skipped**（`RRA_OFFLINE_TESTS=1`，`CNKI_ENABLED=false`，18 项为未启用独立 PostgreSQL/pgvector 测试库时跳过的向量库用例；前期在独立 pgvector 测试库中验证通过全部 18 项向量库用例）；`mypy` 57 个配置源文件项目代码 0 错误（本机 base 环境未安装 `types-requests`，CI 已安装）；未执行付费真实模型端到端验收与独立人工原文审查。
+
 ## 2026-12-07 — 分层解耦、架构边界护栏与核心模块拆分
 
 - 新增静态架构分层与零循环导入棘轮测试 `tests/test_architecture_boundaries.py`，防止底层反向依赖和循环导入回流。

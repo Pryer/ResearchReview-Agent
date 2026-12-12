@@ -1,8 +1,32 @@
 # AGENTS.md
 
-Talk to me ELI5 by default and go deeper if I ask.
-Run offline tests in the `rragent` env with `RRA_OFFLINE_TESTS=1` and `CNKI_ENABLED=false`.
-Never fabricate papers, metadata, DOIs, results, or citations; never weaken evidence/citation/gate validation for speed or simplicity.
-Never bypass login, CAPTCHA, paywalls, or rate limits.
-Do not add AI co-author attribution to Git commits or PRs.
-Code lives under `app/`, tests under `tests/` (enforced by `tests/test_architecture_boundaries.py` and `tests/test_doc_invariants_guard.py`).
+默认用简单易懂的语言解释项目，用户要求深入时再展开技术细节。
+
+## 架构约束
+
+- 遵守现有模块分层、依赖方向和状态契约。
+- 显式定义关键状态转换，保持持久化状态、任务恢复流程和对外 API 的语义一致。
+- 禁止吞掉任务取消、预算耗尽和租约失效等控制异常。
+- 修改跨模块接口时，检查调用方、持久化数据和对外接口。
+
+## 证据与质量
+
+- 禁止伪造论文、元数据、DOI、证据、结果和引用。
+- 禁止降低证据校验、引用校验和质量门控标准。
+- 保持证据来源、原文位置、处理过程和最终引用可追溯。
+- 严格区分草稿交付、正式交付和独立人工验收。
+
+## 测试与验收
+
+- 在 `rragent` 环境中执行离线测试，设置 `RRA_OFFLINE_TESTS=1` 和 `CNKI_ENABLED=false`。
+- 离线测试允许使用测试替身隔离外部模型和检索服务。核心业务逻辑、质量门控和关键状态转换使用真实实现。
+- 持久化、并发控制和任务恢复优先使用真实数据库验证。
+- 核心架构变更时执行全量离线回归。
+- 真实端到端测试（E2E）遵循[项目验收流程](docs/guides/real-e2e-audit.md)，遵守既定预算、执行时限和访问限制。
+- 分别报告离线回归、真实服务验证、人工审查和正式验收结果。
+
+## 工程约束
+
+- 业务代码放在 `app/`，测试代码放在 `tests/`。遵守 `tests/test_architecture_boundaries.py` 和 `tests/test_doc_invariants_guard.py` 中的自动检查规则。
+- 禁止绕过登录、验证码、付费墙和请求频率限制。
+- 禁止在 Git 提交和 PR 中添加 AI 联合作者署名。

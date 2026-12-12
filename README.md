@@ -76,6 +76,10 @@ python scripts/check_rag_runtime.py
 python scripts/check_llm_api.py --target primary
 ```
 
+`POST /api/library/import_pdf` 的查询参数 `file_path` 指向 `LIBRARY_IMPORT_DIR` 下的 PDF。导入过程会将解析后的文本发送给配置的分析模型，可能产生模型调用费用。系统仅保存通过校验且包含原文证据的卡片。
+
+SQLite 在初始化时自动为 `paper_cards` 增加 `source` 字段，旧卡片缺失的来源记为 `unknown`。使用其他业务数据库的已有部署须在升级前添加 `source VARCHAR(64) NOT NULL DEFAULT 'unknown'` 列。独立的向量库无需修改。
+
 数据库部署见 [Windows Conda + pgvector](docs/guides/windows-conda-pgvector.md)；后端选项及迁移见 [检索与存储配置](docs/guides/hierarchical-rag-migration.md)。完整配置项见 [.env.example](.env.example)。
 
 ### 3. 启动服务
@@ -196,16 +200,24 @@ CNKI 可通过 Selenium 适配器接入，由部署方在具备访问授权后�
 
 ## 开发与贡献
 
-```bash
-# 运行全量离线回归
-python -m pytest -q
+```powershell
+conda activate rragent
+$env:RRA_OFFLINE_TESTS = "1"
+$env:CNKI_ENABLED = "false"
 
-# 运行架构分层与零循环导入守卫
-python -m pytest -q tests/test_architecture_boundaries.py
+# 安装与 CI 一致的静态检查工具
+python -m pip install fastapi==0.115.0 pydantic==2.9.2 pydantic-settings==2.5.2 sqlalchemy==2.0.35
+python -m pip install ruff==0.17.7 mypy==1.18.2 types-requests==2.32.4.20250913
+ruff check .
+python -m mypy
+
+# 检查架构分层和关键约束，再执行全量离线回归
+python -m pytest -q tests/test_architecture_boundaries.py tests/test_doc_invariants_guard.py
+python -m pytest -q
 ```
 
-代码位于 `app/`，测试位于 `tests/`，标准请求位于 `examples/`。分层守卫与不变量检查位于 `tests/test_architecture_boundaries.py` 与 `tests/test_doc_invariants_guard.py`，最小化 Agent 约定见 [AGENTS.md](AGENTS.md)。
+mypy 检查范围由 `pyproject.toml` 的 `tool.mypy.files` 指定，覆盖状态契约、数据模型、运行时内核、证据恢复和论文库导入等模块。离线回归默认使用 V2 调度器，旧版兼容性用例显式声明 `legacy_pipeline`。业务代码位于 `app/`，测试位于 `tests/`，标准请求位于 `examples/`。分层守卫与不变量检查位于 `tests/test_architecture_boundaries.py` 与 `tests/test_doc_invariants_guard.py`，项目约定见 [AGENTS.md](AGENTS.md)。
 
-2026-12-07 架构重构后的本地离线全量回归为 **2921 项通过、17 项跳过**（未包含原生 pgvector、真实模型调用与独立人工评审，相关边界仍以上方历史验收记录为准）。
+2026-12-12 本地离线全量回归为 **3,025 项通过、18 项跳过**（18 项为未启用独立 PostgreSQL/pgvector 测试库时跳过的向量库集成测试；未包含真实模型调用与独立人工评审，相关边界仍以上方历史验收记录为准）。
 
 欢迎通过 [Issues](https://github.com/Pryer/ResearchReview-Agent/issues) 提交问题、使用反馈和功能建议，也欢迎提交 Pull Request。复现问题时，请附上运行环境、复现步骤和脱敏后的错误信息。

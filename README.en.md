@@ -76,6 +76,10 @@ python scripts/check_rag_runtime.py
 python scripts/check_llm_api.py --target primary
 ```
 
+`POST /api/library/import_pdf` accepts a `file_path` query parameter pointing to a PDF inside `LIBRARY_IMPORT_DIR`. Importing sends parsed text to the configured analysis model (which may incur model API costs) and persists only cards that pass validation with grounded source evidence.
+
+SQLite automatically adds the `source` column to `paper_cards` during initialization, recording missing legacy sources as `unknown`. Existing deployments using other relational databases must add `source VARCHAR(64) NOT NULL DEFAULT 'unknown'` before upgrading. Separate vector databases require no schema changes.
+
 See [Windows Conda + pgvector](docs/guides/windows-conda-pgvector.md) for database deployment and [retrieval and storage configuration](docs/guides/hierarchical-rag-migration.md) for backend options and migration. All settings are listed in [.env.example](.env.example).
 
 ### 3. Start the application
@@ -198,16 +202,24 @@ CNKI is available through a Selenium adapter that deployment operators can expli
 
 ## Development and contributions
 
-```bash
-# Full offline regression suite
-python -m pytest -q
+```powershell
+conda activate rragent
+$env:RRA_OFFLINE_TESTS = "1"
+$env:CNKI_ENABLED = "false"
 
-# Static architecture layering and zero-import-cycle guard
-python -m pytest -q tests/test_architecture_boundaries.py
+# Install static analysis tools aligned with CI
+python -m pip install fastapi==0.115.0 pydantic==2.9.2 pydantic-settings==2.5.2 sqlalchemy==2.0.35
+python -m pip install ruff==0.17.7 mypy==1.18.2 types-requests==2.32.4.20250913
+ruff check .
+python -m mypy
+
+# Architecture/invariant guards and full offline regression suite
+python -m pytest -q tests/test_architecture_boundaries.py tests/test_doc_invariants_guard.py
+python -m pytest -q
 ```
 
-Application code lives in `app/`, tests in `tests/`, and standard requests in `examples/`. Layering and invariant checks live in `tests/test_architecture_boundaries.py` and `tests/test_doc_invariants_guard.py`; minimal agent rules live in [AGENTS.md](AGENTS.md).
+Mypy checks the modules listed in `tool.mypy.files` in `pyproject.toml`, covering state contracts, data models, the runtime kernel, evidence recovery, and PDF library import. Offline tests use the V2 scheduler by default, while legacy protocol compatibility tests opt in explicitly via the `legacy_pipeline` fixture. Application code lives in `app/`, tests in `tests/`, and standard requests in `examples/`. Layering and invariant checks live in `tests/test_architecture_boundaries.py` and `tests/test_doc_invariants_guard.py`; project rules live in [AGENTS.md](AGENTS.md).
 
-The latest offline regression run on 2026-12-07 passed **2,921 tests (17 skipped)**; native pgvector integration, live provider runs, and independent human review are tracked separately in the validation record above.
+The latest offline regression run on 2026-12-12 passed **3,025 tests (18 skipped)** (the 18 skipped tests require a standalone PostgreSQL/pgvector test database); live provider runs and independent human review are tracked separately in the validation record above.
 
 Bug reports, feedback, feature ideas, and pull requests are welcome. Open an [Issue](https://github.com/Pryer/ResearchReview-Agent/issues) with your environment, reproduction steps, and redacted error details.
