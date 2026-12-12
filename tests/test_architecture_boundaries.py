@@ -167,18 +167,7 @@ FORBIDDEN_LAYER_TARGETS: dict[str, frozenset[str]] = {
 # 棘轮规则：只允许保持为 0，禁止新增任何低层→高层顶层依赖。
 IMPORT_TIME_LAYER_VIOLATION_BASELINE: frozenset[tuple[str, str]] = frozenset()
 
-# R3-3 基线：仅出现在函数/方法体内的逻辑分层违例（R0 30 → R1 20 → R2 8 → R3-3 7 → 6；deliverables→agent 与 tools→agent 已清零）。
-# 棘轮规则：只允许删减，不允许新增。
-LAZY_ONLY_LAYER_VIOLATION_BASELINE: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("app.clients.diagnostics", "app.tools.search_papers"),
-        ("app.core.retry_policy", "app.runtime_kernel"),
-        ("app.deliverables.renderers.base_renderer", "app.services.section_recovery_cache"),
-        ("app.deliverables.renderers.base_renderer", "app.services.writer_support"),
-        ("app.deliverables.renderers.base_renderer", "app.tools.validate_deliverable"),
-        ("app.schemas.check_schema", "app.agent.action_registry"),
-    }
-)
+LAZY_ONLY_LAYER_VIOLATION_BASELINE: frozenset[tuple[str, str]] = frozenset()
 
 
 def _module_name(path: Path, root: Path) -> str:

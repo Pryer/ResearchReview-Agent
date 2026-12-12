@@ -1,14 +1,15 @@
 """Search任务级运行与恢复；模型与研究工具均为明确的受控替身。"""
 import pytest
-from app.agent.runtime.delegation_runner import DelegationRunner
-from app.agent.runtime.action_executor import ActionExecutor
+
 from app.agent.controller import AgentController
-from app.agent.policy.authorization import AuthorizationPolicy
-from app.schemas.delegation_schema import DelegationRequest
-from app.database.delegation_repository import DelegationRepository
-from app.services.durable_execution_service import durable_scope, active_runtime
 from app.agent.execution_budget import budget_scope
-from tests.test_v2_delegation_runtime import db, state
+from app.agent.policy.authorization import AuthorizationPolicy
+from app.agent.runtime.action_executor import ActionExecutor
+from app.agent.runtime.delegation_runner import DelegationRunner
+from app.database.delegation_repository import DelegationRepository
+from app.schemas.delegation_schema import DelegationRequest
+from app.services.durable_execution_service import active_runtime, durable_scope
+from tests.test_v2_delegation_runtime import state
 
 
 def handlers(calls):
@@ -83,8 +84,9 @@ def test_empty_search_is_not_accepted_as_completed(db):
 
 @pytest.mark.parametrize('native', [False, True])
 def test_local_model_strategy_native_and_json_choose_same_actions(db, native):
-    from app.agent.runtime.search_strategy import SearchReActStrategy
     import json
+
+    from app.agent.runtime.search_strategy import SearchReActStrategy
     class LLM:
         native_tools_enabled = native
         def decision(self, messages):

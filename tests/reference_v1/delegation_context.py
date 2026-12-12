@@ -5,9 +5,15 @@ import copy
 
 from app.agent.action_contracts import CONTRACTS
 from app.agent.action_registry import ACTION_REGISTRY
-from app.agent.context_builder import build_main_agent_context, _goal, _gate_status, _budget_remaining, _failure_reasons
+from app.agent.context_builder import (
+    _budget_remaining,
+    _failure_reasons,
+    _gate_status,
+    _goal,
+    build_main_agent_context,
+)
 from app.schemas.agent_decision_schema import ContextSelection
-from app.schemas.context_schema import KeyEvidence, DecisionRecord, OpenQuestion
+from app.schemas.context_schema import DecisionRecord, KeyEvidence, OpenQuestion
 
 
 def selectable_context_ids(context):

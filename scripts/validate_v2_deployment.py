@@ -1,11 +1,11 @@
 """备份、只读清点与v2加法升级；仅在数据库副本演练覆盖恢复。"""
 import argparse
-from datetime import datetime
 import hashlib
 import json
-from pathlib import Path
 import sqlite3
 import sys
+from datetime import datetime
+from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -50,6 +50,7 @@ def backup(source, target):
 
 def upgrade(path):
     from sqlalchemy import create_engine
+
     from app.database.architecture_migrations import migrate_architecture
     from app.database.models import Base
     engine = create_engine('sqlite:///' + path.as_posix())

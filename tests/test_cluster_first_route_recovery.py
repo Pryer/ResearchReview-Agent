@@ -16,8 +16,7 @@ from app.services.research_execution_service import _STORE
 from tests.retrieval_fakes import admitted_paper
 from tests.test_route_validator import _behavior_card, _route_with
 from tests.test_subagent_react import ScriptedLLM
-from tests.test_v2_delegation_runtime import db, state
-
+from tests.test_v2_delegation_runtime import state
 
 ALIGNMENT = ["时序对齐", "帧间匹配", "动态时间规整"]
 TRANSFER = ["跨模态迁移", "视觉语言对齐", "文本提示学习"]

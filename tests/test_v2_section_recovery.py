@@ -2,22 +2,31 @@
 import copy
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as NS
+
 import pytest
 from sqlalchemy import select
 
-from app.agent.execution_budget import (budget_scope, check_execution, active_budget, action_time_budget,
-    AgentActionTimeout, AgentBudgetExceeded, AgentExecutionCancelled, budgeted_create, submit_with_context)
 from app.agent.controller import AgentController
+from app.agent.execution_budget import (
+    AgentActionTimeout,
+    AgentBudgetExceeded,
+    AgentExecutionCancelled,
+    action_time_budget,
+    active_budget,
+    budget_scope,
+    budgeted_create,
+    check_execution,
+    submit_with_context,
+)
 from app.agent.runtime.action_executor import ActionExecutor
-from app.database.delegation_repository import DelegationRepository
-from app.database.runtime_repository import RuntimeConflict
-from app.database.models import ResearchArtifactModel
-from app.services.durable_execution_service import durable_scope, active_runtime
-from app.services.section_recovery_cache import cached_section, descriptor
 from app.core.config import get_settings
-from app.schemas.deliverable_schema import WritingPlan, WritingSection, CoreDeliverableType
-from tests.test_tool_execution import invocation, events
-from tests.test_v2_delegation_runtime import db
+from app.database.delegation_repository import DelegationRepository
+from app.database.models import ResearchArtifactModel
+from app.database.runtime_repository import RuntimeConflict
+from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan, WritingSection
+from app.services.durable_execution_service import active_runtime, durable_scope
+from app.services.section_recovery_cache import cached_section, descriptor
+from tests.test_tool_execution import events, invocation
 from tests.test_v2_artifact_resources import writer_state as base_writer_state
 
 
@@ -55,7 +64,7 @@ class Writer:
 
 
 def handler(writer):
-    from app.deliverables.renderers.base_renderer import _write_sections_in_chinese
+    from app.tools.write_deliverable import _write_sections_in_chinese
     def write(w, args):
         draft = response('s1') + '\n\n' + response('s2')
         w['review'] = _write_sections_in_chinese(draft, plan(), w,
@@ -96,12 +105,18 @@ def test_cache_fingerprint_tracks_base_authorization_evidence_prompt_and_model(f
     before = descriptor(p, p.sections[0], current, object(), 'prompt')
     modified = copy.deepcopy(current)
     prompt, model = 'prompt', object()
-    if field == 'review': modified['review'] = 'changed base'
-    elif field == 'claim_plans': modified['claim_plans'] = [{'claims': [{'claim_text': 'changed', 'evidence_ids': ['p0:e1']}]}]
-    elif field == 'paper_cards': modified['paper_cards'][0]['evidence_spans'][0]['text'] = 'changed original evidence'
-    elif field == 'prompt': prompt = 'changed prompt'
-    elif field == 'years': modified['end_year'] = 2024
-    else: model = NS(model='changed-writer')
+    if field == 'review':
+        modified['review'] = 'changed base'
+    elif field == 'claim_plans':
+        modified['claim_plans'] = [{'claims': [{'claim_text': 'changed', 'evidence_ids': ['p0:e1']}]}]
+    elif field == 'paper_cards':
+        modified['paper_cards'][0]['evidence_spans'][0]['text'] = 'changed original evidence'
+    elif field == 'prompt':
+        prompt = 'changed prompt'
+    elif field == 'years':
+        modified['end_year'] = 2024
+    else:
+        model = NS(model='changed-writer')
     assert descriptor(p, p.sections[0], modified, model, prompt) != before
 
 
@@ -163,9 +178,9 @@ def test_global_deadline_remains_stricter_than_action_deadline(monkeypatch):
 
 
 def revision(current):
-    from app.agent.policy.authorization import AuthorizationPolicy
-    from app.schemas.delegation_schema import DelegationRequest, ActionInvocation
     from app.agent.context_builder import context_source_fingerprint
+    from app.agent.policy.authorization import AuthorizationPolicy
+    from app.schemas.delegation_schema import ActionInvocation, DelegationRequest
     repo = DelegationRepository(active_runtime())
     grant = AuthorizationPolicy().issue(DelegationRequest(agent='writing', profile='section_revision', goal='revise',
         scope={'section_ids': ['s1']}), current)
@@ -241,11 +256,13 @@ def test_sidecar_consumes_same_revision_deadline_before_handler(db, monkeypatch)
 def test_real_process_exit_recovers_first_section_before_action_commit(tmp_path):
     import subprocess
     import sys
+
     from sqlalchemy import create_engine, update
     from sqlalchemy.orm import Session
-    from app.database.models import ResearchRuntimeModel, ResearchInvocationModel
-    from app.services.durable_runtime import ResearchRuntimeRepository
+
+    from app.database.models import ResearchInvocationModel, ResearchRuntimeModel
     from app.schemas.delegation_schema import ActionInvocation
+    from app.services.durable_runtime import ResearchRuntimeRepository
     path = tmp_path / 'section-crash.db'
     script = r'''
 import os,sys

@@ -22,7 +22,6 @@ from app.prompt_catalog import (
 from app.tools.taxonomy_strategy import TaxonomyStrategyResolver
 from app.tools.write_deliverable import WRITER_PROMPT
 
-
 RUNTIME_PROMPTS = [
     RELATED_WORK_PROMPT,
     INTRODUCTION_PROMPT,

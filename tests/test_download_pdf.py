@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fitz
+import pytest
 import requests
 
 from app.tools import download_pdf
@@ -221,3 +222,15 @@ def test_batch_download_isolates_single_paper_failure(monkeypatch, tmp_path: Pat
     assert result["p1"] is None
     assert result["p2"] == str(good_path)
     assert result["p3"] is None
+
+def test_download_propagates_context_budget_exhaustion(monkeypatch, tmp_path):
+    from app.runtime_kernel.exceptions import ContextBudgetExceeded
+
+    def stop(*args, **kwargs):
+        raise ContextBudgetExceeded("context exhausted")
+
+    monkeypatch.setattr(download_pdf, "request_public_pdf", stop)
+    paper = {"paper_id": "openalex:W1", "is_open_access": True, "pdf_url": "https://example.org/paper.pdf"}
+    with pytest.raises(ContextBudgetExceeded, match="context exhausted"):
+        download_pdf.download_open_access_pdf(paper, str(tmp_path))
+    assert not list(tmp_path.glob("*.part"))

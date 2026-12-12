@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.agent.claim_plan import apply_claim_budget, enforce_claim_evidence_gate
+from app.agent.graph import _run_route_evidence_recovery
+from app.agent.nodes import validate_routes_node
 from app.agent.recovery.evidence_recovery import (
     _source_health,
     decide_recovery,
     diagnose_evidence_gaps,
     query_novelty,
 )
-from app.agent.graph import _run_route_evidence_recovery
-from app.agent.nodes import validate_routes_node
-from app.core.config import Settings
 from app.agent.state_invariants import validate_research_state_invariants
+from app.core.config import Settings
+from app.runtime_kernel import AgentBudgetExceeded, AgentExecutionCancelled, AgentExecutionStale
 from app.schemas.recovery_schema import RecoveryAction, RouteGapType
 
 
@@ -510,3 +513,148 @@ def test_coverage_deficit_is_not_mislabeled_as_precision_gap():
     # 真实的核心证据缺口反而补不上。
     assert r5.gap_type == RouteGapType.SEARCH_COVERAGE_GAP
     assert r5.core_evidence_deficit > 0
+
+@pytest.mark.parametrize("signal", [AgentExecutionCancelled, AgentExecutionStale, AgentBudgetExceeded])
+@pytest.mark.parametrize("stage", ["planning", "routes", "diagnosis", "revision", "rewrite", "keywords", "strategy"])
+def test_control_signal_stops_at_first_model_call(stage, signal):
+    from app.agent.nodes.planning import (
+        diagnose_evidence_gaps_node,
+        plan_node,
+        provisional_route_node,
+        scope_revision_node,
+    )
+    from app.agent.planner import generate_search_strategy
+    from app.agent.query_rewrite import rewrite_research_query
+    from app.tools.generate_search_keywords import generate_search_keywords
+
+    calls = []
+    failure = signal("stop")
+
+    class InterruptedModel:
+        def complete(self, *args, **kwargs):
+            calls.append(kwargs.get("operation"))
+            raise failure
+
+    model = InterruptedModel()
+    state = _route_state()
+    state["research_semantic_frame"] = {}
+    state["evidence_gap_report"] = diagnose_evidence_gaps(state).model_dump(mode="json")
+    topic = state["topic"]
+    operations = {
+        "planning": lambda: plan_node({"user_query": topic, "steps": [], "errors": []}, llm=model),
+        "routes": lambda: provisional_route_node(state, llm=model),
+        "diagnosis": lambda: diagnose_evidence_gaps_node(state, llm=model),
+        "revision": lambda: scope_revision_node(state, llm=model),
+        "rewrite": lambda: rewrite_research_query(topic, "years?", "2020-2024", llm=model),
+        "keywords": lambda: generate_search_keywords(topic, model),
+        "strategy": lambda: generate_search_strategy(topic, model),
+    }
+    with pytest.raises(signal) as stopped:
+        operations[stage]()
+    assert stopped.value is failure
+    assert len(calls) == 1
+    assert not state.get("steps")
+
+
+def test_recovery_does_not_disable_novelty_on_invalid_configuration(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "evidence_recovery_min_query_novelty", "invalid")
+    with pytest.raises(ValueError):
+        diagnose_evidence_gaps(_route_state())
+
+
+def test_retrieval_checks_restore_outer_budget_and_cancellation():
+    import time
+    from threading import Event
+
+    from app.agent.execution_budget import budget_scope
+    from app.core.retry_policy import (
+        bounded_request_timeout,
+        check_retrieval_execution,
+        retrieval_cancellation,
+    )
+
+    cancelled = Event()
+    with budget_scope({}, cancelled.is_set) as outer:
+        with budget_scope({}), retrieval_cancellation() as stop:
+            remaining = outer["deadline"] - time.monotonic()
+            assert 0 < bounded_request_timeout(10**9) <= remaining
+            stop()
+            with pytest.raises(InterruptedError):
+                check_retrieval_execution()
+        check_retrieval_execution()
+        cancelled.set()
+        with pytest.raises(AgentExecutionCancelled):
+            check_retrieval_execution()
+    check_retrieval_execution()
+
+
+@pytest.mark.parametrize("failure", ["threshold", "coverage"])
+def test_failed_gap_diagnosis_cannot_mark_recovery_unnecessary(monkeypatch, failure):
+    from app.agent.nodes.planning import diagnose_evidence_gaps_node, recovery_controller_node
+    from app.core.config import get_settings
+
+    state = _route_state()
+    if failure == "threshold":
+        monkeypatch.setattr(get_settings(), "evidence_recovery_min_query_novelty", "invalid")
+    else:
+        state["route_validation_report"]["coverage"]["evidence_understood_rate"] = "invalid"
+    diagnose_evidence_gaps_node(state)
+    assert state["evidence_gap_report"]["diagnosis_source"] == "failed"
+    assert state["evidence_gap_report"]["needs_recovery"]
+    assert state["steps"][-1]["status"] == "failed"
+    for legacy in (False, True):
+        if legacy:
+            state["evidence_gap_report"]["needs_recovery"] = False
+        recovery_controller_node(state)
+        decision = state["recovery_decision"]
+        assert decision["action"] == "DEGRADE"
+        assert decision["status"] == "DEGRADED"
+        assert "诊断失败" in decision["reason"]
+        assert not decision["queries"]
+
+
+@pytest.mark.parametrize("invalid", [-0.1, float("nan"), float("inf")])
+def test_novelty_threshold_rejects_invalid_input(invalid):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="evidence_recovery_min_query_novelty"):
+        Settings(_env_file=None, evidence_recovery_min_query_novelty=invalid)
+
+
+def test_failed_diagnosis_after_route_search_persists_degraded_status():
+    from app.agent.recovery.delegation_recovery import settle_after_analysis
+
+    state = _route_state()
+    state["route_validation_report"]["coverage"]["evidence_understood_rate"] = "invalid"
+    state.update(recovery_round=1, incremental_retrieval=True, pending_evidence_recovery={
+        "kind": "route", "decision": {"action": "TARGETED_SEARCH", "queries": ["temporal alignment"]},
+        "before_card_ids": [], "coverage_before": 0.2, "core_before": {},
+    })
+    settle_after_analysis(state)
+    assert state["evidence_gap_report"]["diagnosis_source"] == "failed"
+    assert state["evidence_recovery_status"] == state["recovery_decision"]["status"] == "DEGRADED"
+    assert state["recovery_history"][-1]["status"] == "DEGRADED"
+    assert state["recovery_history"][-1]["queries"] == ["temporal alignment"]
+    assert "pending_evidence_recovery" not in state and "incremental_retrieval" not in state
+
+
+def test_claim_recovery_does_not_replace_a_failed_route_diagnosis():
+    from app.agent.graph import build_research_actions
+    from app.agent.recovery.evidence_recovery import targeted_search_kind
+    from tests.review_cases import check_task, reject_overclaim, review_case
+
+    state = review_case("failed-diagnosis")
+    check_task(state, reject_overclaim)
+    assert state["claim_verification"]["unsupported"] == 1
+    routes = _route_state()
+    for field in ("route_decisions", "route_validation_report", "provisional_framework"):
+        state[field] = routes[field]
+    state["route_validation_report"]["coverage"]["evidence_understood_rate"] = "invalid"
+    handlers, _ = build_research_actions(state, llm=DiagnosisLLM())
+    handlers["diagnose_evidence_gaps"](state, {})
+    assert state["evidence_gap_report"]["diagnosis_source"] == "failed"
+    assert state["recovery_decision"]["action"] == "DEGRADE"
+    assert state["evidence_recovery_status"] == "DEGRADED"
+    assert targeted_search_kind(state) == ""

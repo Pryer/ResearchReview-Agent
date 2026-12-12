@@ -1,8 +1,9 @@
 """真实验收中暴露的准入错位；不扩大任何角色权限。"""
 import pytest
-from app.agent.runtime.strategies import deterministic_decision
-from app.agent.policy.authorization import AuthorizationPolicy, goal_fingerprint
+
 from app.agent.action_registry import ACTION_REGISTRY, recovery_handoff_action
+from app.agent.policy.authorization import AuthorizationPolicy, goal_fingerprint
+from app.agent.runtime.strategies import deterministic_decision
 from app.schemas.delegation_schema import DelegationGrant
 from tests.test_draft_delivery_policy import draft_state
 
@@ -19,7 +20,8 @@ def test_deterministic_next_step_never_proposes_unavailable_action(profile,avail
 
 
 def test_main_publication_handoff_does_not_starve_active_check_grant():
-    state=draft_state();state['pending_result_validation']=True
+    state=draft_state()
+    state['pending_result_validation']=True
     assert recovery_handoff_action(state)=='publish_draft'
     state['active_delegation_id']='checking'
     grant=DelegationGrant(delegation_id='checking',session_id=state['session_id'],role='check',

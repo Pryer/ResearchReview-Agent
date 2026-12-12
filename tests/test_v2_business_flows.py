@@ -1,18 +1,19 @@
 """v2业务控制流与既有发布/服务持久化契约一致，外部模型使用脚本替身。"""
 import pytest
+
 from app.agent import graph
 from app.agent.controller import AgentController
 from app.agent.execution_budget import budget_scope
 from app.agent.task_main import TaskMainLoop
 from app.core.config import get_settings
 from app.services.durable_execution_service import durable_scope
-from tests.test_v2_delegation_runtime import db, state
 from tests.test_subagent_react import ScriptedLLM
+from tests.test_v2_delegation_runtime import state
 
 
 def test_v2_clarification_is_persisted_as_a_resumable_user_question(db, monkeypatch):
-    from app.services.research_session_store import ResearchSessionStore
     from app.services.research_conversation_service import ResearchConversationService
+    from app.services.research_session_store import ResearchSessionStore
     current = state()
     current.update(start_year=2020, end_year=2024, year_range_explicit=True, required_reference_count=40,
         max_papers_explicit=True, intent='generate_review', core_deliverables=[])
@@ -31,6 +32,7 @@ def test_v2_clarification_is_persisted_as_a_resumable_user_question(db, monkeypa
     assert editable['required_reference_count'] == 40 and editable['end_year'] == 2024
     import json
     from types import SimpleNamespace as NS
+
     from app.schemas.agent_schema import AgentRequest
     followup = ScriptedLLM({'main_agent_decision': [('report_blocked', {'reason': '当前范围证据仍不足'})]})
     monkeypatch.setattr(graph, '_get_llm', lambda: followup)
@@ -77,8 +79,8 @@ def test_search_only_does_not_reserve_nonexistent_writing_phase(db):
 
 
 def test_v2_publication_refusal_returns_observation_and_can_retry(db, monkeypatch):
-    from tests.test_draft_delivery_policy import draft_state
     from app.agent.delivery import published_delivery
+    from tests.test_draft_delivery_policy import draft_state
     current = draft_state()
     current['session_id'] = 'v2'
     llm = ScriptedLLM({'main_agent_decision': [('publish_draft', {}), ('publish_draft', {}), ('request_finish', {})]})
@@ -101,8 +103,8 @@ def test_v2_publication_refusal_returns_observation_and_can_retry(db, monkeypatc
 
 
 def test_cancelled_check_keeps_previously_published_draft_and_hides_new_candidate(db):
-    from tests.test_draft_delivery_policy import draft_state
     from app.agent.execution_budget import AgentExecutionCancelled
+    from tests.test_draft_delivery_policy import draft_state
     current = draft_state()
     current['session_id'] = 'v2'
     llm = ScriptedLLM({'main_agent_decision': [('delegate_agent', {
@@ -121,8 +123,8 @@ def test_cancelled_check_keeps_previously_published_draft_and_hides_new_candidat
 
 @pytest.mark.parametrize('after_commit', [False, True], ids=['before_publication_commit', 'after_publication_commit'])
 def test_publication_and_main_observation_recover_as_one_checkpoint(db, monkeypatch, after_commit):
-    from tests.test_draft_delivery_policy import draft_state
     from app.services.durable_execution_service import active_runtime
+    from tests.test_draft_delivery_policy import draft_state
     current = draft_state()
     current['session_id'] = 'v2'
     llm = ScriptedLLM({'main_agent_decision': [('publish_draft', {})]})
@@ -154,12 +156,12 @@ def test_publication_and_main_observation_recover_as_one_checkpoint(db, monkeypa
 
 
 def test_publication_observation_has_no_separate_precommit_archive(db, monkeypatch):
-    from tests.test_draft_delivery_policy import draft_state
     from app.agent.react_context import ReActContext
     from app.schemas.agent_decision_schema import AgentDecision
-    from app.services.research_execution_service import _STORE
-    from app.services.research_artifact_service import ResearchArtifactService
     from app.services.durable_execution_service import active_runtime
+    from app.services.research_artifact_service import ResearchArtifactService
+    from app.services.research_execution_service import _STORE
+    from tests.test_draft_delivery_policy import draft_state
     current = draft_state()
     current['session_id'] = 'v2'
     token = _STORE.set(ResearchArtifactService(db))

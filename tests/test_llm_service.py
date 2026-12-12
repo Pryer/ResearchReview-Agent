@@ -10,7 +10,6 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 from app.core.exceptions import LLMInvocationError
 from app.services.llm_service import LLMService
 
-
 # ---------- 测试辅助 ----------
 
 def _resp(content: str, finish_reason: str = "stop"):

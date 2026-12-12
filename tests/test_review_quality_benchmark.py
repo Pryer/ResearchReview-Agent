@@ -6,7 +6,13 @@ from pathlib import Path
 import pytest
 
 from scripts.benchmark_review_quality import (
-    check_cases, confusion, digest, make_cases, offline, reassess, revision_replay,
+    check_cases,
+    confusion,
+    digest,
+    make_cases,
+    offline,
+    reassess,
+    revision_replay,
 )
 
 

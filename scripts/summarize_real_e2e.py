@@ -1,11 +1,12 @@
 """根据人工填写的 CSV 更新指标，不修改原始运行记录或自动签署验收。"""
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.e2e_reporting import refresh_summary
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from scripts.e2e_reporting import refresh_summary
 
 
 def main():

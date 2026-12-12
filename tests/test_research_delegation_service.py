@@ -1,15 +1,16 @@
 """任务入口复用真实Handler组合根；仅外部检索/详情响应使用替身。"""
 import pytest
+
 from app.agent.execution_budget import budget_scope
-from app.services.durable_execution_service import durable_scope, active_runtime
+from app.services.durable_execution_service import active_runtime, durable_scope
 from app.services.research_delegation_service import run_search_delegation
-from tests.test_v2_delegation_runtime import db, state
+from tests.test_v2_delegation_runtime import state
 
 
 def configure(monkeypatch, calls):
     from app.agent import graph
     from app.core.config import get_settings
-    from app.services.retrieval_ranking_service import admission_scope_fingerprint, _document
+    from app.services.retrieval_ranking_service import _document, admission_scope_fingerprint
     monkeypatch.setattr(graph, 'require_rag_runtime', lambda settings: {})
     monkeypatch.setattr(get_settings(), 'enable_pdf_pipeline', False)
     paper = {'paper_id': 'p1', 'title': 'Test research evidence', 'year': 2024, 'authors': ['Author'],

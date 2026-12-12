@@ -1,8 +1,9 @@
 """提交并监控研究任务"""
-import requests
 import json
 import time
 from datetime import datetime
+
+import requests
 
 API_BASE = "http://localhost:8000"
 API_KEY = ""  # 如果有 API Key 从 .env 读取
@@ -13,7 +14,7 @@ def get_api_key():
             for line in f:
                 if line.startswith("APP_API_KEY="):
                     return line.split("=", 1)[1].strip()
-    except:
+    except (OSError, UnicodeError):
         pass
     return ""
 
@@ -44,7 +45,7 @@ def submit_task():
     print("📤 提交研究任务")
     print("=" * 80)
     print(f"查询: {payload['user_query'][:60]}...")
-    print(f"目标引用: 40 篇")
+    print("目标引用: 40 篇")
     print("=" * 80)
 
     try:
@@ -62,7 +63,7 @@ def submit_task():
         result = response.json()
         if result.get("code") == 0:
             job_id = result["data"].get("job_id") or result["data"].get("id")
-            print(f"\n✅ 任务提交成功")
+            print("\n✅ 任务提交成功")
             print(f"📋 Job ID: {job_id}")
             print(f"⏰ 提交时间: {datetime.now().strftime('%H:%M:%S')}")
             return job_id
@@ -204,11 +205,11 @@ def monitor_job(job_id, check_interval=4):
                         passed = qg.get("passed")
                         partial = qg.get("partial_success")
                         if passed is True:
-                            print(f"    └─ 质量门禁: ✅ 通过")
+                            print("    └─ 质量门禁: ✅ 通过")
                         elif partial:
-                            print(f"    └─ 质量门禁: ⚠️  部分满足（草稿已生成，带警告展示）")
+                            print("    └─ 质量门禁: ⚠️  部分满足（草稿已生成，带警告展示）")
                         elif passed is False:
-                            print(f"    └─ 质量门禁: ❌ 未通过")
+                            print("    └─ 质量门禁: ❌ 未通过")
                             for issue in (qg.get("blocking_issues") or []):
                                 print(f"       - {issue.get('message', '')}")
 
@@ -254,16 +255,16 @@ def monitor_job(job_id, check_interval=4):
                     refs = result.get("references") or []
                     qg = result.get("quality_gate") or {}
 
-                    print(f"\n📊 最终结果摘要:")
+                    print("\n📊 最终结果摘要:")
                     print(f"  正文长度  : {len(answer):,} 字符")
                     print(f"  检索论文  : {len(papers)} 篇")
                     print(f"  证据卡片  : {len(cards)} 个")
                     print(f"  有效引用  : {cited if cited is not None else '未知'} 篇")
                     print(f"  参考文献  : {len(refs)} 条")
                     if qg.get("passed") is False and qg.get("partial_success"):
-                        print(f"  质量状态  : ⚠️  部分满足（草稿已展示）")
+                        print("  质量状态  : ⚠️  部分满足（草稿已展示）")
                     elif qg.get("passed"):
-                        print(f"  质量状态  : ✅ 通过")
+                        print("  质量状态  : ✅ 通过")
 
                     save_result(job_id, job_data, elapsed)
 
@@ -272,7 +273,7 @@ def monitor_job(job_id, check_interval=4):
                     print(f"\n研究状态: {status}（未达到完整交付）")
                     print(result.get("answer") or (result.get("clarification") or {}).get("question") or "请查看任务结果")
                 elif status == "failed":
-                    print(f"\n❌ 任务失败")
+                    print("\n❌ 任务失败")
                     errors = job_data.get("errors") or []
                     print(f"\n最后错误（共 {len(errors)} 条）:")
                     for err in errors[-5:]:
@@ -282,7 +283,7 @@ def monitor_job(job_id, check_interval=4):
             time.sleep(check_interval)
 
         except KeyboardInterrupt:
-            print(f"\n\n⏸️  监控中断，任务仍在后台运行")
+            print("\n\n⏸️  监控中断，任务仍在后台运行")
             print(f"  Job ID: {job_id}")
             print(f"  继续查询: GET {API_BASE}/api/reviews/jobs/{job_id}")
             break
@@ -307,7 +308,7 @@ def save_result(job_id, job_data, elapsed_sec):
     if answer:
         md_file = f"{prefix}.md"
         with open(md_file, "w", encoding="utf-8") as f:
-            f.write(f"# 课堂行为分析 - 研究背景与现状\n\n")
+            f.write("# 课堂行为分析 - 研究背景与现状\n\n")
             f.write(f"> 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  \n")
             f.write(f"> 耗时: {elapsed_sec // 60}分{elapsed_sec % 60}秒  \n")
             f.write(f"> Job ID: {job_id}\n\n")

@@ -5,16 +5,16 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.core.config import get_settings
+from app.main import app
 
 
 @pytest.mark.parametrize("endpoint", ["job", "cancel", "session"])
 def test_legacy_final_answer_error_is_redacted_on_read(monkeypatch, endpoint):
     from app.api import routes_review
-    from app.services.research_session_store import ResearchSessionStore
     from app.services.research_artifact_service import ResearchArtifactService
     from app.services.research_job_service import ResearchJobService
+    from app.services.research_session_store import ResearchSessionStore
 
     detail = "INTERNAL_FINAL_ANSWER_ERROR"
     raw_error = f"final_answer: {detail}"

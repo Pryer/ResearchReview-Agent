@@ -1,17 +1,24 @@
 """真实子进程强退：确认Provider请求前已持久预留，finally不运行也能恢复。"""
 import subprocess
 import sys
+
+import pytest
 from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
-import pytest
-from app.database.models import ResearchRuntimeModel, ResearchInvocationModel, ResearchDelegationModel, ResearchAttemptModel, ResearchEventModel
-from app.services.durable_runtime import ResearchRuntimeRepository
-from app.schemas.delegation_schema import ActionInvocation
-from app.services.durable_execution_service import durable_scope
+
+from app.agent.controller import AgentController
 from app.agent.execution_budget import budget_scope
 from app.agent.runtime.action_executor import ActionExecutor
-from app.agent.controller import AgentController
-
+from app.database.models import (
+    ResearchAttemptModel,
+    ResearchDelegationModel,
+    ResearchEventModel,
+    ResearchInvocationModel,
+    ResearchRuntimeModel,
+)
+from app.schemas.delegation_schema import ActionInvocation
+from app.services.durable_execution_service import durable_scope
+from app.services.durable_runtime import ResearchRuntimeRepository
 
 CHILD = r'''
 import os,sys

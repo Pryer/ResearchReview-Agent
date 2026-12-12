@@ -1,17 +1,18 @@
 """实际Owner范围内的Job/API进度与离线报告，不混入同会话后续运行。"""
-from sqlalchemy import select
 import pytest
+from sqlalchemy import select
+
 from app.agent.execution_budget import budget_scope
 from app.core.config import get_settings
-from app.database.models import ResearchJobModel, ResearchEventModel
+from app.database.models import ResearchEventModel, ResearchJobModel
 from app.database.runtime_repository import RuntimeConflict
-from app.services.durable_execution_service import durable_scope, active_runtime
+from app.services.durable_execution_service import active_runtime, durable_scope
 from app.services.execution_progress import bind_job, job_progress
 from app.services.execution_report_capture import Capture
-from app.services.execution_report_service import freeze_source, build_report, write_report
+from app.services.execution_report_service import build_report, freeze_source, write_report
 from app.services.research_delegation_service import run_delegation
 from app.services.tool_execution import execute_tool
-from tests.test_v2_delegation_runtime import db, state
+from tests.test_v2_delegation_runtime import state
 from tests.test_v2_search_runner import handlers
 
 
@@ -32,8 +33,8 @@ def run_search(db, current, job):
 
 
 def test_job_progress_and_report_share_real_v2_execution(db, tmp_path, monkeypatch):
-    from app.services.research_job_service import ResearchJobService
     from app.frontend.progress_labels import describe_execution_progress
+    from app.services.research_job_service import ResearchJobService
     monkeypatch.setattr(get_settings(), 'execution_report_enabled', False)
     current, job = state(), add_job(db, 'first')
     cap = Capture('v2', 'research')

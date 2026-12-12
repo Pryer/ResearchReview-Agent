@@ -1,10 +1,11 @@
 """动作字段权限：未知输入默认拒绝，越权输出在提交端再次验证。"""
 import pytest
-from app.agent.task_context import build_task_state
+
 from app.agent.action_contracts import CONTRACTS, validate_patch
 from app.agent.action_registry import ACTION_REGISTRY
 from app.agent.controller import AgentController
 from app.agent.subagents.base import AgentBoundaryViolation
+from app.agent.task_context import build_task_state
 from app.schemas.agent_task_schema import AgentRole
 
 

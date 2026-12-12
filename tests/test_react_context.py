@@ -10,8 +10,6 @@ from sqlalchemy.orm import Session
 
 from app.agent.context_builder import build_main_agent_context
 from app.agent.context_compaction import compact_main_context
-from tests.reference_v1.main_loop import MainAgentLoop
-from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 from app.agent.react_context import ContextBudgetExceeded, ReActContext, encode, estimate_tokens
 from app.core.config import get_settings
 from app.database.models import Base
@@ -19,6 +17,8 @@ from app.schemas.agent_decision_schema import AgentDecision
 from app.services.llm_service import LLMService
 from app.services.research_artifact_service import ResearchArtifactService
 from app.services.research_execution_service import _STORE
+from tests.reference_v1.main_loop import MainAgentLoop
+from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 
 
 @pytest.fixture
@@ -474,8 +474,8 @@ def test_stop_cleanup_preserves_subagent_exception_and_main_status(store, monkey
 
 
 def test_broken_terminal_memory_cleanup_cannot_replace_original_exception(monkeypatch):
-    from tests.reference_v1.subagent_loop import SubagentLoop
     from app.agent.execution_budget import AgentExecutionStale
+    from tests.reference_v1.subagent_loop import SubagentLoop
     current = state()
     current['active_subagent'] = 'search'
     original = AgentExecutionStale('lost lease')

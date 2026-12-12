@@ -4,8 +4,8 @@ import json
 import pytest
 
 from app.core.config import get_settings
-from app.tools.screening_context import select_abstract_context
 from app.tools.paper_rerank import llm_rerank_papers
+from app.tools.screening_context import select_abstract_context
 
 
 @pytest.mark.parametrize("text", ["", "完整中文摘要。", "English abstract."])

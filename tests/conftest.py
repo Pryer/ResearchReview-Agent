@@ -23,16 +23,16 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def retired_protocol_reference(request, monkeypatch, tmp_path):
-    """显式历史协议清单只运行测试参考；生产默认与v2专项不替换调度器。"""
+def standalone_test_runtime(request, monkeypatch, tmp_path):
     import json
     from pathlib import Path
-    from contextlib import nullcontext
-    from app.agent import graph, react_context
-    from app.services import durable_execution_service
+
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
+
+    from app.agent import react_context
     from app.database.models import Base
+    from app.services import durable_execution_service
     manifest = json.loads((Path(__file__).parent / 'reference_v1/manifest.json').read_text(encoding='utf-8'))
     historical = request.path.name in manifest['test_modules']
     if historical or request.path.name == 'test_legacy_checkpoint_migration.py':
@@ -43,25 +43,30 @@ def retired_protocol_reference(request, monkeypatch, tmp_path):
                 return record_subagent_observation(state, payload)
             return original(state, payload)
         monkeypatch.setattr(react_context, 'record_tool_observation', observe)
-    if historical:
-        from tests.reference_v1.pipeline import run_pipeline
-        monkeypatch.setattr(durable_execution_service, 'standalone_execution_scope', lambda state: nullcontext(None))
-        monkeypatch.setattr(graph, '_run_autonomous_pipeline', run_pipeline)
-    else:
-        # WHY: 直接Python入口使用临时库；不让测试初始化或写入开发者的真实研究库。
-        engines = []
-        def session():
-            if not engines:
-                engine = create_engine('sqlite:///' + str(tmp_path / 'standalone.db'), connect_args={'check_same_thread': False})
-                Base.metadata.create_all(engine)
-                engines.append(engine)
-            return sessionmaker(bind=engines[0])()
-        monkeypatch.setattr(durable_execution_service, 'standalone_session', session)
-        yield
-        for engine in engines:
-            engine.dispose()
-        return
+    # WHY: 直接Python入口使用临时库；不让测试初始化或写入开发者的真实研究库。
+    engines = []
+    def session():
+        if not engines:
+            engine = create_engine('sqlite:///' + str(tmp_path / 'standalone.db'), connect_args={'check_same_thread': False})
+            Base.metadata.create_all(engine)
+            engines.append(engine)
+        return sessionmaker(bind=engines[0])()
+    monkeypatch.setattr(durable_execution_service, 'standalone_session', session)
     yield
+    for engine in engines:
+        engine.dispose()
+
+
+@pytest.fixture
+def legacy_pipeline(monkeypatch):
+    from contextlib import nullcontext
+
+    from app.agent import graph
+    from app.services import durable_execution_service
+    from tests.reference_v1.pipeline import run_pipeline
+
+    monkeypatch.setattr(durable_execution_service, "standalone_execution_scope", lambda state: nullcontext(None))
+    monkeypatch.setattr(graph, "_run_autonomous_pipeline", run_pipeline)
 
 
 @pytest.fixture(autouse=True)
@@ -91,10 +96,10 @@ def forbid_provider_connections(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def offline_rag_models(monkeypatch, tmp_path):
+    from app.agent import graph
     from app.core.config import get_settings
     from app.services import retrieval_ranking_service
     from app.tools import chunk_retriever
-    from app.agent import graph
     from tests.retrieval_fakes import OfflineEmbedding, OfflineReranker
 
     settings = get_settings()
@@ -161,3 +166,62 @@ def retry_clock(monkeypatch):
     monkeypatch.setattr(time, "monotonic", lambda: clock.now)
     monkeypatch.setattr(time, "sleep", sleep)
     return clock
+
+
+@pytest.fixture
+def db(tmp_path):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.database.models import Base
+    engine = create_engine("sqlite:///" + str(tmp_path / "v2.db"), connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        yield db
+    engine.dispose()
+
+
+@pytest.fixture
+def agent_artifacts():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from app.database.models import Base
+    from app.services.research_artifact_service import ResearchArtifactService
+    from app.services.research_execution_service import _STORE
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        service = ResearchArtifactService(db)
+        token = _STORE.set(service)
+        try:
+            yield service
+        finally:
+            _STORE.reset(token)
+    engine.dispose()
+
+@pytest.fixture
+def store(agent_artifacts):
+    return agent_artifacts
+
+
+@pytest.fixture
+def observe_calls():
+    observers = {}
+    previous = sys.getprofile()
+
+    def dispatch(frame, event, arg):
+        if event == "call" and frame.f_code in observers:
+            observers[frame.f_code](frame.f_locals.copy())
+        if previous is not None:
+            previous(frame, event, arg)
+
+    def observe(fn, callback):
+        from inspect import unwrap
+        observers[unwrap(fn).__code__] = callback
+        sys.setprofile(dispatch)
+
+    try:
+        yield observe
+    finally:
+        sys.setprofile(previous)

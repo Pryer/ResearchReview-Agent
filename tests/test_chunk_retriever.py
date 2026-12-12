@@ -10,7 +10,6 @@ from app.schemas.chunk_schema import ChunkRetrievalReport
 from app.tools.chunk_pdf import chunk_pdf
 from app.tools.chunk_retriever import DenseChunkIndex, retrieve_chunks
 
-
 TARGET = "Results show an accuracy of 91% on the evaluated benchmark."
 METHOD = "We propose a retrieval method using a dual encoder for document retrieval."
 
@@ -158,10 +157,10 @@ def test_invalid_vectors_rejected(vectors, query):
 
 
 def test_hierarchical_extraction_uses_late_evidence_and_preserves_gates(monkeypatch, settings):
+    import app.tools.chunk_retriever as retriever
+    from app.schemas.paper_schema import PaperCard
     from app.tools.extract_paper_card import extract_paper_card
     from app.tools.parse_pdf import split_paper_sections
-    from app.schemas.paper_schema import PaperCard
-    import app.tools.chunk_retriever as retriever
     monkeypatch.setattr("app.core.config.get_settings", lambda: settings)
     monkeypatch.setattr(retriever, "EmbeddingClient", lambda _: Encoder())
     pages = ["Introduction\nEarlier context."] * 10 + ["Methods\n" + METHOD, "3.2 Experimental Results:\n" + TARGET,

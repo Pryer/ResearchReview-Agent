@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock
 
-import json
 import pytest
 
 from app.schemas.paper_schema import PaperMetadata, PaperSearchRequest
@@ -83,6 +83,7 @@ def test_single_card_api_extracts_abstract_with_llm_and_preserves_source(monkeyp
 
 def test_single_card_missing_paper_stays_404_without_model(monkeypatch):
     from fastapi import HTTPException
+
     from app.api.routes_paper import generate_paper_card_api
 
     service = PaperService(MagicMock())
@@ -99,10 +100,11 @@ def test_single_card_missing_paper_stays_404_without_model(monkeypatch):
 def test_single_full_text_card_round_trip_keeps_coverage_and_evidence(monkeypatch, chunk_limit):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
+    from app.core.config import get_settings
     from app.database.models import Base
     from app.schemas.paper_schema import PaperCard
-    from app.core.config import get_settings
-    from tests.test_full_text_extraction import METHOD, RESULT, LIMIT, Model, parsed
+    from tests.test_full_text_extraction import LIMIT, METHOD, RESULT, Model, parsed
 
     engine = create_engine("sqlite://")
     Base.metadata.create_all(engine)
@@ -133,8 +135,8 @@ def test_single_full_text_card_round_trip_keeps_coverage_and_evidence(monkeypatc
 
 @pytest.mark.parametrize("failure", ["model", "vector", "budget"])
 def test_single_card_failures_do_not_become_success(monkeypatch, failure):
-    from app.schemas.vector_schema import VectorStoreUnavailable
     from app.agent.execution_budget import AgentBudgetExceeded
+    from app.schemas.vector_schema import VectorStoreUnavailable
     from tests.test_full_text_extraction import METHOD, Model, parsed
 
     db = MagicMock()
@@ -160,27 +162,36 @@ def test_single_card_failures_do_not_become_success(monkeypatch, failure):
         db.commit.assert_not_called()
 
 
-def test_sqlite_card_coverage_migration_is_additive_and_idempotent(monkeypatch):
+@pytest.mark.parametrize("previous_version", [None, 1])
+def test_sqlite_card_coverage_migration_is_additive_and_idempotent(monkeypatch, previous_version):
     from sqlalchemy import create_engine, inspect
-    from app.database import db as database
+
     from app.core.config import get_settings
+    from app.database import db as database
 
     engine = create_engine("sqlite://")
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE paper_cards (paper_id TEXT PRIMARY KEY)")
         connection.exec_driver_sql("INSERT INTO paper_cards VALUES ('existing')")
         connection.exec_driver_sql("CREATE TABLE reviews (id INTEGER PRIMARY KEY)")
+        if previous_version:
+            from app.database.architecture_migrations import versions
+            versions.create(connection)
+            connection.execute(versions.insert().values(component="evidence_card_columns",
+                                                        version=previous_version, checksum="v1"))
     monkeypatch.setattr(database, "engine", engine)
     monkeypatch.setattr(get_settings(), "database_url", "sqlite://")
     database._migrate_sqlite_evidence_card_columns()
     database._migrate_sqlite_evidence_card_columns()
     assert "extraction_coverage" in {c["name"] for c in inspect(engine).get_columns("paper_cards")}
     with engine.connect() as connection:
+        assert connection.exec_driver_sql("SELECT source FROM paper_cards").scalar_one() == "unknown"
         assert connection.exec_driver_sql("SELECT paper_id, extraction_coverage FROM paper_cards").one() == ("existing", "")
     # WHY: 这段 ALTER TABLE 迁移此前没有任何可审计的版本记录；两次调用（幂等性）
     # 之后，research_schema_versions 里应当恰好留下一条 component 记录，而不是
     # 每次调用都重复插入或丢失记录。
     from sqlalchemy import select
+
     from app.database.architecture_migrations import versions
     with engine.connect() as connection:
         rows = connection.execute(

@@ -6,8 +6,7 @@ import pytest
 from app.agent.execution_budget import AgentBudgetExceeded
 from app.core.chunk_tokenizer import get_chunk_tokenizer
 from app.tools.chunk_pdf import chunk_pdf
-from app.tools.extract_paper_card import extract_paper_card, batch_extract_paper_cards
-
+from app.tools.extract_paper_card import batch_extract_paper_cards, extract_paper_card
 
 METHOD = "We propose a retrieval method using a dual encoder for document retrieval."
 RESULT = "Results show an accuracy of 91% on the evaluated benchmark."

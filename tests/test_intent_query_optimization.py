@@ -10,7 +10,6 @@ from app.core.source_capabilities import (
     sanitize_search_keyword,
 )
 
-
 # ---------- G3：主题提取 ----------
 
 def test_topic_extraction_from_generate_section_phrase():

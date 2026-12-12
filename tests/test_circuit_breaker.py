@@ -1,14 +1,16 @@
 """Tests for CircuitBreaker."""
 
-import pytest
 import time
+
+import pytest
+
 from app.core.circuit_breaker import (
     CircuitBreaker,
     CircuitState,
-    SourceCircuitBrokenError,
     circuit_breaker,
     get_circuit_breaker,
 )
+
 
 def test_circuit_breaker_transitions_to_open_after_failures():
     cb = CircuitBreaker("test_api", failure_threshold=3, recovery_timeout=0.1)
@@ -36,8 +38,8 @@ def test_circuit_breaker_transitions_to_open_after_failures():
     assert cb.allow_request() is True
 
 def test_circuit_breaker_decorator_fallback():
-    cb = get_circuit_breaker("test_dec", failure_threshold=2, recovery_timeout=1.0)
-    
+    get_circuit_breaker("test_dec", failure_threshold=2, recovery_timeout=1.0)
+
     @circuit_breaker("test_dec", fallback_return=lambda: [])
     def failing_api():
         raise RuntimeError("API dead")

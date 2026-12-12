@@ -38,17 +38,17 @@ def test_intent_related_work_strict_keywords():
     result1 = recognize_intent("生成少样本学习的相关工作")
     assert result1.intent == IntentType.GENERATE_RELATED_WORK.value
     assert result1.confidence >= 0.9
-    
+
     result2 = recognize_intent("帮我写 related work 章节")
     assert result2.intent == IntentType.GENERATE_RELATED_WORK.value
-    
+
     # 应该识别为 search_papers（包含明确搜索关键词）
     result3 = recognize_intent("搜索少样本学习的论文")
     assert result3.intent == IntentType.SEARCH_PAPERS.value
-    
+
     result4 = recognize_intent("帮我找几篇目标检测的论文")
     assert result4.intent == IntentType.SEARCH_PAPERS.value
-    
+
     # 没有明确关键词的会被判定为 general_qa（这是合理的）
     result5 = recognize_intent("有什么好的研究方向")
     assert result5.intent in [IntentType.GENERAL_QA.value, IntentType.FIND_TRENDS.value]
@@ -71,10 +71,10 @@ def test_source_diagnostic_old_statuses_still_work():
     """测试旧的诊断状态仍然可用。"""
     diag1 = SourceDiagnostic(source="arxiv", status="success", returned_count=10)
     assert diag1.status == "success"
-    
+
     diag2 = SourceDiagnostic(source="cnki", status="empty", returned_count=0)
     assert diag2.status == "empty"
-    
+
     diag3 = SourceDiagnostic(
         source="semantic_scholar",
         status="failed",
@@ -119,7 +119,7 @@ def test_paper_metadata_citation_count_by_source_is_optional():
 def test_cnki_paper_has_no_citation_count():
     """测试 CNKI 论文没有引用量（符合实际）。"""
     from app.clients.cnki_client import _to_paper_metadata
-    
+
     raw = {
         "title": "测试论文",
         "authors": "张三 李四",
@@ -131,7 +131,7 @@ def test_cnki_paper_has_no_citation_count():
         "pdf_url": "",
         "keywords": "关键词1;关键词2"
     }
-    
+
     paper = _to_paper_metadata(raw)
     assert paper.citation_count is None
     assert paper.citation_count_by_source is None
@@ -143,6 +143,7 @@ def test_cnki_result_collection_retries_after_dynamic_dom_refresh(monkeypatch):
     import pytest
     pytest.importorskip("selenium")
     from selenium.common.exceptions import StaleElementReferenceException
+
     from app.clients import cnki_client
 
     class ImmediateWait:
@@ -180,6 +181,7 @@ def test_cnki_search_box_is_relocated_after_becoming_stale(monkeypatch):
     import pytest
     pytest.importorskip("selenium")
     from selenium.common.exceptions import StaleElementReferenceException
+
     from app.clients import cnki_client
 
     class StaleBox:
@@ -213,6 +215,7 @@ def test_cnki_keeps_result_page_metadata_when_detail_enrichment_fails(monkeypatc
     import pytest
     pytest.importorskip("selenium")
     from selenium.common.exceptions import WebDriverException
+
     from app.clients import cnki_client
 
     monkeypatch.setattr(cnki_client.settings.cnki, "enabled", True)

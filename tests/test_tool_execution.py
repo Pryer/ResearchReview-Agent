@@ -1,8 +1,8 @@
 """真实Action/SQLite边界上的工具能力、持久回执和并发记账。"""
-from concurrent.futures import ThreadPoolExecutor
-from functools import partial
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from types import SimpleNamespace as NS
 
 import pytest
@@ -11,16 +11,22 @@ from sqlalchemy.orm import Session
 
 from app.agent.context_builder import context_source_fingerprint
 from app.agent.controller import AgentController
-from app.agent.execution_budget import budget_scope, budgeted_create, submit_with_context, AgentExecutionCancelled
+from app.agent.execution_budget import (
+    AgentExecutionCancelled,
+    budget_scope,
+    budgeted_create,
+    submit_with_context,
+)
 from app.agent.policy.authorization import AuthorizationPolicy
 from app.agent.runtime.action_executor import ActionExecutor
 from app.database.delegation_repository import DelegationRepository
-from app.database.models import ResearchEventModel as Event, ResearchAttemptModel, ResearchRuntimeModel
+from app.database.models import ResearchAttemptModel, ResearchRuntimeModel
+from app.database.models import ResearchEventModel as Event
 from app.database.runtime_repository import RuntimeConflict
-from app.schemas.delegation_schema import DelegationRequest, ActionInvocation
-from app.services.durable_execution_service import durable_scope, active_runtime
-from app.services.tool_execution import execute_tool, ToolAuthorizationError
-from tests.test_v2_delegation_runtime import db, state
+from app.schemas.delegation_schema import ActionInvocation, DelegationRequest
+from app.services.durable_execution_service import active_runtime, durable_scope
+from app.services.tool_execution import ToolAuthorizationError, execute_tool
+from tests.test_v2_delegation_runtime import state
 
 
 def invocation(current, *, operation='search_and_rank', role='search', profile='initial_research'):
@@ -241,10 +247,11 @@ def test_pdf_nodes_propagate_tool_control_failure(monkeypatch, function):
 
 def test_boundaries_and_registry_dependencies_cannot_disappear_silently(monkeypatch):
     import ast
-    from pathlib import Path
     from dataclasses import replace
-    from app.agent.registry.tool_registry import validate_tool_registry
+    from pathlib import Path
+
     from app.agent.action_registry import ACTION_REGISTRY
+    from app.agent.registry.tool_registry import validate_tool_registry
     boundaries = {
         'app/agent/execution_budget.py': {'budgeted_create'},
         'app/clients/retrieval_http.py': {'post_json'},

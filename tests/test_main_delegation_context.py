@@ -2,32 +2,13 @@
 import json
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
 from app.agent.context_builder import build_main_agent_context
-from tests.reference_v1.main_policy import MainAgentPolicy, AgentDecisionError
-from tests.reference_v1.subagent_loop import SubagentLoop
 from app.agent.controller import AgentController
 from app.schemas.agent_decision_schema import AgentDecision, ContextSelection
-from tests.test_subagent_react import ScriptedLLM, state, search, report
-
-
-@pytest.fixture
-def agent_artifacts():
-    from app.database.models import Base
-    from app.services.research_artifact_service import ResearchArtifactService
-    from app.services.research_execution_service import _STORE
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        service = ResearchArtifactService(db)
-        token = _STORE.set(service)
-        try:
-            yield service
-        finally:
-            _STORE.reset(token)
-    engine.dispose()
+from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
+from tests.reference_v1.subagent_loop import SubagentLoop
+from tests.test_subagent_react import ScriptedLLM, report, search, state
 
 
 @pytest.mark.parametrize("native", [True, False])

@@ -3,22 +3,17 @@ import copy
 import json
 
 import pytest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
 
 from app.agent.controller import AgentController
 from app.agent.execution_budget import AgentBudgetExceeded, AgentExecutionCancelled, budget_scope
-from tests.reference_v1.main_loop import MainAgentLoop
-from tests.reference_v1.main_policy import AgentDecisionError
 from app.agent.react_context import ReActContext, encode
-from tests.reference_v1.subagent_loop import SubagentLoop
 from app.core.config import get_settings
-from app.database.models import Base
 from app.schemas.agent_decision_schema import AgentDecision
 from app.services.durable_execution_service import durable_scope
 from app.services.llm_service import LLMService
-from app.services.research_artifact_service import ResearchArtifactService
-from app.services.research_execution_service import _STORE
+from tests.reference_v1.main_loop import MainAgentLoop
+from tests.reference_v1.main_policy import AgentDecisionError
+from tests.reference_v1.subagent_loop import SubagentLoop
 
 
 class ScriptedLLM:
@@ -65,20 +60,6 @@ def search(current, args):
 
 def fetch(current, args):
     current["paper_details"] = [{"paper_id": "p1", "title": "已核验论文"}]
-
-
-@pytest.fixture
-def store():
-    engine = create_engine("sqlite:///:memory:")
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        service = ResearchArtifactService(db)
-        token = _STORE.set(service)
-        try:
-            yield service
-        finally:
-            _STORE.reset(token)
-    engine.dispose()
 
 
 @pytest.mark.parametrize("native", [True, False])
@@ -322,11 +303,16 @@ def test_subagent_context_externalization_is_service_only_and_compacts_independe
 
 
 def test_all_four_roles_have_separate_decisions_contexts_and_feedback(store):
-    from tests.agent_decision_fakes import checked_result
-    def verify(current, args):
-        current['quality_gate'] = {'passed': True}
-        checked_result(current)
+    from tests.review_cases import legacy_candidate, submit_review, verify_candidate
+
+    sample, text = legacy_candidate()
+    def write(working, args):
+        working["writing_plans"] = sample["writing_plans"]
+        submit_review(working, text)
+
     current = state()
+    for key in ("intent", "topic", "user_query", "core_deliverables", "start_year", "end_year"):
+        current[key] = sample[key]
     llm = ScriptedLLM({
         "main_agent_decision": ["search_and_rank", "fetch_metadata", "extract_paper_cards", "plan_claims", "generate_deliverables", "validate_result", "request_finish"],
         "search_agent_decision": ["search_and_rank", report(message="search-private-turn"), "fetch_metadata", report()],
@@ -335,11 +321,12 @@ def test_all_four_roles_have_separate_decisions_contexts_and_feedback(store):
         "check_agent_decision": ["validate_result", report(message="check-private-turn")],
     })
     handlers = {
-        "search_and_rank": search, "fetch_metadata": fetch,
-        "extract_paper_cards": lambda s, a: s.update(paper_cards=[{"paper_id": "p1", "title": "证据"}]),
-        "plan_claims": lambda s, a: s.update(claim_plans=[{"claim_id": "c1"}]),
-        "generate_deliverables": lambda s, a: s.update(review="已授权正文", pending_result_validation=True),
-        "validate_result": verify,
+        "search_and_rank": lambda s, a: s.update(candidate_papers=sample["ranked_papers"], ranked_papers=sample["ranked_papers"]),
+        "fetch_metadata": lambda s, a: s.update(paper_details=sample["paper_details"]),
+        "extract_paper_cards": lambda s, a: s.update(paper_cards=sample["paper_cards"]),
+        "plan_claims": lambda s, a: s.update(claim_plans=sample["claim_plans"]),
+        "generate_deliverables": write,
+        "validate_result": lambda s, a: verify_candidate(s),
     }
     assert MainAgentLoop(llm).run(current, handlers=handlers,
                                   finish_validator=lambda s: bool((s.get("quality_gate") or {}).get("passed"))) == "completed", current.get("errors")

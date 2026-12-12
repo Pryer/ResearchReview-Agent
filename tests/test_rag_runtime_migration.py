@@ -4,9 +4,9 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings, get_settings
 from app.agent.orchestration import normalize_retrieval_profile
-from app.services.rag_runtime import check_rag_runtime, require_rag_runtime, RagRuntimeUnavailable
+from app.core.config import Settings, get_settings
+from app.services.rag_runtime import RagRuntimeUnavailable, check_rag_runtime, require_rag_runtime
 
 
 def test_production_defaults_enable_hierarchical_rag():

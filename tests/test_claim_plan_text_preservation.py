@@ -1,7 +1,11 @@
 """Claim Planner 去重不得损坏发送给蕴含核验和写作的原始主张。"""
 import pytest
 
-from app.agent.claim_plan import build_background_claim_plan, build_claim_plans, enforce_claim_evidence_gate
+from app.agent.claim_plan import (
+    build_background_claim_plan,
+    build_claim_plans,
+    enforce_claim_evidence_gate,
+)
 
 
 @pytest.mark.parametrize('planner', ['background', 'route'])

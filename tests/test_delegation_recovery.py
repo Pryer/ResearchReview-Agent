@@ -3,14 +3,13 @@ import copy
 
 import pytest
 
-from app.agent.controller import AgentController
-from app.agent.recovery.delegation_recovery import search_once, settle_after_analysis
-from app.agent.execution_budget import budget_scope
 from app.agent.action_registry import allowed_actions, recovery_handoff_action
+from app.agent.controller import AgentController
+from app.agent.execution_budget import budget_scope
+from app.agent.recovery.delegation_recovery import search_once, settle_after_analysis
 from app.agent.subagents.base import AgentBoundaryViolation
-from app.schemas.agent_task_schema import AgentRole
 from app.core.config import get_settings
-from tests.test_main_delegation_context import agent_artifacts
+from app.schemas.agent_task_schema import AgentRole
 
 
 def source():
@@ -56,8 +55,7 @@ def test_targeted_search_cannot_commit_analysis_or_writing_products(field, value
     assert field not in current
 
 
-def test_new_hits_in_other_routes_do_not_count_as_progress_for_the_missing_route(monkeypatch):
-    from app.agent import nodes
+def test_new_hits_in_other_routes_do_not_count_as_progress_for_the_missing_route():
     current = source()
     current.update(pending_evidence_recovery={"kind": "route", "decision": current["recovery_decision"],
                    "before_card_ids": ["p1"], "coverage_before": 0.3, "core_before": {"r1": 1}},
@@ -69,10 +67,11 @@ def test_new_hits_in_other_routes_do_not_count_as_progress_for_the_missing_route
                    route_validation_report={"coverage": {"evidence_understood_rate": 0.8},
                        "assignment_map": {"p2": {"type": "single_route"}},
                        "validated_routes": [{"route_id": "r2", "core_paper_ids": ["p2"]}]})
-    monkeypatch.setattr(nodes, "diagnose_evidence_gaps_node", lambda s, **k: s.update(
-        evidence_gap_report={"needs_recovery": True, "gaps": [{"gap_type": "SEARCH_COVERAGE_GAP"}]}))
-    monkeypatch.setattr(nodes, "global_evidence_gate_node", lambda s: None)
+    current["route_decisions"] = [{"route_id": "r1", "action": "DROP", "diagnosis": "INSUFFICIENT_EVIDENCE",
+                                   "scores": {"core_paper_count": 1, "paper_count": 1}}]
     settle_after_analysis(current)
+    assert any(gap["gap_type"] == "SEARCH_COVERAGE_GAP" and gap["route_id"] == "r1"
+               for gap in current["evidence_gap_report"]["gaps"])
     assert current["route_recovery_progress"]["r1"]["new_relevant"] == 0
     assert current["evidence_recovery_status"] == "EXHAUSTED"
     assert "pending_evidence_recovery" not in current

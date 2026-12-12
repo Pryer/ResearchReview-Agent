@@ -114,9 +114,9 @@ def test_report_redacts_strings_without_changing_research_text():
 
 
 def test_check_identity_changes_only_with_verifier_inputs(monkeypatch):
+    import app.prompt.claim_verification as prompt
     from app.agent.checking import check_input_fingerprint
     from app.core.config import get_settings
-    import app.prompt.claim_verification as prompt
     state = {'review': 'a'}
     first = check_input_fingerprint(state)
     assert check_input_fingerprint({**state, 'steps': ['log']}) == first
@@ -128,9 +128,9 @@ def test_check_identity_changes_only_with_verifier_inputs(monkeypatch):
 
 
 def test_semantic_and_local_report_reuse_respects_model_identity():
+    from app.services.verifier_profile import set_verifier_receipt
     from app.tools.verify_claims import verify_review_claims
     from tests.test_verify_claims import _card
-    from app.services.verifier_profile import set_verifier_receipt
     class LLM:
         model = 'model-a'
         calls = 0
@@ -175,8 +175,9 @@ def test_raw_read1_allows_cancellation_before_next_block(monkeypatch):
 
 def test_real_llm_adapter_records_successful_provider_receipt(monkeypatch):
     from types import SimpleNamespace
+
     from app.services.llm_service import LLMService
-    from app.services.verifier_profile import verifier_receipt, set_verifier_receipt
+    from app.services.verifier_profile import set_verifier_receipt, verifier_receipt
     service = LLMService()
     response = SimpleNamespace(usage=None, model="actual-backup", id="synthetic-response",
                                choices=[SimpleNamespace(message=SimpleNamespace(content="{}"))])

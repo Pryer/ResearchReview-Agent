@@ -6,17 +6,17 @@ from app.deliverables.few_shot_blueprints import (
     detect_blueprint_leakage,
     get_section_blueprint,
 )
+from app.deliverables.renderers import (
+    _section_rewrite_prompt,
+    _validate_rewritten_section,
+)
 from app.schemas.deliverable_schema import (
     CoreDeliverableType,
     WritingPlan,
     WritingSection,
 )
 from app.tools.validate_deliverable import validate_deliverable
-from app.deliverables.renderers import (
-    _section_rewrite_prompt,
-    _validate_rewritten_section,
-    _write_sections_in_chinese,
-)
+from app.tools.write_deliverable import _write_sections_in_chinese
 
 
 def test_four_deliverables_have_section_level_blueprints():

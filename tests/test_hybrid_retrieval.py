@@ -216,11 +216,11 @@ def test_detail_change_requires_fresh_semantic_screen(monkeypatch):
 
 
 def test_unchanged_detail_keeps_complete_semantic_admission(monkeypatch):
-    from app.agent.nodes.retrieval import fetch_detail_node
     from app.agent.deliverable_router import check_generation_readiness
+    from app.agent.nodes.retrieval import fetch_detail_node
     from app.services.retrieval_ranking_service import _document
-    from tests.card_fixtures import source_card
     from app.tools.paper_matching import compile_scope
+    from tests.card_fixtures import source_card
 
     scope = compile_scope(topic="classroom interaction")
     state = {

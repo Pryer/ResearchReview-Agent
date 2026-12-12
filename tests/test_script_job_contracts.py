@@ -9,7 +9,6 @@ import pytest
 
 from app.schemas.agent_schema import AgentRequest
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 

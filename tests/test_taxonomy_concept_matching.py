@@ -5,8 +5,8 @@ import pytest
 
 from app.agent.candidate_routes import build_candidate_routes
 from app.agent.route_validator import validate_route_evidence
-from app.tools.cluster_papers import compile_dynamic_taxonomy
 from app.core.config import get_settings
+from app.tools.cluster_papers import compile_dynamic_taxonomy
 
 
 class Themes:

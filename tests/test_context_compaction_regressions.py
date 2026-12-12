@@ -4,15 +4,20 @@ import copy
 import pytest
 
 from app.agent.context_builder import build_main_agent_context
-from tests.reference_v1.main_loop import MainAgentLoop
-from app.agent.react_context import ReActContext, ContextBudgetExceeded, encode, execute_context_recall
-from tests.reference_v1.subagent_loop import SubagentLoop
 from app.agent.controller import AgentController
+from app.agent.react_context import (
+    ContextBudgetExceeded,
+    ReActContext,
+    encode,
+    execute_context_recall,
+)
 from app.core.config import get_settings
 from app.schemas.agent_decision_schema import AgentDecision
 from app.services.context_history_service import recall_history
 from app.services.llm_service import LLMService
-from tests.test_react_context import state, read_archive
+from tests.reference_v1.main_loop import MainAgentLoop
+from tests.reference_v1.subagent_loop import SubagentLoop
+from tests.test_react_context import read_archive, state
 from tests.test_subagent_react import ScriptedLLM, report, search
 
 
@@ -20,6 +25,7 @@ from tests.test_subagent_react import ScriptedLLM, report, search
 def store():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
     from app.database.models import Base
     from app.services.research_artifact_service import ResearchArtifactService
     from app.services.research_execution_service import _STORE
@@ -254,7 +260,12 @@ def test_memory_character_limit_and_legacy_count_migrate_safely(store, monkeypat
 
 
 def test_completed_report_with_blocked_outcome_is_not_reported_as_success():
-    from app.schemas.agent_task_schema import AgentTaskResult, AgentRole, AgentTaskStatus, AgentTaskOutcome
+    from app.schemas.agent_task_schema import (
+        AgentRole,
+        AgentTaskOutcome,
+        AgentTaskResult,
+        AgentTaskStatus,
+    )
     current = state()
     result = AgentTaskResult(task_id="d", role=AgentRole.SEARCH, operation="search_and_rank",
         status=AgentTaskStatus.COMPLETED, outcome=AgentTaskOutcome.BLOCKED, delegation_status="completed",

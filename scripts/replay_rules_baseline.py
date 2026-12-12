@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.tools.language_router import detect_paper_language, split_papers_by_language
+from app.tools.language_router import split_papers_by_language
 from app.tools.paper_matching import compile_scope
 from app.tools.rank_papers import evaluate_paper_hard_filters
 

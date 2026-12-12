@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from app.tools.parse_pdf import extract_references, split_paper_sections
-from app.tools.parse_pdf import build_section_spans
+from app.tools.parse_pdf import build_section_spans, extract_references, split_paper_sections
 
 
 def test_extract_references_from_english_section():
@@ -67,8 +66,8 @@ def test_split_sections_recognizes_chinese_headings():
 
 
 def test_ordered_sections_preserve_repeats_continuations_and_source_offsets():
-    from app.tools.chunk_pdf import chunk_pdf
     from app.schemas.paper_schema import PaperDetail
+    from app.tools.chunk_pdf import chunk_pdf
 
     pages = [{"page": 1, "text": "Title\nMethods\nFirst method.\nMethods\nSecond method."},
              {"page": 3, "text": "Continuing second method.\nResults\nFirst result.\nDiscussion\nA caveat."}]

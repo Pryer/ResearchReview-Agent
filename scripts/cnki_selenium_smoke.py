@@ -12,22 +12,8 @@ import io
 import re
 import sys
 import time
-from dataclasses import dataclass, asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
-
-# Force UTF-8 on stdout/stderr so Chinese titles print correctly on Windows
-# terminals whose default code page is GBK. Reconfigure in place when possible
-# (Python 3.7+); otherwise wrap the underlying buffer and reassign the stream.
-def _force_utf8(stream):
-    recon = getattr(stream, "reconfigure", None)
-    if callable(recon):
-        recon(encoding="utf-8")
-        return stream
-    return io.TextIOWrapper(stream.buffer, encoding="utf-8")
-
-
-sys.stdout = _force_utf8(sys.stdout)
-sys.stderr = _force_utf8(sys.stderr)
 
 from selenium import webdriver
 from selenium.common.exceptions import (
@@ -43,6 +29,22 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
+
+
+# Force UTF-8 on stdout/stderr so Chinese titles print correctly on Windows
+# terminals whose default code page is GBK. Reconfigure in place when possible
+# (Python 3.7+); otherwise wrap the underlying buffer and reassign the stream.
+def _force_utf8(stream):
+    recon = getattr(stream, "reconfigure", None)
+    if callable(recon):
+        recon(encoding="utf-8")
+        return stream
+    return io.TextIOWrapper(stream.buffer, encoding="utf-8")
+
+
+sys.stdout = _force_utf8(sys.stdout)
+sys.stderr = _force_utf8(sys.stderr)
+
 
 
 CNKI_HOME = "https://www.cnki.net/"

@@ -1,15 +1,16 @@
 """四角色共用任务运行器；独立Check及字段授权保持硬边界。"""
 import pytest
+
+from app.agent.controller import AgentController
+from app.agent.execution_budget import budget_scope
+from app.agent.policy.authorization import AuthorizationPolicy
+from app.agent.runtime.action_executor import ActionExecutor
 from app.agent.runtime.delegation_runner import DelegationRunner
 from app.agent.runtime.strategies import PlanAndActStrategy
-from app.agent.runtime.action_executor import ActionExecutor
-from app.agent.controller import AgentController
-from app.agent.policy.authorization import AuthorizationPolicy
 from app.database.delegation_repository import DelegationRepository
 from app.schemas.delegation_schema import DelegationRequest
-from app.services.durable_execution_service import durable_scope, active_runtime
-from app.agent.execution_budget import budget_scope
-from tests.test_v2_delegation_runtime import db, state
+from app.services.durable_execution_service import active_runtime, durable_scope
+from tests.test_v2_delegation_runtime import state
 
 
 def evidence():
@@ -55,22 +56,22 @@ def test_analysis_builds_authorized_claims_in_one_task(db, planned):
 
 
 def test_writer_submits_then_separate_check_task_validates(db):
-    from tests.test_main_quality_loop import prepared
-    from tests.test_check_agent import checked
-    current = prepared()
-    current['session_id'] = 'v2'
+    from tests.review_cases import review_case, verify_candidate
+    current = review_case('v2')
+    candidate_text = current.pop('review')
+    current['pending_result_validation'] = False
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         repo = DelegationRepository(active_runtime())
         writer = AuthorizationPolicy().issue(DelegationRequest(agent='writing', profile='draft_generation', goal='write'), current)
         repo.create(writer)
         def write(w, a):
-            w.update(review='Candidate text [p0]', pending_result_validation=True)
+            w.update(review=candidate_text, pending_result_validation=True)
         runner = DelegationRunner(ActionExecutor(AgentController()), strategy=lambda *a: pytest.fail('direct used model'))
         result = runner.run(writer.delegation_id, current, {'generate_deliverables': write})
         assert result.outcome == 'satisfied' and current['pending_result_validation']
         check = AuthorizationPolicy().issue(DelegationRequest(agent='check', profile='independent_check', goal='check'), current)
         repo.create(check)
-        result = runner.run(check.delegation_id, current, {'validate_result': lambda w, a: checked(w)})
+        result = runner.run(check.delegation_id, current, {'validate_result': lambda w, a: verify_candidate(w)})
         assert result.outcome == 'satisfied'
         assert current['check_report']['execution_status'] == 'completed' and not current['pending_result_validation']
 

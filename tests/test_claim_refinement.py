@@ -1,6 +1,6 @@
 """润色只修改已发送主张的表述，不改变身份、证据授权或数字。"""
-from copy import deepcopy
 import json
+from copy import deepcopy
 
 import pytest
 

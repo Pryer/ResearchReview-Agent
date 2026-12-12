@@ -9,9 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, Iterable, List
 
-_PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
-if _PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, _PROJECT_ROOT)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.tools.training_data import build_controlled_training_records
 

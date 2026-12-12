@@ -122,7 +122,8 @@ def confusion(rows):
         else:
             counts[('t' if row['expected_error'] == row['detected'] else 'f') +
                    ('p' if row['detected'] else 'n')] += 1
-    ratio = lambda a, b: a / b if b else None
+    def ratio(a, b):
+        return a / b if b else None
     return {**counts, 'error_detection_rate': ratio(counts['tp'], counts['tp'] + counts['fn']),
             'false_positive_rate': ratio(counts['fp'], counts['fp'] + counts['tn']),
             'coverage': ratio(len(rows) - counts['unverified'], len(rows))}
@@ -152,8 +153,8 @@ def check_cases(cases, llm=None, on_result=None):
 
 
 def revision_replay(fixture):
-    from app.agent.nodes.extraction import extract_card_node
     from app.agent.extraction_reuse import extraction_fingerprint
+    from app.agent.nodes.extraction import extract_card_node
     from app.core.config import get_settings
     cards = fixture['paper_cards']
     papers = [{k: c.get(k) for k in ('paper_id', 'title', 'authors', 'year', 'doi', 'source', 'url')} |
@@ -266,8 +267,8 @@ def main():
             check = stage('check_replay', lambda: check_cases(cases))
             revision = stage('revision_pairs', lambda: revision_replay(fixture))
         if args.mode == 'live':
-            from app.core.config import get_settings
             from app.agent.execution_budget import budget_scope
+            from app.core.config import get_settings
             from app.services.llm_service import LLMService
             cfg = get_settings()
             cfg.agent_main_token_budget = args.token_budget

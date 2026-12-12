@@ -12,9 +12,9 @@ from app.tools.paper_matching import compile_scope
 from app.tools.rank_papers import (
     deduplicate_and_rank,
     evaluate_document_type_filter,
+    evaluate_scope_filter,
     evaluate_screening_protocol_hard_filter,
     evaluate_search_branch_filter,
-    evaluate_scope_filter,
     llm_rerank_papers,
     normalize_title,
     passes_topic_filter,

@@ -1,15 +1,17 @@
 """真实SQLite并发记账：Session归属、预留确认、故障结算与线程退出。"""
-from concurrent.futures import ThreadPoolExecutor
-from types import SimpleNamespace as NS
-from functools import partial
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from types import SimpleNamespace as NS
+
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
-from app.database.models import Base, ResearchAttemptModel, ResearchRuntimeModel
-from app.services.durable_execution_service import durable_scope, active_runtime
+
 from app.agent.execution_budget import budget_scope, budgeted_create, submit_with_context
+from app.database.models import Base, ResearchAttemptModel, ResearchRuntimeModel
+from app.services.durable_execution_service import active_runtime, durable_scope
 
 
 @pytest.fixture

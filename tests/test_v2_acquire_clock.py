@@ -2,9 +2,11 @@
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from sqlalchemy import create_engine, event, func, update
 from sqlalchemy.orm import Session
+
 from app.database.models import Base, ResearchRuntimeModel
 from app.services.durable_runtime import ResearchRuntimeRepository
 

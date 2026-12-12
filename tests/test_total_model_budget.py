@@ -4,7 +4,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.agent.execution_budget import AgentBudgetExceeded, budget_scope, budgeted_create, record_retrieval_request, submit_with_context
+from app.agent.execution_budget import (
+    AgentBudgetExceeded,
+    budget_scope,
+    budgeted_create,
+    record_retrieval_request,
+    submit_with_context,
+)
 from app.core.config import get_settings
 
 
@@ -18,7 +24,8 @@ def client():
 
 def test_combined_llm_embedding_and_reranker_requests_share_one_hard_cap(monkeypatch):
     monkeypatch.setattr(get_settings(), "agent_model_request_limit", 3)
-    state={};api,calls=client()
+    state={}
+    api,calls=client()
     with budget_scope(state):
         record_retrieval_request("embedding")
         budgeted_create(api,messages=[],max_tokens=1)
@@ -43,8 +50,10 @@ def test_parallel_retrieval_cannot_oversubscribe_total_request_cap(monkeypatch):
         futures=[submit_with_context(pool,reserve) for _ in range(20)]
         outcomes=[]
         for f in futures:
-            try:outcomes.append(f.result())
-            except AgentBudgetExceeded:outcomes.append(False)
+            try:
+                outcomes.append(f.result())
+            except AgentBudgetExceeded:
+                outcomes.append(False)
     ledger=state['agent_execution_budget']
     assert sum(outcomes)==3
     assert ledger['llm_requests']+ledger['retrieval_model_requests']==5

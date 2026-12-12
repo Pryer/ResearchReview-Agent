@@ -5,7 +5,7 @@ from collections import Counter
 
 from sqlalchemy import inspect, select
 
-from app.database.models import ResearchRuntimeModel, ResearchDelegationModel, ResearchTaskModel
+from app.database.models import ResearchDelegationModel, ResearchRuntimeModel, ResearchTaskModel
 
 
 def audit(engine):

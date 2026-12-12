@@ -36,8 +36,8 @@ def main():
     else:
         if not args.pdf or not args.paper_id:
             parser.error("register-source requires --pdf and --paper-id")
-        from app.tools.parse_pdf import parse_pdf
         from app.services.document_ingestion import source_fingerprint
+        from app.tools.parse_pdf import parse_pdf
         parsed = parse_pdf(args.pdf, paper_id=args.paper_id)
         revision = store.register_source(settings.card_vector_tenant, args.paper_id, source_fingerprint(parsed),
                                          expected_revision=args.expected_revision)

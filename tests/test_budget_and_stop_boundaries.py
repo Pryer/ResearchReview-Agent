@@ -2,8 +2,10 @@
 
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
+
 import pytest
-from app.agent.execution_budget import budget_scope, budgeted_create, AgentBudgetExceeded
+
+from app.agent.execution_budget import AgentBudgetExceeded, budget_scope, budgeted_create
 from app.agent.graph import _build_output
 
 

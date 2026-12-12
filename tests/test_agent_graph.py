@@ -1,14 +1,12 @@
 """Agent 工作流串联测试。"""
 
 from __future__ import annotations
-from tests.agent_decision_fakes import completed_verifier, accept_check_kwargs
 
 import json
 
 import pytest
 
 from app.agent.graph import run_research_agent
-from app.agent.retrieval_loop import diagnose_search_drift
 from app.agent.nodes import (
     citation_check_node,
     extract_card_node,
@@ -18,6 +16,8 @@ from app.agent.nodes import (
     refine_search_node,
     search_node,
 )
+from app.agent.retrieval_loop import diagnose_search_drift
+from tests.agent_decision_fakes import EntailmentModel
 
 
 def _paper(**kwargs) -> dict:
@@ -258,8 +258,8 @@ def test_plan_reuses_matching_session_preflight_without_reparsing(monkeypatch):
 
 
 def test_plan_reparses_semantics_after_working_query_changes(monkeypatch):
-    from app.agent.topic_disambiguation import analyze_topic_ambiguity
     from app.agent.research_semantic_parser import parse_research_semantics
+    from app.agent.topic_disambiguation import analyze_topic_ambiguity
 
     original = "Find papers about object detection"
     working = original + " focused on causal evaluation"
@@ -521,7 +521,7 @@ def test_fetch_detail_replays_scope_filter_when_protocol_exists(monkeypatch):
     assert state["retrieval_requirement_met"] is False
 
 
-def test_standalone_search_returns_paper_list(monkeypatch):
+def test_standalone_search_returns_paper_list(legacy_pipeline, monkeypatch):
     """独立找论文与 graph 的 search_papers 早退分支对齐：检索排序后直接返回。"""
     search_called = False
 
@@ -547,7 +547,7 @@ def test_standalone_search_returns_paper_list(monkeypatch):
 
 
 @pytest.mark.parametrize("has_results", [True, False])
-def test_standalone_search_final_answer_failure_is_public_safe(monkeypatch, has_results):
+def test_standalone_search_final_answer_failure_is_public_safe(legacy_pipeline, monkeypatch, has_results):
     internal_error = "INTERNAL_FINAL_ANSWER_ERROR"
 
     def fail_assembly(_state):
@@ -569,7 +569,7 @@ def test_standalone_search_final_answer_failure_is_public_safe(monkeypatch, has_
     assert internal_error not in str(result)
 
 
-def test_search_refines_keywords_after_low_recall(monkeypatch):
+def test_search_refines_keywords_after_low_recall(legacy_pipeline, monkeypatch):
     """检索不足时，应把反馈交给 LLM 修正关键词并再次搜索。"""
 
     class FakeReActLLM:
@@ -708,7 +708,7 @@ def test_refine_search_adds_conservative_queries_without_llm():
     assert set(state["focus_coverage"]["missing_focuses"]) == {"S-T分析法", "滞后序列分析法"}
 
 
-def test_review_flow_does_not_count_unverified_pdf_url_as_download_failure(monkeypatch):
+def test_review_flow_does_not_count_unverified_pdf_url_as_download_failure(legacy_pipeline, monkeypatch):
     """综述默认尝试下载开放全文；单篇失败时继续使用摘要证据。"""
     calls: list[str] = []
 
@@ -789,7 +789,7 @@ def test_download_pdf_node_reports_cnki_as_policy_skip():
     assert output["unavailable"] == 0
 
 
-def test_review_returns_shortfall_message_when_no_cards_survive(monkeypatch):
+def test_review_returns_shortfall_message_when_no_cards_survive(legacy_pipeline, monkeypatch):
     monkeypatch.setattr(
         "app.tools.search_papers.search_papers",
         lambda **kwargs: [_paper()],
@@ -859,7 +859,7 @@ def test_fetch_detail_node_propagates_cancellation():
     assert all(step.get("step_name") != "fetch_detail" for step in state["steps"])
 
 
-def test_review_generates_with_available_papers_when_below_requested_count(monkeypatch):
+def test_review_generates_with_available_papers_when_below_requested_count(legacy_pipeline, monkeypatch):
     monkeypatch.setattr(
         "app.tools.search_papers.search_papers",
         lambda **kwargs: [_paper()],
@@ -1454,7 +1454,7 @@ def test_search_node_reports_raw_and_unique_candidate_counts(monkeypatch):
     assert state["last_search_new_results"] == 3
 
 
-def test_agent_stops_when_all_search_sources_return_empty(monkeypatch):
+def test_agent_stops_when_all_search_sources_return_empty(legacy_pipeline, monkeypatch):
     class FakePlanningLLM:
         native_tools_enabled = True
 
@@ -1624,8 +1624,8 @@ def test_citation_gap_repair_snapshot_restores_polluted_state():
     引用表、正文、写作计划一起回到修复前状态，且增量检索残留被清除。
     """
     from app.agent.graph import (
-        _snapshot_generation_products,
         _restore_pre_repair_snapshot,
+        _snapshot_generation_products,
     )
 
     pre = {
@@ -1667,7 +1667,7 @@ def test_reset_generation_products_clears_stale_plans_and_authorization():
     陈旧的写作计划/授权残留进入新一轮写作会造成章节错位或越权引用
     判定失真；非产物键（如 topic）不得被误删。
     """
-    from app.agent.graph import _reset_generation_products, _GENERATION_PRODUCT_KEYS
+    from app.agent.graph import _GENERATION_PRODUCT_KEYS, _reset_generation_products
 
     state = {key: "stale" for key in _GENERATION_PRODUCT_KEYS}
     state["topic"] = "课堂行为分析"
@@ -1682,7 +1682,7 @@ def test_reset_generation_products_clears_stale_plans_and_authorization():
     assert state["paper_cards"] == [{"paper_id": "p1"}]
 
 
-def test_regeneration_clears_stale_readiness_and_section_diagnostics_before_write(monkeypatch):
+def test_regeneration_clears_stale_readiness_and_section_diagnostics_before_write(legacy_pipeline, monkeypatch):
     """恢复轮必须先丢弃上一轮就绪/章节诊断，才能重新进入 Writer。"""
     from app.agent.graph import regenerate_research_agent
 
@@ -1694,7 +1694,6 @@ def test_regeneration_clears_stale_readiness_and_section_diagnostics_before_writ
     monkeypatch.setattr("app.agent.graph.claim_plan_node", lambda state, **kw: state.update(
         claim_plans=[{"route_id": "r1", "claims": []}],
     ))
-    monkeypatch.setattr("app.agent.graph._run_claim_evidence_gate", lambda state: None)
 
     def fake_generate(state, should_cancel=None, llm=None):
         observed["stale_readiness"] = state.get("generation_readiness")
@@ -1702,11 +1701,6 @@ def test_regeneration_clears_stale_readiness_and_section_diagnostics_before_writ
         state["review"] = "## 研究现状\n\n重新生成的正文。"
 
     monkeypatch.setattr("app.agent.graph._generate_deliverables_or_block", fake_generate)
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(lambda *args, **kwargs: None))
-    monkeypatch.setattr(
-        "app.agent.graph.final_answer_node",
-        accept_check_kwargs(lambda state: state.update({"answer": state.get("review", "")})),
-    )
 
     state = {
         "intent": "generate_review",
@@ -1737,7 +1731,7 @@ def test_regeneration_clears_stale_readiness_and_section_diagnostics_before_writ
     assert result["research_state"]["max_papers_explicit"] is True
 
 
-def test_regeneration_refreshes_existing_evidence_without_expanding_candidate_pool(monkeypatch):
+def test_regeneration_refreshes_existing_evidence_without_expanding_candidate_pool(legacy_pipeline, monkeypatch):
     """元数据恢复只重取当前论文，再重建写作；不会把原始候选池重新引入。"""
     from app.agent.graph import regenerate_research_agent
 
@@ -1749,7 +1743,6 @@ def test_regeneration_refreshes_existing_evidence_without_expanding_candidate_po
     monkeypatch.setattr("app.agent.graph.claim_plan_node", lambda state, **kw: state.update(
         claim_plans=[{"route_id": "r1", "claims": []}],
     ))
-    monkeypatch.setattr("app.agent.graph._run_claim_evidence_gate", lambda state: None)
 
     def fake_fetch(state, should_cancel=None, **kwargs):
         observed["fetch_ids"] = [item["paper_id"] for item in state["candidate_papers"]]
@@ -1762,11 +1755,6 @@ def test_regeneration_refreshes_existing_evidence_without_expanding_candidate_po
     monkeypatch.setattr(
         "app.agent.graph._generate_deliverables_or_block",
         lambda state, should_cancel=None, llm=None: state.update({"review": "## 研究背景\n\n刷新后的正文。"}),
-    )
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(lambda *args, **kwargs: None))
-    monkeypatch.setattr(
-        "app.agent.graph.final_answer_node",
-        accept_check_kwargs(lambda state: state.update({"answer": state.get("review", "")})),
     )
     state = {
         "intent": "generate_review",
@@ -1790,7 +1778,7 @@ def test_regeneration_refreshes_existing_evidence_without_expanding_candidate_po
     assert "refresh_existing_evidence" not in result["research_state"]
 
 
-def test_full_regeneration_cannot_release_old_draft_after_evidence_change(monkeypatch):
+def test_full_regeneration_cannot_release_old_draft_after_evidence_change(legacy_pipeline, monkeypatch):
     """全文重建尚未完成时，旧证据版本的正文和授权不得继续发布。"""
     from app.agent.graph import regenerate_research_agent
 
@@ -1815,24 +1803,16 @@ def test_full_regeneration_cannot_release_old_draft_after_evidence_change(monkey
     assert result["research_state"]["agent_orchestration_mode"] == "autonomous"
 
 
-def test_selected_best_effort_generation_cannot_be_skipped_by_main_agent(monkeypatch):
+def test_selected_best_effort_generation_cannot_be_skipped_by_main_agent(legacy_pipeline, monkeypatch):
     from app.agent.graph import regenerate_research_agent
 
     monkeypatch.setattr("app.agent.graph._get_llm", lambda: WorkflowLLM("validate_result", "request_finish"))
     monkeypatch.setattr("app.agent.graph.claim_plan_node", lambda current, **kw: current.update(
         claim_plans=[{"route_id": "r1", "claims": []}],
     ))
-    monkeypatch.setattr("app.agent.graph._run_claim_evidence_gate", lambda current: None)
-    monkeypatch.setattr("app.agent.graph.global_evidence_gate_node", lambda current: None)
     monkeypatch.setattr("app.agent.graph._generate_deliverables_or_block", lambda current, **kw: current.update(
-        review="有限证据的草稿。",
+        review="有限证据的草稿。", writing_plans=[{"sections": []}],
     ))
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(lambda current, **kw: current.update(
-        quality_gate={"passed": False, "partial_success": True, "draft_released": True},
-    )))
-    monkeypatch.setattr("app.agent.graph.final_answer_node", accept_check_kwargs(lambda current: current.update(
-        answer=current.get("review", ""),
-    )))
     state = {
         "intent": "generate_review", "topic": "测试主题", "core_deliverables": [],
         "paper_details": [_paper(paper_id="p1")],
@@ -1845,14 +1825,17 @@ def test_selected_best_effort_generation_cannot_be_skipped_by_main_agent(monkeyp
     result = regenerate_research_agent(state)
 
     assert result["status"] == "partial"
-    assert result["body"] == "有限证据的草稿。"
+    assert result["research_state"]["review"] == "有限证据的草稿。"
+    assert result["body"] == result["answer"]
+    assert "质量门禁提示" in result["body"]
+    assert result["body"].endswith("有限证据的草稿。")
     assert [item["action"] for item in result["research_state"]["main_agent_decisions"]] == [
         "plan_claims", "generate_deliverables", "validate_result", "request_finish",
     ]
     assert result["quality_gate"]["passed"] is False
 
 
-def test_selected_taxonomy_repair_runs_clustering_before_claims_and_writing(monkeypatch):
+def test_selected_taxonomy_repair_runs_clustering_before_claims_and_writing(legacy_pipeline, monkeypatch):
     from app.agent.graph import regenerate_research_agent
 
     calls = []
@@ -1871,19 +1854,12 @@ def test_selected_taxonomy_repair_runs_clustering_before_claims_and_writing(monk
 
     def write(current, **kwargs):
         calls.append("write")
+        current["writing_plans"] = [{"sections": []}]
         current["review"] = "重新分类后的正文，已有研究基于当前任务主题组织相关文献，围绕研究问题与方法展开分析，并将不同证据的适用范围保留在各自论述中。"
 
     monkeypatch.setattr("app.agent.graph.cluster_node", cluster)
     monkeypatch.setattr("app.agent.graph.claim_plan_node", claims)
-    monkeypatch.setattr("app.agent.graph._run_claim_evidence_gate", lambda current: None)
-    monkeypatch.setattr("app.agent.graph.global_evidence_gate_node", lambda current: None)
     monkeypatch.setattr("app.agent.graph._generate_deliverables_or_block", write)
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(lambda current, **kw: current.update(
-        quality_gate={"passed": True, "draft_released": True},
-    )))
-    monkeypatch.setattr("app.agent.graph.final_answer_node", accept_check_kwargs(lambda current: current.update(
-        answer=current.get("review", ""),
-    )))
     state = {
         "intent": "generate_review", "topic": "测试主题", "core_deliverables": [],
         "paper_details": [_paper(paper_id="p1")],
@@ -1905,38 +1881,38 @@ def test_selected_taxonomy_repair_runs_clustering_before_claims_and_writing(monk
 
 
 @pytest.mark.parametrize("has_previous_report", [False, True])
-def test_verification_only_recovery_preserves_draft_and_skips_writer(monkeypatch, has_previous_report):
+def test_verification_only_recovery_preserves_draft_and_skips_writer(legacy_pipeline, observe_calls, monkeypatch, has_previous_report):
     from app.agent.graph import regenerate_research_agent
+    from tests.test_draft_delivery_policy import draft_state
 
+    class VerificationModel(WorkflowLLM):
+        def complete(self, prompt, **kwargs):
+            return EntailmentModel(None).complete(prompt, **kwargs)
+
+    material = draft_state()
     calls = []
-    monkeypatch.setattr("app.agent.graph._get_llm", lambda: WorkflowLLM("request_finish"))
+    monkeypatch.setattr("app.agent.graph._get_llm", lambda: VerificationModel("request_finish"))
 
     def unexpected_generate(*args, **kwargs):
         raise AssertionError("verification-only recovery must not regenerate text")
 
     received_kwargs = []
 
-    def fake_verify(state, **kwargs):
-        calls.append("verify")
-        received_kwargs.append(kwargs)
-        state["claim_verification"] = {"unsupported": 0, "unverified": 0}
-        state["generation_quality"] = {"passed": True, "support_rate": 1.0}
-
-    def fake_final(state):
-        calls.append("final")
-        state["quality_gate"] = {"passed": True, "draft_released": True}
-        state["answer"] = state["review"]
+    from app.agent import graph
+    observe_calls(graph._verify_generated_draft, lambda args: (
+        calls.append("verify"), received_kwargs.append(args)
+    ))
+    observe_calls(graph.final_answer_node, lambda args: calls.append("final"))
 
     monkeypatch.setattr(
         "app.agent.graph._generate_deliverables_or_block", unexpected_generate
     )
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(fake_verify))
-    monkeypatch.setattr("app.agent.graph.final_answer_node", accept_check_kwargs(fake_final))
     state = {
         "review": "## 研究现状\n\n保留的当前正文[p1]。",
         "body": "## 研究现状\n\n保留的当前正文[p1]。",
         "writing_plans": [{"sections": [{"id": "theme_a", "title": "研究现状"}]}],
-        "paper_cards": [_paper(paper_id="p1")],
+        "paper_cards": material["paper_cards"],
+        "paper_details": material["paper_details"],
         "verification_only_recovery": True,
         "agent_mandatory_actions": [{"action": "targeted_search"}],
         "target_claim_ids": ["c001"],
@@ -1951,7 +1927,9 @@ def test_verification_only_recovery_preserves_draft_and_skips_writer(monkeypatch
     result = regenerate_research_agent(state)
 
     assert calls == ["verify", "final"]
-    assert result["answer"] == state["review"]
+    assert result["body"] == state["review"]
+    assert result["references"]
+    assert result["answer"] == state["review"] + "\n\n\n## 参考文献\n\n[1] " + result["references"][0]
     assert result["research_state"].get("verification_only_recovery") is None
     assert not result["research_state"].get("agent_mandatory_actions")
     if has_previous_report:
@@ -1959,7 +1937,7 @@ def test_verification_only_recovery_preserves_draft_and_skips_writer(monkeypatch
         assert received_kwargs[0]["verify_claims_kwargs"]["target_sentence_indices"] == [1]
         assert received_kwargs[0]["verify_claims_kwargs"]["verification_scope"]["mode"] == "local"
     else:
-        assert "verify_claims_kwargs" not in received_kwargs[0]
+        assert received_kwargs[0]["verify_claims_kwargs"] is None
 
 
 def test_local_rewrite_targets_derive_from_repairs_ccc_and_section_diagnostics():
@@ -1994,30 +1972,26 @@ def test_local_rewrite_targets_derive_from_repairs_ccc_and_section_diagnostics()
     assert plan["target_claim_ids"] == ["c002"]
 
 
-def test_conservative_regeneration_reuses_routes_and_claim_plan(monkeypatch):
+def test_conservative_regeneration_reuses_routes_and_claim_plan(legacy_pipeline, monkeypatch, observe_calls):
     """纯文本/引用门禁失败时不得重新跑路线验证和 Claim Plan。"""
     from app.agent.graph import regenerate_research_agent
     monkeypatch.setattr("app.agent.graph._get_llm", lambda: WorkflowLLM(
         "generate_deliverables",
         ("report_blocked", {"reason": "测试证据仍不足"}),
     ))
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(lambda *args, **kwargs: None))
 
     def unexpected(*args, **kwargs):
         raise AssertionError("same-evidence local rewrite must reuse this stage")
 
     monkeypatch.setattr("app.agent.graph.validate_routes_node", unexpected)
     monkeypatch.setattr("app.agent.graph.claim_plan_node", unexpected)
-    monkeypatch.setattr("app.agent.graph.global_evidence_gate_node", unexpected)
+    from app.agent.graph import global_evidence_gate_node
+    observe_calls(global_evidence_gate_node, unexpected)
 
     def fake_generate(state, should_cancel=None, llm=None):
         state["review"] = "## 研究现状\n\n保守重写后的正文。"
 
     monkeypatch.setattr("app.agent.graph._generate_deliverables_or_block", fake_generate)
-    monkeypatch.setattr(
-        "app.agent.graph.final_answer_node",
-        accept_check_kwargs(lambda state: state.update({"answer": state.get("review", "")})),
-    )
     state = {
         "intent": "generate_review",
         "topic": "课堂行为分析",
@@ -2049,7 +2023,7 @@ def test_conservative_regeneration_reuses_routes_and_claim_plan(monkeypatch):
 
 
 @pytest.mark.parametrize("change_authorization", [False, True])
-def test_local_regeneration_only_reuses_verification_for_unchanged_authorization(
+def test_local_regeneration_only_reuses_verification_for_unchanged_authorization(legacy_pipeline, observe_calls,
     monkeypatch, change_authorization,
 ):
     from app.agent.graph import regenerate_research_agent
@@ -2061,21 +2035,14 @@ def test_local_regeneration_only_reuses_verification_for_unchanged_authorization
     monkeypatch.setattr("app.agent.graph.claim_plan_node", lambda current, **kw: current.update(
         claim_plans=[{"route_id": "r1", "claims": [{"claim_id": "new"}]}],
     ))
-    monkeypatch.setattr("app.agent.graph._run_claim_evidence_gate", lambda current: None)
-    monkeypatch.setattr("app.agent.graph.global_evidence_gate_node", lambda current: None)
     monkeypatch.setattr("app.agent.graph._generate_deliverables_or_block", lambda current, **kw: current.update(
         review="新正文。",
     ))
     verification_kwargs = []
 
-    def verify(current, **kwargs):
-        verification_kwargs.append(kwargs)
-        current["quality_gate"] = {"passed": True, "draft_released": True}
+    from app.agent import graph
+    observe_calls(graph._verify_generated_draft, verification_kwargs.append)
 
-    monkeypatch.setattr("app.agent.graph._verify_generated_draft", completed_verifier(verify))
-    monkeypatch.setattr("app.agent.graph.final_answer_node", accept_check_kwargs(lambda current: current.update(
-        answer=current.get("review", ""),
-    )))
     state = {
         "intent": "generate_review", "topic": "测试主题", "core_deliverables": [],
         "paper_details": [_paper(paper_id="p1")],
@@ -2093,7 +2060,7 @@ def test_local_regeneration_only_reuses_verification_for_unchanged_authorization
     assert result["status"] == "success"
     assert len(verification_kwargs) == 1
     if change_authorization:
-        assert "verify_claims_kwargs" not in verification_kwargs[0]
+        assert verification_kwargs[0]["verify_claims_kwargs"] is None
     else:
         assert verification_kwargs[0]["verify_claims_kwargs"]["verification_scope"]["mode"] == "local"
 
@@ -2116,25 +2083,18 @@ def test_legacy_section_failure_without_ccc_rebuilds_claim_authorization():
     assert plan["reuse_claim_plans"] is False
 
 
-def _record_post_writing_chain(monkeypatch) -> list[str]:
-    """把写作后验证链的四个阶段替换为顺序记录器。"""
-    calls: list[str] = []
-    monkeypatch.setattr(
-        "app.agent.graph._claim_alignment_check",
-        lambda state: calls.append("claim_alignment"),
-    )
-    monkeypatch.setattr(
-        "app.agent.graph.verify_claims_node",
-        accept_check_kwargs(lambda state, llm=None, **kwargs: calls.append("verify_claims")),
-    )
-    monkeypatch.setattr(
-        "app.agent.graph.citation_check_node",
-        accept_check_kwargs(lambda state, llm=None: calls.append("citation_check")),
-    )
-    monkeypatch.setattr(
-        "app.agent.graph._check_claim_citation_consistency",
-        lambda state: calls.append("citation_authorization"),
-    )
+def _record_post_writing_chain(observe_calls, monkeypatch) -> list[str]:
+    from app.agent import graph
+
+    monkeypatch.setattr(graph, "_get_llm", lambda: EntailmentModel(None))
+    calls = []
+    for function, stage in (
+        (graph._claim_alignment_check, "claim_alignment"),
+        (graph.verify_claims_node, "verify_claims"),
+        (graph.citation_check_node, "citation_check"),
+        (graph._check_claim_citation_consistency, "citation_authorization"),
+    ):
+        observe_calls(function, lambda args, stage=stage: calls.append(stage))
     return calls
 
 
@@ -2147,11 +2107,11 @@ def _draft_state() -> dict:
     }
 
 
-def test_post_writing_chain_runs_every_stage_in_fixed_order(monkeypatch):
+def test_post_writing_chain_runs_every_stage_in_fixed_order(observe_calls, monkeypatch):
     """共享验证链固定顺序，且四个阶段一个都不能漏。"""
     from app.agent.graph import _verify_generated_draft
 
-    calls = _record_post_writing_chain(monkeypatch)
+    calls = _record_post_writing_chain(observe_calls, monkeypatch)
     stages: list[str] = []
 
     _verify_generated_draft(_draft_state(), checkpoint=stages.append)
@@ -2163,29 +2123,25 @@ def test_post_writing_chain_runs_every_stage_in_fixed_order(monkeypatch):
     assert stages == ["claim_alignment", "verify_claims", "citation_check"]
 
 
-def test_post_writing_chain_can_defer_citation_authorization(monkeypatch):
+def test_post_writing_chain_can_defer_citation_authorization(observe_calls, monkeypatch):
     """run 主链把授权一致性推迟到引用缺口修复之后再判定。"""
     from app.agent.graph import _verify_generated_draft
 
-    calls = _record_post_writing_chain(monkeypatch)
+    calls = _record_post_writing_chain(observe_calls, monkeypatch)
 
     _verify_generated_draft(_draft_state(), check_citation_authorization=False)
 
     assert calls == ["claim_alignment", "verify_claims", "citation_check"]
 
 
-def test_post_writing_chain_forwards_local_verification_targets(monkeypatch):
+def test_post_writing_chain_forwards_local_verification_targets(observe_calls, monkeypatch):
     """局部重写的目标句必须原样传给逐句验证节点。"""
+    from app.agent import graph
     from app.agent.graph import _verify_generated_draft
 
-    received: dict = {}
-    monkeypatch.setattr("app.agent.graph._claim_alignment_check", lambda state: None)
-    monkeypatch.setattr("app.agent.graph.citation_check_node", accept_check_kwargs(lambda state, llm=None: None))
-    monkeypatch.setattr("app.agent.graph._check_claim_citation_consistency", lambda state: None)
-    monkeypatch.setattr(
-        "app.agent.graph.verify_claims_node",
-        accept_check_kwargs(lambda state, llm=None, **kwargs: received.update(kwargs)),
-    )
+    received = {}
+    monkeypatch.setattr(graph, "_get_llm", lambda: EntailmentModel(None))
+    observe_calls(graph.verify_claims_node, received.update)
 
     _verify_generated_draft(
         _draft_state(),
@@ -2201,11 +2157,11 @@ def test_post_writing_chain_forwards_local_verification_targets(monkeypatch):
     assert received["verification_scope"]["mode"] == "local"
 
 
-def test_post_writing_chain_skips_stages_without_their_inputs(monkeypatch):
+def test_post_writing_chain_skips_stages_without_their_inputs(observe_calls, monkeypatch):
     """缺少写作计划或正文时只跳过对应阶段，不改变其余阶段。"""
     from app.agent.graph import _verify_generated_draft
 
-    calls = _record_post_writing_chain(monkeypatch)
+    calls = _record_post_writing_chain(observe_calls, monkeypatch)
 
     _verify_generated_draft({"claim_plans": [{"route_id": "r1"}], "review": "正文。"})
 

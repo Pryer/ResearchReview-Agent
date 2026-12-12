@@ -10,8 +10,8 @@ from __future__ import annotations
 from copy import deepcopy
 
 from app.agent.claim_plan import enforce_claim_evidence_gate
-from app.agent.recovery.evidence_recovery import decide_recovery
 from app.agent.provisional_routes import validate_routes_against_evidence
+from app.agent.recovery.evidence_recovery import decide_recovery
 from app.agent.route_validator import guard_anchor_expansions
 from app.schemas.recovery_schema import (
     EvidenceGapReport,
@@ -254,7 +254,7 @@ def test_rr09_route_below_derived_target_enters_gap_report():
         "searched_keywords": ["few-shot video recognition"],
     }
 
-    gaps = _deterministic_route_gaps(state)
+    gaps = _deterministic_route_gaps(state, min_novelty=0.35)
 
     assert len(gaps) == 1
     gap = gaps[0]
@@ -289,7 +289,7 @@ def test_rr10_split_sub_route_gap_is_not_missed():
         "searched_keywords": [],
     }
 
-    gaps = _deterministic_route_gaps(state)
+    gaps = _deterministic_route_gaps(state, min_novelty=0.35)
 
     assert [gap.route_id for gap in gaps] == ["RR10_S1"]
     assert gaps[0].core_evidence_deficit > 0

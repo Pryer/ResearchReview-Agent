@@ -3,12 +3,10 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
-
-import pytest
+from unittest.mock import patch
 
 from app.schemas.paper_schema import PaperMetadata, SourceDiagnostic
-from app.tools.search_papers import search_papers, _RELEVANCE_RATIO, _RECENCY_RATIO
+from app.tools.search_papers import _RECENCY_RATIO, _RELEVANCE_RATIO, search_papers
 
 
 def _make_paper(title: str, arxiv_id: str | None = None, doi: str | None = None, source: str = "arxiv") -> PaperMetadata:
@@ -86,7 +84,6 @@ class TestDualChannelRetrieval:
         )
         arxiv_mock = mocks[3]  # 最后一个 patch 是 _search_arxiv
         assert arxiv_mock.call_count == 2
-        sort_by_args = [call.kwargs.get("sort_by") or call.args[4] for call in arxiv_mock.call_args_list]
         # 不用检查 kwargs，直接检查位置参数
         calls_sort = []
         for call in arxiv_mock.call_args_list:
@@ -104,7 +101,7 @@ class TestDualChannelRetrieval:
     @patch("app.tools.search_papers._search_crossref", side_effect=_mock_empty)
     def test_single_channel_fallback(self, *mocks):
         """关闭双通道时，应只发一次 relevance 请求。"""
-        papers = search_papers(
+        search_papers(
             query="test",
             start_year=2022,
             end_year=2026,

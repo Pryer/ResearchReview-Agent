@@ -2,10 +2,10 @@
 """测试跨语言相关性打分功能。"""
 
 import pytest
+
 from app.tools.rank_papers import (
     _extract_topic_synonyms,
     compute_relevance_score,
-    compute_protocol_relevance_score,
     rank_papers,
 )
 

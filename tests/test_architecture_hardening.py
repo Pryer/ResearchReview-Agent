@@ -205,7 +205,7 @@ def test_library_import_rejects_path_outside_configured_inbox(tmp_path, monkeypa
     outside.write_bytes(b"%PDF-1.4\n")
     monkeypatch.setattr(get_settings(), "library_import_dir", str(inbox))
 
-    assert LibraryService(None).import_pdf(str(outside)) is None
+    assert LibraryService(None).import_pdf(str(outside), llm=None) is None
 
 
 def test_session_id_columns_fit_schema_allowed_length():
@@ -218,3 +218,57 @@ def test_session_id_columns_fit_schema_allowed_length():
             f"{model.__tablename__}.session_id 列宽 {column.type.length} < 128，"
             "长会话 ID 入库会截断报错"
         )
+
+
+def test_library_import_round_trips_pdf_evidence_and_preserves_existing_card(db, tmp_path, monkeypatch):
+    import json
+
+    import fitz
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api import routes_library
+    from app.database.db import get_db
+    from app.database.repositories import PaperCardRepository
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "library_import_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "card_vector_backend", "numpy")
+    method = "We propose a retrieval method using a dual encoder."
+    result = "Results show an accuracy of 91% on the test data."
+    pdf = tmp_path / "library-test.pdf"
+    with fitz.open() as document:
+        for section, text in [("Methods", method), ("Results", result)]:
+            page = document.new_page()
+            page.insert_text((72, 72), section + "\n" + text)
+        document.save(pdf)
+
+    class Extractor:
+        available = True
+
+        def complete(self, prompt, **kwargs):
+            if not self.available:
+                raise TimeoutError("offline provider unavailable")
+            return json.dumps({"method": [method] if method in prompt else [],
+                               "results": [result] if result in prompt else []})
+
+    api = FastAPI()
+    api.include_router(routes_library.router)
+    api.dependency_overrides[get_db] = lambda: db
+    extractor = Extractor()
+    api.dependency_overrides[routes_library.library_extractor] = lambda: extractor
+    params = {"file_path": pdf.name}
+    with TestClient(api) as client:
+        response = client.post("/import_pdf", params=params)
+        assert response.status_code == 200, response.text
+        payload = response.json()["data"]
+        assert payload["method"] == method
+        assert payload["results"] == result
+        extractor.available = False
+        monkeypatch.setattr(settings, "retrieval_cache_dir", str(tmp_path / "second-import"))
+        assert client.post("/import_pdf", params=params).status_code == 400
+    db.expire_all()
+    card = PaperCardRepository(db).get_by_paper_id(pdf.stem)
+    assert card.model_dump(mode="json") == payload
+    assert card.field_claims["results"][0].explicitly_reported
+    assert any(span.page == 2 and span.text == result for span in card.evidence_spans)

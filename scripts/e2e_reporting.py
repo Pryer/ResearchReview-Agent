@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import csv
-from hashlib import sha256
 import json
-from pathlib import Path
+import platform
 import re
 import subprocess
-import platform
 import sys
+from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
-
+from pathlib import Path
 
 REPORT_VERSION = "real-e2e-audit.v1"
 MANUAL_VERDICTS = {"supported", "partially_supported", "unsupported", "contradicted", "uncertain", "not_reviewed"}
@@ -105,7 +104,8 @@ def _matches(target, paper):
                 if target.get(k) and paper.get(k)]
     if compared:
         return "strong_id" if all(a == b for a, b in compared) else None
-    title = lambda value: re.sub(r"[^\w]+", " ", str(value or "").lower()).strip()
+    def title(value):
+        return re.sub(r"[^\w]+", " ", str(value or "").lower()).strip()
     if target.get("title") and title(target["title"]) == title(paper.get("title")):
         if target.get("year") is not None and target["year"] == paper.get("year"):
             return "title_year"
@@ -190,8 +190,8 @@ def claim_rows(state, result):
         all_evidence_ids = {s.get("evidence_id") for c in cards.values() for s in c.get("evidence_spans") or []}
         citation_map = {str(number): pid for pid, number in (result.get("citation_map") or {}).items()}
         if not report.get("claims"):
-            from app.tools.verify_claims import split_review_sentences
             from app.core.citation_syntax import extract_citation_ids
+            from app.tools.verify_claims import split_review_sentences
             body = next((str(result[key]) for key in ("body", "review", "related_work", "introduction") if result.get(key)), "")
             report = {"claims": [{"claim_id": f"published_{i}", "sentence": text,
                 "factual": True, "citations": extract_citation_ids(text), "evidence_ids": [],
@@ -382,8 +382,9 @@ def refresh_summary(output):
         (rows, frozen["claims"], {"evidence_support", "final_judgement", "reviewer", "reviewed_at", "notes"}),
         (constraints, frozen["constraints"], {"judgement", "reviewer", "reviewed_at", "evidence"}),
     ):
-        strip = lambda values: sorted(json.dumps({k: v for k, v in row.items() if k not in editable},
-                                                  ensure_ascii=False, sort_keys=True) for row in values)
+        def strip(values):
+            return sorted(json.dumps({k: v for k, v in row.items() if k not in editable},
+                                                          ensure_ascii=False, sort_keys=True) for row in values)
         if strip(actual) != strip(original):
             raise ValueError("review rows or automatic fields changed; annotations must preserve frozen samples")
     paper = json.loads((output / "paper_retrieval.json").read_text(encoding="utf-8"))

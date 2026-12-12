@@ -3,6 +3,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+
 import pytest
 
 from app.agent import graph
@@ -11,8 +12,8 @@ from app.agent.task_main import TaskMainLoop
 from app.core.config import get_settings
 from app.schemas.deliverable_schema import WritingPlan
 from app.services.durable_execution_service import durable_scope
-from tests.test_v2_delegation_runtime import db, state
 from tests.test_subagent_react import ScriptedLLM
+from tests.test_v2_delegation_runtime import state
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[1] / 'examples/architecture-v2/frozen-business-input.json').read_text(encoding='utf-8'))
 
@@ -96,7 +97,7 @@ def prepare(monkeypatch, *, native=True, local='deterministic', label='entailed'
     cards, claims = materials()
     calls = []
     def search(w, args):
-        from app.services.retrieval_ranking_service import admission_scope_fingerprint, _document
+        from app.services.retrieval_ranking_service import _document, admission_scope_fingerprint
         calls.append('search')
         papers = copy.deepcopy(FIXTURE['papers'])
         for paper in papers:
@@ -119,8 +120,8 @@ def prepare(monkeypatch, *, native=True, local='deterministic', label='entailed'
         calls.append('claims')
         w['claim_plans'] = copy.deepcopy(claims)
     def generate(w, *, llm, **kwargs):
-        from app.tools.write_deliverable import write_deliverable
         from app.tools.validate_deliverable import validate_deliverable
+        from app.tools.write_deliverable import write_deliverable
         calls.append('write')
         plan = writing_plan()
         w['writing_plans'] = [plan.model_dump(mode='json')]
@@ -246,8 +247,13 @@ def test_current_failed_check_dispatches_scoped_revision_with_fresh_recheck(db, 
     rewrite = handlers['rewrite_sections']
 
     def first_draft(working, arguments):
+        from app.tools.validate_deliverable import validate_deliverable
+
         generate(working, arguments)
-        working['deliverable_validation'][0].update(valid=False, errors=['初稿缺少要求的结构'])
+        working['review'] = working['review'].replace('研究背景', '研究进展', 1)
+        result = validate_deliverable(working['review'], writing_plan(), working)
+        assert not result['valid'] and any('缺少计划章节' in error for error in result['errors'])
+        working['deliverable_validation'] = [result]
 
     def revise(working, arguments):
         assert arguments == {'section_ids': ['background_body']}

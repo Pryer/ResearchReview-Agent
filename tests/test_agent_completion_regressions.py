@@ -1,5 +1,4 @@
 """审计发现的生产路径回归：入口、等待恢复、资料边界、预算和修复回退。"""
-from tests.agent_decision_fakes import completed_verifier, accept_check_kwargs
 import json
 from types import SimpleNamespace
 
@@ -10,17 +9,22 @@ from sqlalchemy.orm import sessionmaker
 from app.agent import graph
 from app.agent.context_builder import build_context_snapshot
 from app.agent.execution_budget import (
-    AgentBudgetExceeded, budget_scope, budgeted_create, consume,
+    AgentBudgetExceeded,
+    budget_scope,
+    budgeted_create,
+    consume,
 )
 from app.core.config import get_settings
 from app.database.models import Base, ResearchSessionModel
-from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest
 from app.schemas.agent_task_schema import AgentRole
 from app.services.research_artifact_service import (
-    ResearchArtifactService, ArtifactNotFoundError, ArtifactVersionError,
+    ArtifactNotFoundError,
+    ArtifactVersionError,
+    ResearchArtifactService,
 )
 from app.services.research_conversation_service import ResearchConversationService
+from app.services.research_session_store import ResearchSessionStore
 
 
 class Decisions:
@@ -62,17 +66,20 @@ def state():
 
 
 def test_new_default_entry_reaches_autonomous_loop(monkeypatch):
-    llm = Decisions("search_and_rank", "request_finish")
+    from tests.test_research_delegation_service import configure
+
+    llm = Decisions(("delegate_agent", {"agent": "search", "profile": "initial_research", "goal": "检索"}), "request_finish")
     monkeypatch.setattr(graph, "_get_llm", lambda: llm)
     monkeypatch.setattr(graph, "plan_node", lambda current, **kw: current.update({"intent": "search_papers", "topic": "主题"}))
-    monkeypatch.setattr(graph, "_search_rank_with_refinement", lambda current, **kw: current.update({"ranked_papers": [{"paper_id": "p1", "title": "论文"}]}))
+    configure(monkeypatch, [])
     output = graph.run_research_agent("检索主题论文")
     assert output["status"] == "success"
     assert output["research_state"]["agent_orchestration_mode"] == "autonomous"
     assert len(llm.contexts) == 2
+    assert output["research_state"]["architecture_version"] == 2
 
 
-def test_citation_repair_returns_search_result_without_running_analysis_or_writer(monkeypatch):
+def test_citation_repair_returns_search_result_without_running_analysis_or_writer(legacy_pipeline, monkeypatch, observe_calls):
     current = state()
     current.update(review="old [p1]", required_reference_count=40, unique_cited_paper_count=1,
                    candidate_papers=[{"paper_id": "p1"}], max_papers_explicit=True)
@@ -83,7 +90,7 @@ def test_citation_repair_returns_search_result_without_running_analysis_or_write
         calls.append("search")
         working["candidate_papers"].append({"paper_id": "p2"})
     monkeypatch.setattr(graph, "_search_rank_with_refinement", search)
-    monkeypatch.setattr(graph, "_verify_generated_draft", completed_verifier(lambda s: pytest.fail("Search cannot verify")))
+    observe_calls(graph._verify_generated_draft, lambda _: calls.append("verify"))
     monkeypatch.setattr(graph, "generate_deliverables_node", lambda *a, **k: pytest.fail("Search cannot write"))
     output = graph._run_autonomous_pipeline(current)
     assert calls == ["search"]
@@ -94,7 +101,7 @@ def test_citation_repair_returns_search_result_without_running_analysis_or_write
     assert current["agent_execution_budget"]["recovery_used"] == 1
 
 
-def test_clarification_is_public_persisted_and_resumed_with_latest_constraints(db, monkeypatch):
+def test_clarification_is_public_persisted_and_resumed_with_latest_constraints(legacy_pipeline, db, monkeypatch):
     current = state()
     current.update(session_id="pause", required_reference_count=40, max_papers_explicit=True,
                    start_year=2020, end_year=2024, year_range_explicit=True,
@@ -292,26 +299,25 @@ def test_legacy_checkpoint_resumes_through_single_loop_without_losing_state(db, 
     assert seen["user_operation_sequence"] == 1
 
 
-def test_autonomous_rewrite_rolls_back_a_worse_candidate(monkeypatch):
-    current = state()
-    current.update(review="原有正文", paper_cards=[{"paper_id": "p1"}],
-                   claim_plans=[{"route_id": "r1"}], writing_plans=[{"section_id": "s1"}],
-                   quality_gate={"passed": True}, agent_orchestration_mode="autonomous",
-                   answer="原有正文")
-    current["autonomous_verified_fingerprint"] = graph._draft_fingerprint(current)
-    from tests.agent_decision_fakes import checked_result
-    checked_result(current)
-    current["autonomous_verified_fingerprint"] = graph._draft_fingerprint(current)
+def test_autonomous_rewrite_rolls_back_a_worse_candidate(legacy_pipeline, monkeypatch):
+    from tests.review_cases import check_task, review_case, verify_candidate
+
+    current = review_case("rollback")
+    current.pop("delivery_mode")
+    current.update(agent_orchestration_mode="autonomous")
+    check_task(current, verify_candidate)
+    assert current["quality_gate"]["passed"]
+    original = current["review"]
+    from app.agent.nodes.synthesis.final_answer import _assemble_answer
+    original_answer = _assemble_answer(current)
+    assert original in original_answer
     llm = Decisions("generate_deliverables", "validate_result", "request_finish")
     monkeypatch.setattr(graph, "_get_llm", lambda: llm)
-    monkeypatch.setattr(graph, "_generate_deliverables_or_block", lambda s, **kw: s.update(review="更差的正文"))
-    def verify(s):
-        s["quality_gate"] = {"passed": s["review"] == "原有正文", "blocking_issues": [] if s["review"] == "原有正文" else [{"code": "unsupported_claims"}]}
-    monkeypatch.setattr(graph, "_verify_generated_draft", completed_verifier(verify))
-    monkeypatch.setattr(graph, "final_answer_node", accept_check_kwargs(lambda s: s.update(answer=s["review"])))
+    monkeypatch.setattr(graph, "_generate_deliverables_or_block", lambda s, **kw: s.update(review="更差的正文[unknown]。"))
     output = graph._run_autonomous_pipeline(current)
     assert output["status"] == "success"
-    assert output["answer"] == "原有正文"
+    assert output["answer"] == original_answer
+    assert current["review"] == original
     assert current["recovery_candidate_rejections"]
 
 
@@ -339,40 +345,33 @@ def test_rejected_rewrite_history_blocks_availability_and_direct_controller():
     assert not current.get("agent_task_results")
 
 
-def test_autonomous_rewrite_rejection_survives_restart_and_new_objective(monkeypatch):
+def test_autonomous_rewrite_rejection_survives_restart_and_new_objective(legacy_pipeline, monkeypatch):
     import copy
-    from app.agent.action_registry import allowed_actions
 
-    current = state()
-    current.update(review="原稿", paper_cards=[{"paper_id": "p1"}],
-                   claim_plans=[{"route_id": "r1"}], writing_plans=[{"deliverable_type": "research_background", "sections": [{"id": "s1"}]}],
-                   quality_gate={"passed": False, "phase": "post_generation",
-                                 "blocking_issues": [{"code": "claim_evidence_quality_not_met"}]})
-    from tests.agent_decision_fakes import checked_result
-    checked_result(current)
+    from app.agent.action_registry import allowed_actions
+    from tests.review_cases import check_task, reject_overclaim, review_case
+
+    current = review_case("restart")
+    current.pop("delivery_mode")
+    check_task(current, reject_overclaim)
+    assert current["quality_gate"]["passed"] is False
+    original = current["review"]
     calls = []
     monkeypatch.setattr(graph, "_get_llm", lambda: Decisions(
-        ("rewrite_sections", {"section_ids": ["s1"]}),
+        ("rewrite_sections", {"section_ids": ["method_comparison"]}),
         "validate_result",
         ("report_blocked", {"reason": "缺口仍存在"}),
     ))
     def generate(working, **kwargs):
         calls.append(1)
-        working["review"] = "退化候选"
-    def verify(working):
-        working["quality_gate"] = {"passed": False, "phase": "post_generation", "blocking_issues": [
-            {"code": "claim_evidence_quality_not_met"},
-            *([{"code": "reference_metadata_not_met"}] if working["review"] == "退化候选" else []),
-        ]}
+        working["review"] = "退化候选[unknown]。"
     monkeypatch.setattr(graph, "_generate_deliverables_or_block", generate)
-    monkeypatch.setattr(graph, "_verify_generated_draft", completed_verifier(verify))
-    monkeypatch.setattr(graph, "final_answer_node", accept_check_kwargs(lambda working: None))
     graph._run_autonomous_pipeline(current)
     restored = copy.deepcopy(current)
-    assert restored["review"] == "原稿"
+    assert restored["review"] == original
     assert calls == [1]
     assert "rewrite_sections" not in allowed_actions(restored)
-    restored["paper_cards"].append({"paper_id": "p2"})
+    restored["paper_cards"].append({"paper_id": "p4"})
     assert "rewrite_sections" in allowed_actions(restored)
 
 
@@ -408,10 +407,11 @@ def test_direct_reverification_filters_both_claim_ids_and_sentence_indices(monke
         assert result["research_state"]["required_reference_count"] == 40
 
 
-def test_mixed_reverification_runs_real_validator_without_releasing_structural_failure(monkeypatch):
+def test_mixed_reverification_runs_real_validator_without_releasing_structural_failure(legacy_pipeline, monkeypatch):
     import re
-    from tests.card_fixtures import source_card
+
     from app.tools.verify_claims import verify_review_claims
+    from tests.card_fixtures import source_card
 
     card = source_card({
         "paper_id": "p1", "title": "Evidence Verification", "authors": ["Alice"],
@@ -453,9 +453,10 @@ def test_mixed_reverification_runs_real_validator_without_releasing_structural_f
 def test_native_unsupported_falls_back_to_strict_five_field_json(monkeypatch):
     import httpx
     from openai import BadRequestError
+
+    from app.agent.context_builder import build_main_agent_context
     from app.services.llm_service import LLMService
     from tests.reference_v1.main_policy import MainAgentPolicy
-    from app.agent.context_builder import build_main_agent_context
     calls = []
     def respond(**kwargs):
         calls.append(kwargs)
@@ -498,8 +499,8 @@ def test_nested_actions_do_not_double_charge_parent_budget():
 
 
 def test_deadline_after_task_discards_candidate_patch(monkeypatch):
-    from app.agent.controller import AgentController
     from app.agent import execution_budget
+    from app.agent.controller import AgentController
     now = [0.0]
     monkeypatch.setattr(execution_budget.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(get_settings(), "agent_execution_deadline_seconds", 10)
@@ -517,6 +518,7 @@ def test_deadline_after_task_discards_candidate_patch(monkeypatch):
 
 def test_context_propagation_shares_reservations_across_worker_threads():
     from concurrent.futures import ThreadPoolExecutor
+
     from app.agent.execution_budget import submit_with_context
     current = {"agent_execution_budget": {"retrieval_limit": 1}}
     with budget_scope(current), ThreadPoolExecutor(max_workers=1) as executor:
@@ -530,10 +532,12 @@ def test_section_rewrite_threads_share_budget_and_propagate_cancel():
     """章节改写线程必须继承预算上下文，且取消不得被当作可重试的模型失败。"""
     from app.agent.execution import AgentCancelledError
     from app.agent.execution_budget import check_execution
-    from app.deliverables.renderers import _write_sections_in_chinese
     from app.schemas.deliverable_schema import (
-        CoreDeliverableType, WritingPlan, WritingSection,
+        CoreDeliverableType,
+        WritingPlan,
+        WritingSection,
     )
+    from app.tools.write_deliverable import _write_sections_in_chinese
 
     plan = WritingPlan(
         deliverable_type=CoreDeliverableType.RESEARCH_STATUS,
@@ -563,7 +567,8 @@ def test_section_rewrite_threads_share_budget_and_propagate_cancel():
             return "## 自动识别\n\n现有研究采用自动识别方法[p1]。"
 
     llm = BudgetAwareLLM()
-    cancel_from_second_call = lambda: BudgetAwareLLM.calls >= 2
+    def cancel_from_second_call():
+        return BudgetAwareLLM.calls >= 2
     with budget_scope(state, should_cancel=cancel_from_second_call):
         with pytest.raises(AgentCancelledError):
             _write_sections_in_chinese(
@@ -601,24 +606,22 @@ def test_controller_resolves_current_manifest_with_role_and_version(db, monkeypa
     assert all("paper_card" in call["allowed_types"] for call in calls)
 
 
-def test_verification_only_autonomous_entry_rejects_retrieval_and_keeps_writer_idle(monkeypatch):
+def test_verification_only_autonomous_entry_rejects_retrieval_and_keeps_writer_idle(legacy_pipeline, monkeypatch):
     current = state()
-    current.update(review="原有正文", verification_only_recovery=True)
+    current.update(review="原有正文", verification_only_recovery=True, writing_plans=[{"sections": []}])
     llm = Decisions("search_and_rank", "request_finish")
     monkeypatch.setattr(graph, "_get_llm", lambda: llm)
     def unexpected(*a, **k):
         pytest.fail("verification-only must not retrieve or write")
     monkeypatch.setattr(graph, "_search_rank_with_refinement", unexpected)
     monkeypatch.setattr(graph, "_generate_deliverables_or_block", unexpected)
-    monkeypatch.setattr(graph, "_verify_generated_draft", completed_verifier(lambda s: s.update(quality_gate={"passed": True})))
-    monkeypatch.setattr(graph, "final_answer_node", accept_check_kwargs(lambda s: s.update(answer=s["review"])))
     result = graph.regenerate_research_agent(current)
     assert result["status"] == "success"
     assert result["answer"] == "原有正文"
     assert all("search_and_rank" not in context["state"]["allowed_actions"] for context in llm.contexts)
 
 
-def test_incremental_entry_keeps_pinned_mode_and_evidence(monkeypatch):
+def test_incremental_entry_keeps_pinned_mode_and_evidence(legacy_pipeline, monkeypatch):
     from app.agent.extraction_reuse import extraction_fingerprint
     from app.core.config import get_settings
 

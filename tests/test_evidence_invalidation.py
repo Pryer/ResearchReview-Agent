@@ -3,9 +3,9 @@ import copy
 
 import pytest
 
-from app.agent.evidence_invalidation import evidence_snapshot, invalidate_changed_evidence
 from app.agent.action_registry import recovery_handoff_action
 from app.agent.deliverable_router import check_generation_readiness
+from app.agent.evidence_invalidation import evidence_snapshot, invalidate_changed_evidence
 
 
 def evidence_state():

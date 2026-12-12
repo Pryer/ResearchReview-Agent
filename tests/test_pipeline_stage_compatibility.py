@@ -27,7 +27,6 @@ from app.agent.pipeline_stages import (
 )
 from app.agent.route_validator import extract_route_paper_features
 
-
 # ---------- 合成语义帧：矿物光谱勘探，与教育领域无关 ----------
 
 def _frame() -> dict:

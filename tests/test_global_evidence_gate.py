@@ -4,18 +4,16 @@
 """
 
 from __future__ import annotations
-from tests.agent_decision_fakes import completed_verifier, accept_check_kwargs
 
 import pytest
-from tests.test_main_delegation_context import agent_artifacts
 
 from app.agent.decorators import get_node_metadata
 from app.agent.global_evidence_gate import evaluate_global_sufficiency
-from app.agent.graph import _build_output, derive_result_status, run_research_agent
+from app.agent.graph import _build_output, derive_result_status
 from app.agent.nodes import global_evidence_gate_node
 from app.agent.state_invariants import validate_research_state_invariants
 from app.core.config import Settings
-
+from tests.agent_decision_fakes import EntailmentModel
 
 # ---------- helpers ----------
 
@@ -544,181 +542,66 @@ def test_global_gate_control_limits_are_configurable_and_clamped():
     assert settings.global_gate_peer_review_ratio == 1.0
 
 
-# ---------- 图集成 smoke ----------
+def prepared_gate_review(n_papers, *, best_effort):
+    from app.agent import graph
+    from tests.card_fixtures import source_card
+    from tests.retrieval_fakes import admitted_paper
+    from tests.test_subagent_react import ScriptedLLM
+    from tests.test_v2_delegation_runtime import state
 
-# WHY: 生产只有一条调度路径。门禁次序必须经该入口的真实动作序列证明，
-# 不能再用已删除的固定顺序节点名驱动，否则测试通过而生产路径未被覆盖。
-_GATE_ACTION_SEQUENCE = (
-    "search_and_rank",
-    "fetch_metadata",
-    "extract_paper_cards",
-    "validate_routes",
-    "plan_claims",
-    "generate_deliverables",
-    "validate_result",
-)
-
-
-class _SequencedDecisionLLM:
-    """按注册动作驱动五字段主循环；终态仍由代码的质量门禁裁决。"""
-
-    native_tools_enabled = True
-
-    def __init__(self, actions=_GATE_ACTION_SEQUENCE) -> None:
-        self._actions = list(actions)
-
-    def complete_tool_call(self, messages, **kwargs):
-        from tests.agent_decision_fakes import delegated_response
-        child = delegated_response(messages, kwargs.get("operation"))
-        if child is not None:
-            return child
-        name = self._actions.pop(0) if self._actions else "request_finish"
-        return {"name": name, "arguments": {}}
-
-
-def _install_graph_fakes(monkeypatch, *, n_papers: int) -> None:
-    """把 run_research_agent 的节点全部替换为填充 state 的假节点，
-    只保留真实的 global_evidence_gate_node 和 final_answer_node。"""
-
-    def fake_plan(current, llm=None, current_year=None):
-        current.update({
-            "session_id": "global-gate-smoke",
-            "user_query": "引用不少于40篇近三年目标检测论文，并生成研究现状",
-            "intent": "generate_review",
-            "confidence": 0.9,
-            "topic": "目标检测",
-            "canonical_topic": "目标检测",
-            "keywords": ["object detection"],
-            "required_concepts": [],
-            "excluded_title_terms": [],
-            "start_year": 2024,
-            "end_year": 2026,
-            "year_range_explicit": True,
-            "strict_year_range": False,
-            "max_papers": 40,
-            "required_reference_count": 40,
-            "max_papers_explicit": True,
-            "retrieval_target": 120,
-            "generation_limit": 80,
-            "requested_sections": ["research_status"],
-            "core_deliverables": ["research_status"],
-            "language": "zh",
-            "citation_style": "gbt7714",
-        })
-        return current
-
-    def fake_provisional_routes(current, llm=None):
-        current["provisional_framework"] = {
-            "provisional_routes": [{"route_id": "r0", "name": "R0"}]
-        }
-        return current
-
-    def fake_search_rank(current, **kwargs):
-        from tests.retrieval_fakes import admitted_paper
-        current["candidate_papers"] = [admitted_paper(current, **_paper(f"p{i}")) for i in range(n_papers)]
-        current["ranked_papers"] = list(current["candidate_papers"])
-        current["searched_keywords"] = ["object detection"]
-        current["focus_coverage"] = {"missing_focuses": []}
-        return current
-
-    def fake_fetch(current, should_cancel=None, **kwargs):
-        from tests.retrieval_fakes import admitted_paper
-        current["paper_details"] = [admitted_paper(current, **_paper(f"p{i}")) for i in range(n_papers)]
-        return current
-
-    def fake_download(current, should_cancel=None):
-        return current
-
-    def fake_extract(current, llm=None, should_cancel=None):
-        current["paper_cards"] = [_card(f"p{i}") for i in range(n_papers)]
-        return current
-
-    def fake_validate(current, llm=None):
-        third = max(n_papers // 3, 1)
-        current["validated_routes"] = [
-            _route("r1", [f"p{i}" for i in range(third)]),
-            _route("r2", [f"p{i}" for i in range(third, 2 * third)]),
-            _route("r3", [f"p{i}" for i in range(2 * third, n_papers)]),
-        ]
-        current["route_decisions"] = []
-        current["route_validation_report"] = {
-            "coverage": {"evidence_understood_rate": 1.0},
-            "assignment_map": {},
-        }
-        return current
-
-    def fake_recovery(current, should_cancel=None):
-        return current
-
-    def fake_claim_plan(current, llm=None):
-        current["claim_plans"] = [{"route_id": "r1", "route_name": "R1", "total_claims": 3}]
-        return current
-
-    def fake_claim_gate(current):
-        current["claim_evidence_gate"] = {"passed": True}
-        return current
-
-    def fake_generate(current, llm=None, should_cancel=None):
-        current["review"] = "## 研究现状\n\n示例正文。"
-        current["body"] = current["review"]
-        current["writing_plans"] = [{"sections": []}]
-        return current
-
-    def fake_verify(current, llm=None, **kwargs):
-        current['claim_verification'] = {'valid': True, 'unsupported': 0, 'unverified': 0, 'verification_coverage': 1.0}
-        current['generation_quality'] = {'passed': True, 'support_rate': 1.0}
-        return current
-
-    def fake_citation(current, llm=None):
-        current["references"] = ["[1] Paper 0"]
-        current["citation_map"] = {"p0": 1}
-        current["unique_cited_paper_count"] = 1
-        return current
-
-    # WHY: 主循环、写作与验证各自调用 _get_llm()；必须共享同一实例，
-    # 否则每次调用都会重置动作序列，门禁次序不再由真实决策序列驱动。
-    decision_llm = _SequencedDecisionLLM()
-    monkeypatch.setattr("app.agent.graph._get_llm", lambda: decision_llm)
-    monkeypatch.setattr("app.agent.graph.plan_node", fake_plan)
-    monkeypatch.setattr("app.agent.nodes.provisional_route_node", fake_provisional_routes)
-    monkeypatch.setattr("app.agent.graph._search_rank_with_refinement", fake_search_rank)
-    monkeypatch.setattr("app.agent.graph.fetch_detail_node", fake_fetch)
-    monkeypatch.setattr("app.agent.graph.download_pdf_node", fake_download)
-    monkeypatch.setattr("app.agent.graph.should_parse_pdf", lambda current: False)
-    monkeypatch.setattr("app.agent.graph.extract_card_node", fake_extract)
-    monkeypatch.setattr("app.agent.graph.validate_routes_node", fake_validate)
-    monkeypatch.setattr("app.agent.graph._run_route_evidence_recovery", fake_recovery)
-    monkeypatch.setattr("app.agent.graph.claim_plan_node", fake_claim_plan)
-    monkeypatch.setattr("app.agent.graph.claim_evidence_gate_node", fake_claim_gate)
-    monkeypatch.setattr("app.agent.graph.generate_deliverables_node", fake_generate)
-    monkeypatch.setattr("app.agent.graph._claim_alignment_check", lambda current: None)
-    monkeypatch.setattr("app.agent.graph.verify_claims_node", accept_check_kwargs(fake_verify))
-    monkeypatch.setattr("app.agent.graph.citation_check_node", accept_check_kwargs(fake_citation))
-    # 隔离收尾阶段的完整性校验与评估导出，让 smoke 聚焦门禁集成
-    monkeypatch.setattr(
-        "app.tools.validate_deliverable.validate_final_review_integrity",
-        lambda text, state: {"valid": True, "errors": []},
+    current = state()
+    current.update(
+        user_query="引用不少于40篇近三年目标检测论文，并生成研究现状",
+        intent="generate_review", topic="目标检测", canonical_topic="目标检测",
+        keywords=["object detection"], start_year=2024, end_year=2026,
+        year_range_explicit=True, max_papers=40, max_papers_explicit=True,
+        required_reference_count=40, core_deliverables=["research_status"],
+        delivery_mode="strict", best_effort_generation=best_effort,
     )
-    monkeypatch.setattr(
-        "app.agent.claim_plan.validate_claim_citation_consistency",
-        lambda *args, **kwargs: {
-            "inconsistent_sentences": 0,
-            "consistent_sentences": 0,
-        },
+    statements = ["研究讨论目标检测的特征表示", "研究讨论目标检测的候选区域", "研究讨论目标检测的定位方法"]
+    papers = [
+        admitted_paper(current, **_paper(f"openalex:fixture_{i}"), authors=["Test"], venue="Fixture",
+                       source="openalex", peer_review_status="peer_reviewed",
+                       abstract=statements[i % 3] + "，并分析不同尺度下图像特征的空间分辨率与语义信息。")
+        for i in range(n_papers)
+    ]
+    current.update(
+        ranked_papers=papers,
+        paper_details=papers,
+        paper_cards=[source_card(p, research_problem=p["abstract"]).model_dump(mode="json") for p in papers],
+        validated_routes=[_route(f"r{i + 1}", [p["paper_id"] for p in papers[i::3]]) for i in range(3)],
+        route_validation_report={"coverage": {"evidence_understood_rate": 1.0}, "assignment_map": {}},
     )
-    monkeypatch.setattr(
-        "app.agent.diagnostics.export_evaluation_bundle",
-        lambda state, output_dir: "",
-    )
+    llm = ScriptedLLM({"main_agent_decision": [
+        ("delegate_agent", {"agent": "check", "profile": "independent_check", "goal": "核验正文"}),
+        ("request_finish", {}),
+        ("report_blocked", {"reason": "证据不足"}),
+    ]})
+    llm.complete = EntailmentModel(None).complete
+    handlers, finish = graph.build_research_actions(current, llm=llm)
+    handlers["plan_claims"](current, {})
+    lines = [f"{statements[i % 3]}[{paper['paper_id']}]。" for i, paper in enumerate(papers)]
+    text = "## 研究现状\n\n" + "\n\n".join(lines)
+    current.update(review=text,
+                   writing_plans=[{"sections": []}], pending_result_validation=True, writing_version=1)
+    graph.citation_check_node(current)
+    return current, llm, handlers, finish, text
 
 
-def test_graph_smoke_gate_passes_with_sufficient_pool(monkeypatch, agent_artifacts):
-    _install_graph_fakes(monkeypatch, n_papers=40)
+def _run_gate_review(db, n_papers, *, best_effort):
+    from app.agent import graph
+    from app.agent.execution_budget import budget_scope
+    from app.agent.task_main import TaskMainLoop
+    from app.services.durable_execution_service import durable_scope
 
-    result = run_research_agent(
-        "引用不少于40篇近三年目标检测论文，并生成研究现状",
-        current_year=2026,
-    )
+    current, llm, handlers, finish, _ = prepared_gate_review(n_papers, best_effort=best_effort)
+    with budget_scope(current), durable_scope(db, "v2", current, current["agent_execution_budget"]):
+        status = TaskMainLoop(llm).run(current, handlers=handlers, finish_validator=finish)
+        return graph._complete_research_pipeline(current, status, progress_callback=None)
+
+
+def test_graph_smoke_gate_passes_with_sufficient_pool(db, agent_artifacts):
+    result = _run_gate_review(db, 40, best_effort=False)
 
     step_names = [step["step_name"] for step in result["steps"]]
     assert "global_evidence_gate" in step_names
@@ -726,13 +609,8 @@ def test_graph_smoke_gate_passes_with_sufficient_pool(monkeypatch, agent_artifac
     assert result["status"] == "success"
 
 
-def test_graph_smoke_gate_flags_deficit_and_partial_status(monkeypatch, agent_artifacts):
-    _install_graph_fakes(monkeypatch, n_papers=25)
-
-    result = run_research_agent(
-        "引用不少于40篇近三年目标检测论文，并生成研究现状",
-        current_year=2026,
-    )
+def test_graph_smoke_gate_flags_deficit_and_partial_status(db, agent_artifacts):
+    result = _run_gate_review(db, 25, best_effort=True)
 
     gate = result["global_evidence_gate"]
     assert gate["passed"] is False
@@ -742,7 +620,7 @@ def test_graph_smoke_gate_flags_deficit_and_partial_status(monkeypatch, agent_ar
     assert "全局证据门提示" in result["answer"]
 
 
-def test_gate_runs_after_claim_plan_and_reports_real_claim_source(monkeypatch, agent_artifacts):
+def test_gate_runs_after_claim_plan_and_reports_real_claim_source(db, agent_artifacts):
     """全局门禁必须排在 claim_plan 之后，否则主张强度永远落到回退值。
 
     回归 2026-08-29 实测缺陷：门禁在 claim_plan 之前执行，
@@ -751,12 +629,7 @@ def test_gate_runs_after_claim_plan_and_reports_real_claim_source(monkeypatch, a
     ``claim_support_source``：它只有在 claim_plans 已存在时才会是
     ``claim_plans``，因此直接反映了两个节点的先后次序。
     """
-    _install_graph_fakes(monkeypatch, n_papers=40)
-
-    result = run_research_agent(
-        "引用不少于40篇近三年目标检测论文，并生成研究现状",
-        current_year=2026,
-    )
+    result = _run_gate_review(db, 40, best_effort=False)
 
     gate = result["global_evidence_gate"]
     metrics = gate["metrics"]

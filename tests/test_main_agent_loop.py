@@ -1,16 +1,15 @@
 """五字段主控循环的动作、终态与无进展边界。"""
 
 from __future__ import annotations
-from tests.agent_decision_fakes import completed_verifier, accept_check_kwargs
 
 from tests.reference_v1.main_loop import MainAgentLoop, _progress_fingerprint
-from tests.test_main_delegation_context import agent_artifacts
 
 
 def test_progress_digest_cache_detects_nested_mutation_and_ignores_reordering():
-    from tests.reference_v1.main_loop import progress_cache_scope
     from unittest.mock import patch
-    import tests.reference_v1.main_loop as module
+
+    import app.agent.runtime.progress as module
+    from tests.reference_v1.main_loop import progress_cache_scope
     state = {'paper_cards': [{'paper_id': 'p', 'spans': [{'text': 'original'}]},
                              {'paper_id': 'q', 'spans': []}]}
     original = module.json.dumps
@@ -35,9 +34,10 @@ def test_progress_digest_cache_detects_nested_mutation_and_ignores_reordering():
 
 
 def test_equal_progress_payload_reuses_final_digest_but_nested_quality_invalidates():
-    from tests.reference_v1.main_loop import progress_cache_scope
     from unittest.mock import patch
-    import tests.reference_v1.main_loop as module
+
+    import app.agent.runtime.progress as module
+    from tests.reference_v1.main_loop import progress_cache_scope
     current = {'quality_gate': {'details': {'passed': False}}}
     original = module.json.dumps
     encoded = []
@@ -239,9 +239,8 @@ def test_unavailable_preselected_recovery_action_blocks_explicitly():
     assert llm.context_messages == []
 
 
-def test_autonomous_graph_pipeline_reuses_existing_nodes_and_quality_gate(monkeypatch, agent_artifacts):
+def test_autonomous_graph_pipeline_reuses_existing_nodes_and_quality_gate(legacy_pipeline, monkeypatch, agent_artifacts):
     from app.agent import graph
-
     from tests.retrieval_fakes import admitted_paper
     state = _state()
     state["session_id"] = "main-pipeline"
@@ -282,19 +281,12 @@ def test_autonomous_graph_pipeline_reuses_existing_nodes_and_quality_gate(monkey
             }]}]
         }),
     )
-    monkeypatch.setattr(graph, "_run_claim_evidence_gate", lambda current: None)
-    monkeypatch.setattr(graph, "global_evidence_gate_node", lambda current: None)
     monkeypatch.setattr(
         graph, "_generate_deliverables_or_block",
         lambda current, **kwargs: current.update({
             "review": "有证据的正文 [1]", "writing_plans": [{"section_id": "s1"}],
         }),
     )
-    monkeypatch.setattr(
-        graph, "_verify_generated_draft",
-        completed_verifier(lambda current, **kwargs: current.update({"quality_gate": {"passed": True}})),
-    )
-    monkeypatch.setattr(graph, "final_answer_node", accept_check_kwargs(lambda current: current.update({"answer": current.get("review", "")})))
 
     output = graph._run_autonomous_pipeline(state)
 
@@ -316,7 +308,7 @@ def test_summary_action_is_never_offered_in_any_transport_or_mode():
         assert "read_summary" not in allowed_actions({"agent_operation_mode": mode})
 
 
-def test_search_finish_reports_explicit_count_and_focus_shortfalls(monkeypatch):
+def test_search_finish_reports_explicit_count_and_focus_shortfalls(legacy_pipeline, monkeypatch):
     from app.agent import graph
 
     state = _state()
@@ -342,7 +334,7 @@ def test_search_finish_reports_explicit_count_and_focus_shortfalls(monkeypatch):
     assert state["steps"][-1]["status"] == "partial"
 
 
-def test_search_finish_with_no_papers_is_blocked(monkeypatch):
+def test_search_finish_with_no_papers_is_blocked(legacy_pipeline, monkeypatch):
     from app.agent import graph
 
     state = _state()
@@ -357,7 +349,7 @@ def test_search_finish_with_no_papers_is_blocked(monkeypatch):
     assert state["steps"][-1]["status"] == "blocked"
 
 
-def test_search_upper_limit_allows_one_known_item_without_requiring_three(monkeypatch):
+def test_search_upper_limit_allows_one_known_item_without_requiring_three(legacy_pipeline, monkeypatch):
     from app.agent import graph
     from app.agent.context_builder import build_main_agent_context
     state = _state()
@@ -375,7 +367,7 @@ def test_search_upper_limit_allows_one_known_item_without_requiring_three(monkey
     assert "至少 3 篇" not in output["answer"]
 
 
-def test_search_upper_limit_caps_public_results_after_deduplication(monkeypatch):
+def test_search_upper_limit_caps_public_results_after_deduplication(legacy_pipeline, monkeypatch):
     from app.agent import graph
     state = _state()
     state.update(intent="search_papers", user_query="检索论文，最多2篇", max_papers_explicit=True,
@@ -393,7 +385,7 @@ def test_search_upper_limit_caps_public_results_after_deduplication(monkeypatch)
     assert "10.1000/test" in output["answer"]
 
 
-def test_search_lower_and_upper_limits_both_remain_effective(monkeypatch):
+def test_search_lower_and_upper_limits_both_remain_effective(legacy_pipeline, monkeypatch):
     from app.agent import graph
     state = _state()
     state.update(intent="search_papers", user_query="检索论文，至少2篇、最多3篇", max_papers_explicit=True,
@@ -404,7 +396,7 @@ def test_search_lower_and_upper_limits_both_remain_effective(monkeypatch):
     assert output["search_result_quality"]["requested"] == 2
 
 
-def test_explicit_title_search_never_releases_nearby_titles(monkeypatch):
+def test_explicit_title_search_never_releases_nearby_titles(legacy_pipeline, monkeypatch):
     from app.agent import graph
     for title_text in ['"Target Paper"', 'Target Paper']:
         state = _state()
@@ -419,7 +411,7 @@ def test_explicit_title_search_never_releases_nearby_titles(monkeypatch):
         assert "**Target Paper Applications**" not in output["answer"]
 
 
-def test_explicit_title_with_no_match_stays_blocked(monkeypatch):
+def test_explicit_title_with_no_match_stays_blocked(legacy_pipeline, monkeypatch):
     from app.agent import graph
     state = _state()
     state.update(intent="search_papers", user_query='检索标题严格等于 "Target Paper" 的论文，最多3篇。',

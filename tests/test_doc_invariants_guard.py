@@ -18,7 +18,11 @@ from app.agent.state import ResearchAgentState
 from app.core.pdf_transport import PDFDownloadError, request_public_pdf
 from app.database.models import Base
 from app.prompt.writing.deliverable import WRITER_PROMPT
-from app.runtime_kernel.exceptions import AgentBudgetExceeded, AgentExecutionCancelled, AgentExecutionStale
+from app.runtime_kernel.exceptions import (
+    AgentBudgetExceeded,
+    AgentExecutionCancelled,
+    AgentExecutionStale,
+)
 from app.schemas.agent_schema import AgentRequest
 from app.schemas.delegation_schema import DelegationRequest
 from app.schemas.paper_schema import PaperCard, PaperMetadata
@@ -82,6 +86,23 @@ def test_no_unguarded_broad_except_swallowing_control_exceptions():
     """核心节点、门禁、核验与聚类工具中的宽泛 except 必须显式透传控制异常。"""
     targets = [
         *sorted((APP_DIR / "agent" / "nodes").rglob("*.py")),
+        *sorted((APP_DIR / "agent" / "action_handlers").rglob("*.py")),
+        APP_DIR / "agent/planner.py",
+        APP_DIR / "agent/intent.py",
+        APP_DIR / "agent/slot_extractor.py",
+        APP_DIR / "agent/topic_disambiguation.py",
+        APP_DIR / "agent/provisional_routes.py",
+        APP_DIR / "agent/query_rewrite.py",
+        APP_DIR / "agent/research_semantic_parser.py",
+        APP_DIR / "agent/recovery/evidence_recovery.py",
+        APP_DIR / "agent/recovery/recovery_loop.py",
+        APP_DIR / "agent/recovery/delegation_recovery.py",
+        APP_DIR / "tools/download_pdf.py",
+        APP_DIR / "tools/generate_search_keywords.py",
+        APP_DIR / "tools/generate_citation.py",
+        APP_DIR / "tools/paper_rerank.py",
+        APP_DIR / "services/research_memory_retrieval.py",
+        APP_DIR / "storage/pgvector_store.py",
         APP_DIR / "agent" / "global_evidence_gate.py",
         APP_DIR / "agent" / "route_validator.py",
         APP_DIR / "agent" / "claim_plan.py",
@@ -206,7 +227,7 @@ def test_subagents_are_isolated_from_peers_main_and_threads():
 
 
 def test_node_requires_and_provides_keys_exist_in_state():
-    """所有节点装饰器 @requires/@provides 声明的字段必须存在于 ResearchAgentState。"""
+    """所有节点装饰器 @requires/@provides/@optional 声明的字段必须存在于 ResearchAgentState。"""
     state_keys = set(ResearchAgentState.__annotations__)
     missing: list[str] = []
     for path in sorted((APP_DIR / "agent" / "nodes").rglob("*.py")):
@@ -220,13 +241,46 @@ def test_node_requires_and_provides_keys_exist_in_state():
                 func_name = dec.func.id if isinstance(dec.func, ast.Name) else (
                     dec.func.attr if isinstance(dec.func, ast.Attribute) else ""
                 )
-                if func_name not in {"requires", "provides"}:
+                if func_name not in {"requires", "provides", "optional"}:
                     continue
                 for arg in dec.args:
                     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                         if arg.value not in state_keys:
                             missing.append(f"{path.name}:{node.name} @{func_name}({arg.value!r})")
     assert not missing, f"节点契约引用了未在 ResearchAgentState 声明的字段：{missing}"
+
+
+def test_literal_agent_state_mutations_use_declared_fields():
+    fields = ResearchAgentState.__annotations__
+    missing = []
+    for path in sorted((APP_DIR / "agent").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+        seen: set[tuple[int, str]] = set()
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            state_vars = {"state"}
+            for arg in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs):
+                if arg.annotation is not None:
+                    ann = ast.unparse(arg.annotation).strip("\"'")
+                    if "ResearchAgentState" in ann:
+                        state_vars.add(arg.arg)
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                    target, key = node.value, node.slice
+                elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                      and node.func.attr in {"pop", "setdefault"} and node.args):
+                    target, key = node.func.value, node.args[0]
+                else:
+                    continue
+                if not isinstance(target, ast.Name) or target.id not in state_vars:
+                    continue
+                if isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value not in fields:
+                    entry = (node.lineno, key.value)
+                    if entry not in seen:
+                        seen.add(entry)
+                        missing.append(f"{path.relative_to(APP_DIR)}:{node.lineno} {key.value}")
+    assert not missing, missing
 
 
 def test_action_contracts_fields_are_explicitly_typed_in_state():
@@ -534,3 +588,45 @@ def test_tracked_markdown_links_and_paths_are_valid():
             elif not resolved.exists():
                 broken.append(f"{rel_md} -> {raw} (missing target)")
     assert not broken, "检测到失效或指向本地忽略目录的 Markdown 链接：\n" + "\n".join(broken)
+
+def test_core_validators_are_not_replaced_with_synthetic_results():
+    validators = {
+        "_verify_generated_draft", "final_answer_node", "global_evidence_gate_node",
+        "handle_validate_result", "build_check_report", "check_is_current", "diagnose_evidence_gaps_node",
+        "recovery_controller_node", "decide_recovery", "decide_generation_recovery",
+        "claim_evidence_gate_node", "evaluate_global_sufficiency", "enforce_claim_evidence_gate",
+        "verify_review_claims", "validate_deliverable", "validate_final_review_integrity",
+        "_apply_final_quality_gate", "_check_claim_citation_consistency", "_claim_alignment_check",
+        "_validate_rewritten_section", "validate_research_state_invariants", "validate_claim_support",
+        "validate_claim_citation_consistency", "check_generation_readiness", "check_deliverable_readiness",
+    }
+    violations = []
+    for path in sorted((ROOT / "tests").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+        for test in ast.walk(tree):
+            if not isinstance(test, ast.FunctionDef):
+                continue
+            failures = {
+                fn.name for fn in test.body if isinstance(fn, ast.FunctionDef)
+                and len(fn.body) == 1 and isinstance(fn.body[0], ast.Raise)
+            }
+            for call in ast.walk(test):
+                if not isinstance(call, ast.Call) or not call.args:
+                    continue
+                target = ast.unparse(call.func)
+                if not target.endswith(("setattr", "patch", "patch.object")):
+                    continue
+                index = 0 if isinstance(call.args[0], ast.Constant) else 1
+                if len(call.args) <= index:
+                    continue
+                attr = call.args[index]
+                if not isinstance(attr, ast.Constant) or not isinstance(attr.value, str):
+                    continue
+                name = attr.value.split(".")[-1]
+                if name not in validators:
+                    continue
+                replacement = call.args[index + 1] if len(call.args) > index + 1 else None
+                if isinstance(replacement, ast.Name) and replacement.id in failures:
+                    continue
+                violations.append(f"{path.relative_to(ROOT)}:{call.lineno} {name}")
+    assert not violations, violations

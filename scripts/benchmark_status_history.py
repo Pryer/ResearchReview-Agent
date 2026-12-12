@@ -4,8 +4,8 @@ No provider, database, or real-paper claims. UTF-8 upper bounds are not billed t
 """
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 def experiment(rounds=10):
     from app.agent.context_builder import build_main_agent_context
     from app.agent.react_context import ReActContext, estimate_tokens
-    from app.core.config import Settings, _TASK_SETTINGS
+    from app.core.config import _TASK_SETTINGS, Settings
     from app.schemas.agent_decision_schema import AgentDecision
     from app.schemas.context_schema import KeyEvidence
     from app.services.execution_report_capture import Capture, capture_scope, record_main_context

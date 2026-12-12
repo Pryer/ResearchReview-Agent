@@ -5,12 +5,12 @@ from __future__ import annotations
 from app.agent.claim_plan import (
     _apply_access_limit,
     _paper_id_from_evidence,
-    enforce_claim_evidence_gate,
     build_reference_coverage_plan,
+    enforce_claim_evidence_gate,
     validate_claim_citation_consistency,
     validate_claim_support,
 )
-from app.agent.graph import _claim_alignment_check
+from app.agent.graph import _claim_alignment_check, _record_claim_alignment
 
 
 def _claim_plans() -> list[dict]:
@@ -118,30 +118,20 @@ def test_claim_alignment_result_always_contains_overclaimed_samples() -> None:
     assert len(result["overclaimed_samples"]) == 1
 
 
-def test_claim_alignment_accepts_legacy_result_without_optional_field(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "app.agent.claim_plan.validate_claim_support",
-        lambda review, plans: {
-            "unsupported_sentences": 0,
-            "total_factual_sentences": 1,
-            "support_rate": 1.0,
-        },
-    )
+def test_claim_alignment_accepts_legacy_result_without_optional_field() -> None:
     state = {"review": "有证据支持的正文。", "claim_plans": _claim_plans()}
-
-    _claim_alignment_check(state)
+    _record_claim_alignment(state, {
+        "unsupported_sentences": 0,
+        "total_factual_sentences": 1,
+        "support_rate": 1.0,
+    })
 
     assert state["claim_alignment"]["support_rate"] == 1.0
 
 
-def test_claim_alignment_skips_generation_block_message(monkeypatch) -> None:
-    def forbidden_validator(review, plans):
-        raise AssertionError("生成被阻断时不应校验阻断说明")
-
-    monkeypatch.setattr(
-        "app.agent.claim_plan.validate_claim_support",
-        forbidden_validator,
-    )
+def test_claim_alignment_skips_generation_block_message(observe_calls) -> None:
+    calls = []
+    observe_calls(validate_claim_support, calls.append)
     state = {
         "generation_blocked": True,
         "review": "## 正文生成已阻止\n\n可用论文不足。",
@@ -150,6 +140,7 @@ def test_claim_alignment_skips_generation_block_message(monkeypatch) -> None:
 
     _claim_alignment_check(state)
 
+    assert not calls
     assert "claim_alignment" not in state
 
 

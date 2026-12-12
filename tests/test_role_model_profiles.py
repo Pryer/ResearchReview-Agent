@@ -1,16 +1,17 @@
 """角色模型实际路由、任务冻结、核验身份和三层上下文回归。"""
 import json
+
 import pytest
 from pydantic import ValidationError
 
+from app.agent.react_context import ContextBudgetExceeded
+from app.agent.runtime_config import task_settings_scope
 from app.core.config import Settings, get_settings
 from app.services.llm_service import LLMService
-from app.agent.runtime_config import task_settings_scope
-from app.agent.react_context import ContextBudgetExceeded
-from app.services.verifier_profile import verifier_profile
 from app.services.role_execution_profile import execution_profile
-from tests.test_llm_service import _fake_client, _resp, _tool_resp, _timeout_exc
-from tests.test_v2_delegation_runtime import db, state
+from app.services.verifier_profile import verifier_profile
+from tests.test_llm_service import _fake_client, _resp, _timeout_exc, _tool_resp
+from tests.test_v2_delegation_runtime import state
 
 
 def service(monkeypatch, profiles):
@@ -139,10 +140,10 @@ def test_execution_profile_fingerprints_address_without_persisting_it(monkeypatc
 
 
 def test_action_brief_keeps_v2_identity_and_scope_lifetimes_distinct():
-    from app.agent.task_context import execution_task_brief, current_task_brief
-    from app.services.invocation_scope import invocation_scope
+    from app.agent.task_context import current_task_brief, execution_task_brief
+    from app.schemas.agent_task_schema import AgentRole, AgentTask
     from app.schemas.delegation_schema import ActionInvocation
-    from app.schemas.agent_task_schema import AgentTask, AgentRole
+    from app.services.invocation_scope import invocation_scope
     task = AgentTask(task_id='task', role=AgentRole.ANALYSIS, operation='extract_paper_cards', objective='extract',
         source_state_version='v', source_state_fingerprint='source', input_artifact_refs=['artifact'], paper_scope=['p'])
     invocation = ActionInvocation(delegation_id='delegation', step_index=0, action=task.operation,
@@ -163,8 +164,8 @@ def test_v2_planning_uses_role_model_and_current_business_version(db, monkeypatc
     from app.agent.execution_budget import budget_scope
     from app.services.durable_execution_service import durable_scope
     from app.services.research_delegation_service import run_delegation
-    from tests.test_v2_search_runner import handlers
     from tests.test_tool_execution import events
+    from tests.test_v2_search_runner import handlers
     root = service(monkeypatch, {'search': {'model': 'search-planner', 'control_plane_max_tokens': 128}})
     requests, calls = [], []
     choices = iter(['search_and_rank', 'fetch_metadata'])
@@ -190,9 +191,9 @@ def test_v2_planning_uses_role_model_and_current_business_version(db, monkeypatc
 
 def test_resume_rejects_changed_role_profile_before_replaying_committed_action(db, monkeypatch):
     from app.agent.execution_budget import budget_scope
+    from app.database.runtime_repository import RuntimeConflict
     from app.services.durable_execution_service import durable_scope
     from app.services.research_delegation_service import run_delegation
-    from app.database.runtime_repository import RuntimeConflict
     from tests.test_v2_search_runner import handlers
     root = service(monkeypatch, {'search': {'model': 'original'}})
     current, calls = state(), []
@@ -213,8 +214,8 @@ def test_resume_rejects_changed_role_profile_before_replaying_committed_action(d
 
 
 def test_task_main_and_writer_use_bound_models_from_supplied_service(monkeypatch):
-    from app.agent.task_main import TaskMainPolicy
     from app.agent.graph import build_research_actions
+    from app.agent.task_main import TaskMainPolicy
     root = service(monkeypatch, {'main': {'model': 'main-model'}, 'writing': {'model': 'writer-model'}})
     assert TaskMainPolicy(root).llm.model == 'main-model'
     seen = []
@@ -229,8 +230,9 @@ def test_task_main_and_writer_use_bound_models_from_supplied_service(monkeypatch
 
 def test_output_expansion_rechecks_window_and_preserves_first_paid_usage(monkeypatch):
     from types import SimpleNamespace as NS
-    from app.agent.react_context import estimate_tokens
+
     from app.agent.execution_budget import budget_scope, is_control_exception
+    from app.agent.react_context import estimate_tokens
     root = service(monkeypatch, {'analysis': {'max_tokens': 64, 'control_plane_max_tokens': 64}})
     requests = []
     response = _resp('', finish_reason='length')
@@ -253,12 +255,12 @@ def test_output_expansion_rechecks_window_and_preserves_first_paid_usage(monkeyp
 @pytest.mark.parametrize('policy', ['local', 'main', 'v1'])
 def test_window_exhaustion_is_never_repaired_as_model_output(policy):
     from app.agent.context_builder import build_main_agent_context
-    from app.agent.react_context import ReActContext
-    from tests.reference_v1.main_policy import MainAgentPolicy
-    from app.agent.task_main import TaskMainPolicy
-    from app.agent.runtime.search_strategy import RoleReActStrategy
     from app.agent.policy.authorization import AuthorizationPolicy
+    from app.agent.react_context import ReActContext
+    from app.agent.runtime.search_strategy import RoleReActStrategy
+    from app.agent.task_main import TaskMainPolicy
     from app.schemas.delegation_schema import DelegationRequest
+    from tests.reference_v1.main_policy import MainAgentPolicy
     class Exhausted:
         native_tools_enabled = True
         calls = 0

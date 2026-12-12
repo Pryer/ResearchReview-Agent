@@ -15,8 +15,8 @@ from app.agent.search_plan_builder import (
     prioritized_branch_queries,
 )
 from app.schemas.research_plan_schema import (
-    MethodRole,
     EvidenceRequirement,
+    MethodRole,
     ResearchMethod,
     ResearchMode,
     ResearchSemanticFrame,

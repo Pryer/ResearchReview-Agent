@@ -1,7 +1,7 @@
 """并发卡片抽取与受控线程池测试。"""
 
-from app.tools.extract_paper_card import batch_extract_paper_cards
 from app.schemas.paper_schema import PaperCard
+from app.tools.extract_paper_card import batch_extract_paper_cards
 
 
 class Model:

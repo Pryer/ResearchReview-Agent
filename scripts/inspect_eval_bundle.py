@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """Extract full details of the 41 extracted paper cards from latest run."""
-import json, sys, os
+import json
+import os
+import sys
+
 sys.stdout.reconfigure(encoding='utf-8')
 
 eval_dir = max(

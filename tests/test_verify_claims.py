@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from tests.card_fixtures import source_card
 from app.tools.training_data import (
     build_controlled_training_records,
     build_qlora_records,
 )
 from app.tools.verify_claims import verify_review_claims
+from tests.card_fixtures import source_card
 
 
 def test_failure_baselines_keep_log_and_persisted_snapshots_separate():
@@ -96,6 +96,7 @@ def test_rendered_citations_keep_the_same_evidence_on_repeated_checks():
 
 def test_serialized_rendered_citations_survive_card_reordering():
     import json
+
     from app.agent.nodes.verification import citation_check_node, verify_claims_node
 
     first, second = _card(), _second_card()
@@ -536,8 +537,9 @@ def test_dataset_builder_splits_by_paper_without_cross_split_leakage(tmp_path):
 
 
 def test_rewrite_and_weaken_unsupported_claims_with_llm():
-    from app.agent.nodes.verification import _rewrite_and_weaken_unsupported_claims
     from unittest.mock import MagicMock
+
+    from app.agent.nodes.verification import _rewrite_and_weaken_unsupported_claims
 
     card = _card()
     unsupported = [
@@ -597,8 +599,9 @@ def test_rule_weakening_fallback():
 
 def test_rewrite_cannot_add_citations_to_an_uncited_sentence():
     """原判据 req_cits <= rev_cits 在原句无引用时恒真，改写可凭空补引用。"""
-    from app.agent.nodes.verification import _rewrite_and_weaken_unsupported_claims
     from unittest.mock import MagicMock
+
+    from app.agent.nodes.verification import _rewrite_and_weaken_unsupported_claims
 
     sentence = "课堂行为编码体系在近年研究中得到持续细化。"
     unsupported = [{
@@ -626,8 +629,9 @@ def test_rewrite_cannot_add_citations_to_an_uncited_sentence():
 
 def test_rewrite_is_rejected_when_it_restates_a_neighbour_sentence():
     """改写不得把无支持句变成上下文已有句子的复述。"""
-    from app.agent.nodes.verification import _rewrite_and_weaken_unsupported_claims
     from unittest.mock import MagicMock
+
+    from app.agent.nodes.verification import _rewrite_and_weaken_unsupported_claims
 
     neighbour = "多模态融合为课堂行为识别提供了新的证据来源[p001]。"
     sentence = "该模型在课堂场景中的识别准确率达到98.6%[p001]。"
@@ -693,43 +697,13 @@ def test_zero_improvement_rewrite_batch_is_not_persisted(monkeypatch):
     assert "其余研究仍在持续推进之中" not in state["review"]
 
 
-def test_post_rewrite_verification_keeps_semantic_verifier(monkeypatch):
+def test_post_rewrite_verification_keeps_semantic_verifier(observe_calls, monkeypatch):
     """重写后的候选必须沿用初次验证的 LLM 语义核验契约。"""
     from app.agent.nodes import verification
-
+    from tests.agent_decision_fakes import EntailmentModel
     seen_llms = []
-    calls = 0
+    observe_calls(verify_review_claims, lambda args: seen_llms.append(args["llm"]))
 
-    def fake_verify(text, cards, **kwargs):
-        nonlocal calls
-        calls += 1
-        seen_llms.append(kwargs.get("llm"))
-        unsupported = 6 if calls == 1 else 5
-        claims = [
-            {
-                "claim_id": f"c{index:03d}",
-                "sentence": f"事实主张{index}[p1]。",
-                "citations": ["p1"],
-                "factual": True,
-                "support_status": "unsupported",
-                "verification_status": "verified",
-            }
-            for index in range(1, unsupported + 1)
-        ]
-        return {
-            "valid": False,
-            "total_sentences": unsupported,
-            "factual_claims": unsupported,
-            "supported": 0,
-            "partially_supported": 0,
-            "unsupported": unsupported,
-            "unverified": 0,
-            "verification_coverage": 1.0,
-            "support_rate": 0.0,
-            "claims": claims,
-        }
-
-    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", fake_verify)
     monkeypatch.setattr(
         verification,
         "_rewrite_and_weaken_unsupported_claims",
@@ -738,10 +712,10 @@ def test_post_rewrite_verification_keeps_semantic_verifier(monkeypatch):
             [{"claim_id": "c001", "original": "原始内容", "revised": "修复内容", "method": "llm_rewrite"}],
         ),
     )
-    semantic_llm = object()
+    semantic_llm = EntailmentModel("原始内容")
     state = {
-        "review": "## 研究现状\n\n原始内容。",
-        "body": "## 研究现状\n\n原始内容。",
+        "review": "## 研究现状\n\n" + "".join(f"原始内容中的第{i}组实验用于证据验证研究[p1]。" for i in range(6)),
+        "body": "## 研究现状\n\n" + "".join(f"原始内容中的第{i}组实验用于证据验证研究[p1]。" for i in range(6)),
         "paper_cards": [_card()],
         "writing_plans": [{"sections": [{"title": "研究现状"}]}],
         "steps": [],
@@ -750,7 +724,7 @@ def test_post_rewrite_verification_keeps_semantic_verifier(monkeypatch):
 
     verification.verify_claims_node(state, llm=semantic_llm)
 
-    assert calls >= 2
+    assert len(seen_llms) >= 2
     assert all(item is semantic_llm for item in seen_llms)
 
 
@@ -1055,8 +1029,8 @@ def test_cached_negative_verdict_is_reused_and_not_auto_cleared():
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_access_failure_never_requests_entailment_or_becomes_pending(legacy):
-    from app.tools.verify_claims import _verify_review_claims_legacy
     from app.agent.recovery.generation_recovery import reverify_eligible_claim_ids
+    from app.tools.verify_claims import _verify_review_claims_legacy
 
     calls = []
 
@@ -1085,6 +1059,7 @@ def test_access_failure_never_requests_entailment_or_becomes_pending(legacy):
 def test_invalid_entailment_label_is_pending_and_not_cached(label, legacy):
     import json
     import re
+
     from app.tools.verify_claims import _verify_review_claims_legacy
 
     class LLM:
@@ -1135,14 +1110,16 @@ def test_malformed_result_does_not_discard_other_valid_verdicts():
 
 
 @pytest.mark.parametrize("read_only", [False, True])
-def test_identity_failure_stops_before_verifier_and_preserves_existing_evidence_report(monkeypatch, read_only):
+def test_identity_failure_stops_before_verifier_and_preserves_existing_evidence_report(observe_calls, read_only):
     from app.agent.nodes.verification import verify_claims_node
 
     def unexpected(*args, **kwargs):
         pytest.fail("numeric citations without a matched source must not enter verification")
 
-    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", unexpected)
-    monkeypatch.setattr("app.tools.validate_deliverable.validate_final_review_integrity", unexpected)
+    from app.tools.verify_claims import verify_review_claims
+    observe_calls(verify_review_claims, unexpected)
+    from app.tools.validate_deliverable import validate_final_review_integrity
+    observe_calls(validate_final_review_integrity, unexpected)
     original = "该方法达到 80% accuracy [1]。"
     prior = {"valid": True, "supported": 1}
     evidence_quality = {"evidence_summary": {"total_papers": 1}, "limitations": ["既有报告"]}
@@ -1170,13 +1147,14 @@ def test_identity_failure_stops_before_verifier_and_preserves_existing_evidence_
 
 
 @pytest.mark.parametrize("read_only", [False, True])
-def test_identity_failure_provides_missing_evidence_quality_report(monkeypatch, read_only):
+def test_identity_failure_provides_missing_evidence_quality_report(observe_calls, read_only):
     from app.agent.nodes.verification import verify_claims_node
 
     def unexpected(*args, **kwargs):
         pytest.fail("evidence-pool statistics do not require claim verification")
 
-    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", unexpected)
+    from app.tools.verify_claims import verify_review_claims
+    observe_calls(verify_review_claims, unexpected)
     state = {
         "review": "该方法达到 80% accuracy [1]。",
         "paper_cards": [_card()],
@@ -1193,20 +1171,16 @@ def test_identity_failure_provides_missing_evidence_quality_report(monkeypatch, 
 
 
 @pytest.mark.parametrize("read_only", [False, True])
-def test_verification_node_preparation_snapshot(monkeypatch, read_only):
+def test_verification_node_preparation_snapshot(observe_calls, monkeypatch, read_only):
     from app.agent.nodes.verification import verify_claims_node
 
     calls = []
 
-    def fake_verify(text, cards, **kwargs):
-        calls.append((text, cards, kwargs))
-        kwargs["entailment_cache"]["new"] = {"status": "supported"}
-        return {
-            "valid": True, "support_rate": 1.0, "claims": [],
-            "evidence_summary": {"total_papers": len(cards)}, "evidence_limitations": ["示例限制"],
-        }
+    from tests.agent_decision_fakes import EntailmentModel
+    observe_calls(verify_review_claims, lambda args: calls.append(
+        (args["review_text"], args["paper_cards"], args)
+    ))
 
-    monkeypatch.setattr("app.tools.verify_claims.verify_review_claims", fake_verify)
     original = "课堂行为识别研究〔p1〕。"
     cache = {"old": {"status": "supported"}}
     previous = {"claims": [{"claim_id": "c001u01"}]}
@@ -1227,6 +1201,7 @@ def test_verification_node_preparation_snapshot(monkeypatch, read_only):
 
     verify_claims_node(
         state,
+        llm=EntailmentModel(None),
         read_only=read_only,
         verification_scope=scope if read_only else "full",
         target_sentence_indices=[2] if read_only else None,
@@ -1246,9 +1221,12 @@ def test_verification_node_preparation_snapshot(monkeypatch, read_only):
         if read_only else {"mode": "full", "previous_report": previous}
     )
     assert "previous_report" not in scope
-    assert "new" not in cache
-    assert state["claim_verification_cache"]["new"] == {"status": "supported"}
+    assert cache == {"old": {"status": "supported"}}
+    assert state["claim_verification_cache"] is not cache
+    assert state["claim_verification_cache"]["old"] == cache["old"]
+    assert state["claim_verification_cache"].keys() - cache.keys()
     assert state["generation_quality"]["passed"] is True
     assert state["evidence_quality_report"] == {
-        "evidence_summary": {"total_papers": 1}, "limitations": ["示例限制"],
+        "evidence_summary": state["claim_verification"]["evidence_summary"],
+        "limitations": state["claim_verification"]["evidence_limitations"],
     }

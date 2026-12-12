@@ -1,6 +1,5 @@
 """真实Artifact/Controller/SQLite：冻结输入、派生产物、候选和线程归属。"""
 import copy
-import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as NS
@@ -13,16 +12,16 @@ from app.agent.controller import AgentController
 from app.agent.execution_budget import budget_scope, submit_with_context
 from app.agent.runtime.action_executor import ActionExecutor
 from app.database.delegation_repository import DelegationRepository
-from app.database.models import ResearchArtifactModel, ResearchEventModel as Event
+from app.database.models import ResearchArtifactModel
 from app.database.runtime_repository import RuntimeConflict
 from app.schemas.delegation_schema import ActionInvocation
-from app.services.durable_execution_service import durable_scope, active_runtime
+from app.services.durable_execution_service import active_runtime, durable_scope
 from app.services.research_artifact_service import ResearchArtifactService
 from app.services.research_execution_service import _STORE
 from app.services.tool_execution import ToolAuthorizationError
-from app.services.writer_support import record_candidate, read_candidate
-from tests.test_tool_execution import invocation, events
-from tests.test_v2_delegation_runtime import db, state
+from app.services.writer_support import read_candidate, record_candidate
+from tests.test_tool_execution import events, invocation
+from tests.test_v2_delegation_runtime import state
 
 
 def seed_input(store, current):
@@ -181,15 +180,17 @@ def test_unbound_parent_reference_cannot_be_laundered_into_lineage(db):
 
 def test_writer_artifact_survives_checkpoint_and_is_read_by_independent_check(db):
     from app.services.research_delegation_service import run_delegation
-    from tests.test_check_agent import checked
-    current, store, candidate_ids = writer_state(), ResearchArtifactService(db), []
+    from tests.review_cases import review_case, verify_candidate
+    current, store, candidate_ids = review_case('v2'), ResearchArtifactService(db), []
+    candidate_text = current.pop('review')
+    current['pending_result_validation'] = False
     token = _STORE.set(store)
     try:
         with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
             def write(w, args):
                 candidate_ids.append(record_candidate(w, NS(model_dump=lambda **kw: {}), 'draft',
-                    'Text grounded in the available evidence.', 'Text grounded in the available evidence.', {'valid': True}))
-                w.update(review='Text grounded in the available evidence.', pending_result_validation=True)
+                    candidate_text, candidate_text, {'valid': True}))
+                w.update(review=candidate_text, pending_result_validation=True)
             result = run_delegation(current, {'agent': 'writing', 'profile': 'draft_generation', 'goal': 'write'},
                                     llm=object(), handlers={'generate_deliverables': write})
             assert result.outcome == 'satisfied'
@@ -198,7 +199,7 @@ def test_writer_artifact_survives_checkpoint_and_is_read_by_independent_check(db
             def check(w, args):
                 candidate = read_candidate(w, candidate_ids[0], role='service')
                 assert candidate['raw_text'] == w['review']
-                checked(w)
+                verify_candidate(w)
             result = run_delegation(restored, {'agent': 'check', 'profile': 'independent_check', 'goal': 'check'},
                                     llm=object(), handlers={'validate_result': check})
             assert result.outcome == 'satisfied' and not restored['pending_result_validation']

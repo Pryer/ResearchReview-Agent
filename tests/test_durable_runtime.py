@@ -3,16 +3,24 @@ import copy
 import json
 import time
 from types import SimpleNamespace as NS
+
 import pytest
-from sqlalchemy import create_engine, select, update, func
+from sqlalchemy import create_engine, func, select, update
 from sqlalchemy.orm import Session
-from app.database.models import (Base, ResearchRuntimeModel, ResearchTaskModel,
-    ResearchAttemptModel, ResearchCheckpointModel, ResearchEventModel)
-from app.services.durable_runtime import ResearchRuntimeRepository, RuntimeConflict, cancel_runtime
-from app.schemas.agent_task_schema import AgentTask, AgentTaskResult, AgentRole, AgentTaskStatus
-from app.services.durable_execution_service import durable_scope
-from app.agent.execution_budget import budget_scope, budgeted_create, AgentExecutionCancelled
+
 from app.agent.controller import AgentController
+from app.agent.execution_budget import AgentExecutionCancelled, budget_scope, budgeted_create
+from app.database.models import (
+    Base,
+    ResearchAttemptModel,
+    ResearchCheckpointModel,
+    ResearchEventModel,
+    ResearchRuntimeModel,
+    ResearchTaskModel,
+)
+from app.schemas.agent_task_schema import AgentRole, AgentTask, AgentTaskResult, AgentTaskStatus
+from app.services.durable_execution_service import durable_scope
+from app.services.durable_runtime import ResearchRuntimeRepository, RuntimeConflict, cancel_runtime
 
 
 @pytest.fixture
@@ -63,8 +71,9 @@ def test_new_research_resets_work_counters_after_reconciling_paid_attempts(db):
 
 
 def test_failed_writer_audit_survives_database_reopen_without_child_checkpoint(db):
-    from tests.test_context_writer_repair import state as writer_state, plan
-    from app.services.writer_support import record_candidate, read_candidate
+    from app.services.writer_support import read_candidate, record_candidate
+    from tests.test_context_writer_repair import plan
+    from tests.test_context_writer_repair import state as writer_state
     current = writer_state()
     current.update(session_id="s", writing_plans=[plan().model_dump(mode="json")])
     def fail(working):
@@ -362,8 +371,8 @@ def test_commit_failure_rolls_back_state_task_and_snapshot(db, monkeypatch):
 
 
 def test_cancelled_response_is_still_counted_in_metrics(db):
-    from app.services.llm_service import LLMService
     from app.core.metrics import get_metrics_collector
+    from app.services.llm_service import LLMService
     service = LLMService()
     service.api_key, service.backup_enabled = "test", False
     def create(**kw):
@@ -425,8 +434,8 @@ def test_public_session_save_cannot_publish_after_cancel(db):
 
 
 def test_session_read_restores_newer_checkpoint_with_structured_diagnostics(db):
-    from app.services.research_session_store import ResearchSessionStore
     from app.schemas.paper_schema import SourceDiagnostic
+    from app.services.research_session_store import ResearchSessionStore
     repo = ResearchSessionStore(db)
     repo.save("s", "running", "test", {"editable_research_state": {"topic": "old"}})
     db.commit()
@@ -486,9 +495,9 @@ def test_additive_runtime_migration_is_idempotent_and_preserves_existing_session
 
 
 def test_explicit_resume_uses_committed_state_and_keeps_budget_and_constraints(db, monkeypatch):
-    from app.services.research_session_store import ResearchSessionStore
-    from app.services.research_conversation_service import ResearchConversationService
     from app.schemas.agent_schema import AgentRequest
+    from app.services.research_conversation_service import ResearchConversationService
+    from app.services.research_session_store import ResearchSessionStore
     repo = ResearchSessionStore(db)
     repo.save("s", "failed", "original topic", {"editable_research_state": {"topic": "old"}})
     db.commit()
@@ -524,12 +533,12 @@ def test_resume_retires_writing_delegation_and_rebuilds_only_stale_card(db, monk
     from app.agent.react_context import ReActContext
     from app.core.config import get_settings
     from app.database.delegation_repository import DelegationRepository
-    from app.services.research_session_store import ResearchSessionStore
     from app.schemas.agent_decision_schema import AgentDecision
     from app.schemas.agent_schema import AgentRequest
     from app.schemas.delegation_schema import DelegationGrant
     from app.services.durable_execution_service import active_runtime
     from app.services.research_conversation_service import ResearchConversationService
+    from app.services.research_session_store import ResearchSessionStore
 
     repo = ResearchSessionStore(db)
     repo.save("s", "failed", "test", {"editable_research_state": {"topic": "test"}})
@@ -605,9 +614,10 @@ def test_losing_job_cancel_race_does_not_cancel_live_runtime(db, monkeypatch):
 
 def test_duplicate_job_delivery_never_executes_completed_job_again(db, monkeypatch):
     from sqlalchemy.orm import sessionmaker
+
     from app.database.repositories import ResearchJobRepository
-    from app.services.research_job_service import ResearchJobService
     from app.services.research_conversation_service import ResearchConversationService
+    from app.services.research_job_service import ResearchJobService
     ResearchJobRepository(db).create("job", "s", {"session_id": "s", "user_query": "test"})
     db.commit()
     calls = []
@@ -637,6 +647,7 @@ def test_expired_lease_cannot_be_revived_by_same_owner(db, monkeypatch):
 def test_write_waiting_for_sqlite_writer_cannot_use_expired_lease(db, monkeypatch, operation):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
+
     from sqlalchemy import event
     monkeypatch.setattr(ResearchRuntimeRepository, "_start_heartbeat", lambda self: None)
     repo = ResearchRuntimeRepository(db, "waiting", ttl=10)
@@ -839,6 +850,7 @@ def test_heartbeat_renews_through_independent_connection_when_worker_session_clo
 def test_heartbeat_renews_while_worker_session_is_conversely_hammered(db):
     """工作线程在无锁情况下高频使用自己的 Session 时，心跳续约不得被打断。"""
     import threading
+
     from sqlalchemy import event, text
 
     engine = db.bind
@@ -899,9 +911,9 @@ def test_checkpoint_gate_raises_stale_once_lease_expired(db):
 
 def test_llm_layer_converts_lease_conflict_to_stale_termination(db):
     """账本 CAS/租约冲突冒到 LLM 边界时必须转为 Stale，不得包装成可降级 LLM 失败。"""
-    from app.services.llm_service import LLMService
     from app.agent.execution_budget import AgentExecutionStale
     from app.database.runtime_repository import RuntimeConflict
+    from app.services.llm_service import LLMService
 
     service = LLMService()
     service.api_key, service.backup_enabled = "test", False
@@ -982,9 +994,9 @@ def test_budget_update_rejects_owned_runtime_and_queued_job(db):
 def test_react_observation_commits_with_task_and_is_restored_without_reexecution(db):
     from app.agent.react_context import ReActContext
     from app.schemas.agent_decision_schema import AgentDecision
+    from app.services.llm_service import LLMService
     from app.services.research_artifact_service import ResearchArtifactService
     from app.services.research_execution_service import _STORE
-    from app.services.llm_service import LLMService
 
     current = state()
     ReActContext(current).proposed(AgentDecision(

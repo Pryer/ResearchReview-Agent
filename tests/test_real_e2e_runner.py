@@ -1,20 +1,26 @@
 """隔离 Runner 的失败留档与审查契约；禁止真实 Provider 调用。"""
 import copy
 import csv
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from scripts.e2e_reporting import (
-    claim_rows, evaluation_summary, export_reports, paper_report, refresh_summary,
-    source_identity, write_csv, CLAIM_COLUMNS,
+    CLAIM_COLUMNS,
+    claim_rows,
+    evaluation_summary,
+    export_reports,
+    paper_report,
+    refresh_summary,
+    source_identity,
+    write_csv,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -166,7 +172,8 @@ def test_readable_span_does_not_turn_contradicted_claim_into_human_support():
 
 
 def test_released_draft_review_uses_frozen_report_instead_of_later_candidate():
-    state=fixture_state();frozen=copy.deepcopy(state['claim_verification'])
+    state=fixture_state()
+    frozen=copy.deepcopy(state['claim_verification'])
     result={'status':'partial','body':'The method significantly improves performance [1].',
         'quality_gate':{'draft_released':True},'paper_cards':copy.deepcopy(state['paper_cards']),
         'claim_verification':frozen,'citation_map':{'p1':1}}
@@ -303,9 +310,10 @@ def test_historical_baseline_without_frozen_config_is_not_comparable():
 
 def test_observer_records_actual_queries_and_restores_methods_even_after_failure(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from scripts.e2e_observation import RunObserver
-    from app.storage.pgvector_store import PgVectorStore
+
     from app.services import retrieval_ranking_service as ranking
+    from app.storage.pgvector_store import PgVectorStore
+    from scripts.e2e_observation import RunObserver
     def search(*args, **kwargs):
         return [(1, 0.9)]
     def rank(state, **kwargs):

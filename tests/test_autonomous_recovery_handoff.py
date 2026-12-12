@@ -1,19 +1,17 @@
 """恢复耗尽不空转；新证据必须重新授权后才进入写作，终态关闭恢复记录。"""
-from tests.agent_decision_fakes import completed_verifier, accept_check_kwargs
 import json
 
 import pytest
 
 from app.agent import graph
-from app.agent.recovery import recovery_loop
 from app.agent.action_registry import allowed_actions, recovery_handoff_action
 from app.agent.context_builder import build_main_agent_context
-from app.agent.recovery.evidence_recovery import targeted_search_kind
-from tests.reference_v1.main_loop import _progress_fingerprint
-from app.agent.nodes.verification import claim_plan_node, claim_evidence_gate_node
 from app.agent.deliverable_router import check_generation_readiness
+from app.agent.nodes.verification import claim_plan_node
+from app.agent.recovery import recovery_loop
+from app.agent.recovery.evidence_recovery import targeted_search_kind
 from app.core.config import get_settings
-from tests.test_main_delegation_context import agent_artifacts
+from tests.reference_v1.main_loop import _progress_fingerprint
 
 
 def test_pending_hybrid_candidates_do_not_offer_empty_fetch():
@@ -200,7 +198,7 @@ class Decisions:
 
 
 @pytest.mark.parametrize('usable', [39, 40])
-def test_recovery_returns_to_main_before_claims_and_writing(monkeypatch, usable, agent_artifacts):
+def test_recovery_returns_to_main_before_claims_and_writing(legacy_pipeline, observe_calls, monkeypatch, usable, agent_artifacts):
     from tests.test_main_agent_loop import NativeDecisionLLM
     state = _state()
     state.update(session_id='recovery-test', retrieval_profile={'mode': 'hybrid'})
@@ -239,9 +237,8 @@ def test_recovery_returns_to_main_before_claims_and_writing(monkeypatch, usable,
         calls.append('claims')
         claim_plan_node(current, llm=None)
 
-    def gate(current):
-        calls.append('claim_gate')
-        claim_evidence_gate_node(current, llm=None)
+    observe_calls(graph.claim_evidence_gate_node, lambda args: calls.append("claim_gate"))
+    observe_calls(graph._verify_generated_draft, lambda args: calls.append("verify"))
 
     def write(current, **kwargs):
         calls.append('readiness')
@@ -259,10 +256,7 @@ def test_recovery_returns_to_main_before_claims_and_writing(monkeypatch, usable,
     monkeypatch.setattr(graph, 'extract_card_node', lambda current, **kwargs: current.update(paper_cards=[_card(0)]))
     monkeypatch.setattr(graph, 'validate_routes_node', routes)
     monkeypatch.setattr(graph, 'claim_plan_node', claims)
-    monkeypatch.setattr(graph, '_run_claim_evidence_gate', gate)
     monkeypatch.setattr(graph, '_generate_deliverables_or_block', write)
-    monkeypatch.setattr(graph, '_verify_generated_draft', completed_verifier(lambda current: calls.append('verify')))
-    monkeypatch.setattr(graph, 'final_answer_node', accept_check_kwargs(lambda current: None))
     output = graph._run_autonomous_pipeline(state)
     assert all(e.get('code') == 'main_agent_blocked' for e in state.get('errors') or []), state.get('errors')
     assert calls == ['search', 'routes', 'claims', 'claim_gate', 'readiness', *(['verify'] if usable >= 40 else [])]
@@ -272,7 +266,8 @@ def test_recovery_returns_to_main_before_claims_and_writing(monkeypatch, usable,
     assert output['status'] == 'blocked'
     assert state['required_reference_count'] == 40
     assert (state['start_year'], state['end_year']) == (2024, 2026)
-    assert not state['quality_gate']['draft_released']
+    assert not output['quality_gate']['draft_released']
+    assert output['body'] == ''
 
 
 def test_route_validation_counts_as_progress_but_diagnostic_history_does_not():
@@ -285,7 +280,7 @@ def test_route_validation_counts_as_progress_but_diagnostic_history_does_not():
 
 
 @pytest.mark.parametrize('terminal', ['blocked', 'failed', 'cancelled'])
-def test_terminal_recovery_does_not_remain_started(monkeypatch, terminal):
+def test_terminal_recovery_does_not_remain_started(legacy_pipeline, monkeypatch, terminal):
     from tests.reference_v1.main_loop import MainAgentLoop
     state = _state()
     state['active_quality_recovery'] = {'action': 'TARGETED_SEARCH'}
@@ -299,7 +294,7 @@ def test_terminal_recovery_does_not_remain_started(monkeypatch, terminal):
     assert 'progress_after' in state['quality_recovery_history'][-1]
 
 
-def test_blocked_recovery_with_pending_mandatory_action_is_closed(monkeypatch):
+def test_blocked_recovery_with_pending_mandatory_action_is_closed(legacy_pipeline, monkeypatch):
     from tests.reference_v1.main_loop import MainAgentLoop
     state = _state()
     state['active_quality_recovery'] = {'action': 'TARGETED_SEARCH'}

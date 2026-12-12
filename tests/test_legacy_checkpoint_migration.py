@@ -1,5 +1,6 @@
 """v1活动委派通过同一CAS快照迁移，已提交动作不重放。"""
 import copy
+
 import pytest
 from sqlalchemy import select
 
@@ -15,12 +16,12 @@ from app.database.models import ResearchDelegationModel
 from app.database.runtime_repository import RuntimeConflict
 from app.schemas.agent_decision_schema import AgentDecision
 from app.schemas.agent_task_schema import AgentRole
-from app.services.durable_execution_service import durable_scope, active_runtime
+from app.services.durable_execution_service import active_runtime, durable_scope
 from app.services.legacy_checkpoint_migration import migrate_active
 from app.services.research_artifact_service import ResearchArtifactService
-from tests.test_v2_delegation_runtime import db, state
 from tests.test_subagent_react import ScriptedLLM
 from tests.test_tool_execution import events
+from tests.test_v2_delegation_runtime import state
 
 
 def legacy(current, role='search', operation='search_and_rank', rounds=2):
@@ -66,17 +67,17 @@ def test_committed_legacy_action_is_imported_without_reexecution(db):
 
 
 def test_old_analysis_verification_moves_to_check_and_revalidates(db):
-    from tests.test_main_quality_loop import prepared
-    from tests.test_check_agent import checked
-    current = prepared()
-    current.update(session_id='v2', review='Original candidate', check_report={'verdict': 'passed'})
+    from tests.review_cases import review_case, verify_candidate
+    current = review_case('v2')
+    original = current['review']
+    current['check_report'] = {'verdict': 'passed'}
     legacy(current, role='analysis', operation='validate_result')
     current['subagent_sessions']['analysis']['active']['completed_operations'] = ['validate_result']
     calls = []
     def checker(w, args):
         calls.append(w['active_agent_role'])
-        assert w['review'] == 'Original candidate' and not w.get('check_report')
-        checked(w)
+        assert w['review'] == original and not w.get('check_report')
+        verify_candidate(w)
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         result = TaskMainLoop(ScriptedLLM({'main_agent_decision': [('request_finish', {})]})).run(
             current, handlers={'validate_result': checker}, finish_validator=lambda s: not s.get('pending_result_validation'))
@@ -87,12 +88,16 @@ def test_old_analysis_verification_moves_to_check_and_revalidates(db):
 def test_unknown_or_unproven_history_fails_without_mutating_checkpoint(db, problem):
     current = legacy(state())
     old = current['subagent_sessions']['search']['active']
-    if problem == 'goal': current['required_reference_count'] = 8
-    elif problem == 'role': current['active_subagent'] = 'unknown'
-    else: old.update(completed_operations=['search_and_rank'], last_result={'task_id': 'invented'})
+    if problem == 'goal':
+        current['required_reference_count'] = 8
+    elif problem == 'role':
+        current['active_subagent'] = 'unknown'
+    else:
+        old.update(completed_operations=['search_and_rank'], last_result={'task_id': 'invented'})
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         before = copy.deepcopy(current)
-        with pytest.raises(RuntimeConflict): migrate_active(current)
+        with pytest.raises(RuntimeConflict):
+            migrate_active(current)
         before['agent_execution_budget']['elapsed_seconds'] = current['agent_execution_budget']['elapsed_seconds']
         assert current == before
         assert db.scalar(select(ResearchDelegationModel)) is None
@@ -103,10 +108,12 @@ def test_migration_failure_rolls_back_grant_and_marker_atomically(db, monkeypatc
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         original = ResearchArtifactService.validate_payload
         def fail(payload, *, max_bytes=262144):
-            if max_bytes == 8 * 1024 * 1024: raise ValueError('migration snapshot failure')
+            if max_bytes == 8 * 1024 * 1024:
+                raise ValueError('migration snapshot failure')
             return original(payload, max_bytes=max_bytes)
         monkeypatch.setattr(ResearchArtifactService, 'validate_payload', staticmethod(fail))
-        with pytest.raises(ValueError): migrate_active(current)
+        with pytest.raises(ValueError):
+            migrate_active(current)
         assert current['active_subagent'] == 'search' and not current.get('active_delegation_id')
         assert db.scalar(select(ResearchDelegationModel)) is None
         monkeypatch.setattr(ResearchArtifactService, 'validate_payload', staticmethod(original))
@@ -126,9 +133,9 @@ def test_exhausted_old_rounds_do_not_gain_new_execution_allowance(db, monkeypatc
 
 
 def test_resume_prefers_runtime_checkpoint_and_explicit_architecture_config(db, monkeypatch):
-    from app.services.research_session_store import ResearchSessionStore
-    from app.services.research_conversation_service import ResearchConversationService
     from app.schemas.agent_schema import AgentRequest
+    from app.services.research_conversation_service import ResearchConversationService
+    from app.services.research_session_store import ResearchSessionStore
     current = legacy(state())
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         current['effective_config'] = {'revision': 2, 'values': {'agent_architecture_version': 'v2'}}
@@ -165,9 +172,10 @@ def test_committed_history_does_not_silently_consume_ambiguous_mandatory_queue(d
 
 
 def test_migration_does_not_overwrite_a_concurrent_business_version(db, monkeypatch):
-    from app.database.models import ResearchWorkVersionModel
     from sqlalchemy import update
     from sqlalchemy.orm import Session
+
+    from app.database.models import ResearchWorkVersionModel
     current = legacy(state())
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         cached = ResearchWorkVersionModel(session_id='v2', version=0)

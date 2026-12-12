@@ -1,7 +1,9 @@
 """Count actual work: final query dedupe, per-provider completion and dependency caches."""
 import copy
+
 import pytest
-from app.core.config import get_settings,Settings
+
+from app.core.config import Settings, get_settings
 from app.core.source_capabilities import sanitize_search_keyword
 
 
@@ -23,7 +25,8 @@ def test_provider_channels_cached_separately_and_windows_not_conflated(monkeypat
     calls=[]
     monkeypatch.setattr(tool,'_search_arxiv',lambda *args:(calls.append(args) or []))
     ledger={}
-    for _ in range(2):tool.search_papers('retrieval augmented generation',2020,2023,10,sources=['arxiv'],query_ledger=ledger)
+    for _ in range(2):
+        tool.search_papers('retrieval augmented generation',2020,2023,10,sources=['arxiv'],query_ledger=ledger)
     assert len(calls)==2 and {a[-1] for a in calls}=={'date','relevance'}
     tool.search_papers('retrieval augmented generation',2021,2023,10,sources=['arxiv'],query_ledger=ledger)
     assert len(calls)==4
@@ -35,11 +38,13 @@ def test_provider_failure_is_retryable_not_cached_as_empty(monkeypatch):
     calls=[]
     def source(*args):
         calls.append(args)
-        if len(calls)==1:raise TimeoutError('timeout')
+        if len(calls)==1:
+            raise TimeoutError('timeout')
         return []
     monkeypatch.setattr(tool,'_search_arxiv',source)
     ledger={}
-    for _ in range(3):tool.search_papers('RAG',2020,2023,10,sources=['arxiv'],query_ledger=ledger,enable_dual_channel=False)
+    for _ in range(3):
+        tool.search_papers('RAG',2020,2023,10,sources=['arxiv'],query_ledger=ledger,enable_dual_channel=False)
     assert len(calls)==2 and next(iter(ledger.values()))['status']=='empty'
 
 
@@ -53,24 +58,28 @@ def test_gap_query_keeps_a_slot_when_many_branches_exist():
 
 
 def test_chunk_rerank_uses_query_content_cache(tmp_path):
-    from tests.test_chunk_retriever import Encoder,Reranker,chunks,TARGET
     from app.tools.chunk_retriever import retrieve_chunks
+    from tests.test_chunk_retriever import TARGET, Encoder, Reranker, chunks
     cfg=Settings(_env_file=None,card_vector_backend='numpy',retrieval_cache_dir=str(tmp_path),
         retrieval_embedding_dimension=2,card_chunk_enable_rerank=True)
-    source=chunks(TARGET);reranker=Reranker()
-    for _ in range(2):retrieve_chunks('p',source,settings=cfg,embedding_client=Encoder(),reranker_client=reranker)
+    source=chunks(TARGET)
+    reranker=Reranker()
+    for _ in range(2):
+        retrieve_chunks('p',source,settings=cfg,embedding_client=Encoder(),reranker_client=reranker)
     assert len(reranker.calls)==7
 
 
 def test_card_cache_reuses_raw_evidence_but_refreshes_eligibility(monkeypatch):
-    from tests.test_draft_delivery_policy import draft_state
-    from app.agent.nodes.extraction import extract_card_node
     from app.agent.extraction_reuse import extraction_fingerprint
-    s=draft_state();s['paper_details'][0].update(abstract='unchanged source',_topic_relation='direct',_eligible_deliverables=['research_background'])
+    from app.agent.nodes.extraction import extract_card_node
+    from tests.test_draft_delivery_policy import draft_state
+    s=draft_state()
+    s['paper_details'][0].update(abstract='unchanged source',_topic_relation='direct',_eligible_deliverables=['research_background'])
     paper=s['paper_details'][0]
     key=extraction_fingerprint(paper,None,s['topic'],get_settings())
     s['extraction_cache']={key:copy.deepcopy(s['paper_cards'][0])}
-    paper['_rank_score']=.01;paper['_eligible_deliverables']=['research_background','narrative_review']
+    paper['_rank_score']=.01
+    paper['_eligible_deliverables']=['research_background','narrative_review']
     monkeypatch.setattr('app.tools.extract_paper_card.batch_extract_paper_cards',lambda papers,*a,**kw:([] if not papers else pytest.fail('unchanged raw source re-extracted')))
     extract_card_node(s)
     assert s['paper_cards'][0]['eligible_deliverables']==['research_background','narrative_review']
@@ -155,9 +164,10 @@ def test_failed_reextraction_does_not_restore_stale_card(monkeypatch):
 
 
 def test_full_text_chunk_responses_are_reused_and_offsets_rechecked():
-    from tests.test_full_text_extraction import PAPER,Model,parsed,METHOD,RESULT
     from app.tools.extract_paper_card import extract_paper_card
-    source=parsed(METHOD,RESULT);model=Model()
+    from tests.test_full_text_extraction import METHOD, PAPER, RESULT, Model, parsed
+    source=parsed(METHOD,RESULT)
+    model=Model()
     first=extract_paper_card(PAPER,source,model)
     count=len(model.calls)
     second=extract_paper_card(PAPER,source,model)
@@ -173,8 +183,8 @@ def test_full_text_chunk_responses_are_reused_and_offsets_rechecked():
 
 
 def test_failed_chunk_cache_never_becomes_successful_evidence():
-    from tests.test_full_text_extraction import PAPER,Model,parsed,METHOD
     from app.tools.extract_paper_card import extract_paper_card
+    from tests.test_full_text_extraction import METHOD, PAPER, Model, parsed
     first=extract_paper_card(PAPER,parsed(METHOD),Model(TimeoutError('temporary')))
     assert first.extraction_coverage.chunks[0].status=='failed'
     second=extract_paper_card(PAPER,parsed(METHOD),Model())

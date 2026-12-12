@@ -6,17 +6,17 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from datetime import datetime
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import statistics
 import subprocess
 import sys
 import threading
 import time
+from collections import Counter
+from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,10 +44,11 @@ def main():
                      APP_LOG_DIR=str(output / "logs"), RESEARCH_JOB_MAX_WORKERS="2",
                      RESEARCH_JOB_MAX_PENDING="20", CNKI_ENABLED="false")
     from sqlalchemy import event, select
-    from app.database.db import engine, SessionLocal
+
+    from app.database.db import SessionLocal, engine
     from app.database.models import Base, ResearchJobModel, ResearchRuntimeModel
-    from app.services.durable_runtime import ResearchRuntimeRepository
     from app.schemas.agent_schema import AgentRequest
+    from app.services.durable_runtime import ResearchRuntimeRepository
     from app.services.research_conversation_service import ResearchConversationService
     from app.services.research_job_service import ResearchJobService
     Base.metadata.create_all(engine)

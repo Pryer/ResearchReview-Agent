@@ -1,8 +1,9 @@
 """持续监控指定 Job ID，每 5 秒打印一次进度。"""
 import sys
-import requests
 import time
 from datetime import datetime
+
+import requests
 
 JOB_ID = sys.argv[1] if len(sys.argv) > 1 else "ad349cfaed8645a4bb6f63be6a570d33"
 API_BASE = "http://localhost:8000"

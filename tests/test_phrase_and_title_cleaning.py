@@ -6,8 +6,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from app.clients.arxiv_client import _format_arxiv_query, search_arxiv
-from app.schemas.paper_schema import PaperMetadata
-from app.utils.deduplicate import deduplicate_papers, normalize_title, title_similarity
+from app.utils.deduplicate import deduplicate_papers, title_similarity
 from app.utils.title_cleaner import clean_abstract, clean_title, clean_venue
 
 

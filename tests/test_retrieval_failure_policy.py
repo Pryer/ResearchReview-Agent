@@ -323,7 +323,7 @@ def provider_request(name):
 
 
 def provider_module(name):
-    from app.clients import openalex_client, arxiv_client
+    from app.clients import arxiv_client, openalex_client
 
     return {
         "crossref": crossref_client,
@@ -696,8 +696,9 @@ def test_arxiv_failed_phrase_does_not_retry_as_loose_query(status, monkeypatch):
 
 
 def test_arxiv_token_timeout_preserves_rate_limit_diagnostic(monkeypatch):
-    from app.clients import arxiv_client as arxiv
     from types import SimpleNamespace
+
+    from app.clients import arxiv_client as arxiv
 
     acquired, sent = [], []
     monkeypatch.setattr(

@@ -9,13 +9,13 @@
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from hashlib import sha256
 import json
 import math
-from pathlib import Path
 import sys
 import time
+from collections import defaultdict
+from hashlib import sha256
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -111,7 +111,8 @@ def evaluate(snapshot_path, qrels_path, profile_path, allow_subset_qrels=False,
                                                 include_channel_rankings=True)
         ce, ce_report = rank_candidates(state, settings=settings, include_rerank=True)
         durations.append(time.monotonic() - t0)
-        by_id = lambda collection: [str(paper.get("paper_id")) for paper in collection]
+        def by_id(collection):
+            return [str(paper.get("paper_id")) for paper in collection]
         rankings = {
             "rules": by_id(rules),
             "bm25": (fusion_report.get("channel_rankings") or {}).get("bm25", []),

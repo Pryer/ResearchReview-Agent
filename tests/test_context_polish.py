@@ -2,11 +2,11 @@ import copy
 import json
 from unittest.mock import patch
 
+from app.agent.context_builder import _prewriting_projection, build_main_agent_context
 from app.agent.context_compaction import compact_main_context
-from app.agent.context_builder import build_main_agent_context, _prewriting_projection
 from app.agent.execution_budget import budget_scope
 from app.agent.react_context import status_projection
-from app.schemas.context_schema import MainAgentContext, KeyEvidence, OpenQuestion
+from app.schemas.context_schema import KeyEvidence, MainAgentContext, OpenQuestion
 
 
 def test_communication_is_trimmed_before_evidence_and_source_is_unchanged():
@@ -36,14 +36,11 @@ def test_latest_unresolved_help_and_hard_constraints_survive_compaction():
     assert result.goal == context.goal and result.open_questions == context.open_questions
 
 
-def test_readiness_cache_retains_alternating_views_and_is_bounded(monkeypatch):
+def test_readiness_cache_retains_alternating_views_and_is_bounded(observe_calls):
     import app.agent.deliverable_router as router
-    original = router.check_generation_readiness
+
     calls = []
-    def counted(state):
-        calls.append(True)
-        return original(state)
-    monkeypatch.setattr(router, 'check_generation_readiness', counted)
+    observe_calls(router.check_generation_readiness, calls.append)
     current = {'core_deliverables': ['research_background']}
     with budget_scope(current) as active:
         for _ in range(3):
@@ -86,8 +83,8 @@ def test_subagent_builds_one_context_and_reads_fresh_authoritative_controls():
 
 
 def test_history_experiment_is_offline_and_reports_tradeoff():
-    from scripts.benchmark_status_history import experiment
     from scripts.benchmark_review_quality import offline
+    from scripts.benchmark_status_history import experiment
     with offline():
         data = experiment(3)
     append = data['results']['append']

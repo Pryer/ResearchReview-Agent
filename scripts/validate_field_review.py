@@ -1,9 +1,9 @@
 """验证独立人工签署与原文，不按前端complete或human_gold直接验收。"""
 import argparse
-from hashlib import sha256
 import json
-from pathlib import Path
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from app.services.field_review_validation import validate_field_review

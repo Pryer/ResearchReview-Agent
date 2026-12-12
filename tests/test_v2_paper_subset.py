@@ -1,5 +1,6 @@
 """显式论文子集的输入/工具授权与局部合并，不覆盖其他论文。"""
 import copy
+
 import pytest
 
 from app.agent.execution_budget import budget_scope
@@ -7,11 +8,11 @@ from app.agent.policy.authorization import AuthorizationPolicy
 from app.database.runtime_repository import RuntimeConflict
 from app.schemas.delegation_schema import DelegationRequest
 from app.services.durable_execution_service import durable_scope
-from app.services.research_delegation_service import run_delegation
 from app.services.research_artifact_service import ResearchArtifactService
+from app.services.research_delegation_service import run_delegation
 from app.services.tool_execution import execute_tool
-from tests.test_v2_delegation_runtime import db, state
 from tests.test_tool_execution import events
+from tests.test_v2_delegation_runtime import state
 
 
 def current_state():
@@ -55,8 +56,10 @@ def test_subset_rejects_outside_paper_writes_and_tools(db, mutation):
     current = current_state()
     before = copy.deepcopy(current['paper_cards'])
     def extract(w, args):
-        if mutation == 'card': w['paper_cards'] = [{'paper_id': 'p2', 'title': 'unauthorized'}]
-        elif mutation == 'cache': w['extraction_cache']['new'] = {'paper_id': 'p2'}
+        if mutation == 'card':
+            w['paper_cards'] = [{'paper_id': 'p2', 'title': 'unauthorized'}]
+        elif mutation == 'cache':
+            w['extraction_cache']['new'] = {'paper_id': 'p2'}
         elif mutation == 'artifact':
             ResearchArtifactService(db).persist_payload(session_id='v2', artifact_type='paper_card', payload={'value': {'paper_id': 'p2'}})
         else:

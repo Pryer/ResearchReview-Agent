@@ -1,14 +1,14 @@
 """A/B/C/D 的最小反例与正向约束，所有模型调用均为替身。"""
 import json
 from copy import deepcopy
+
 import pytest
 
 from app.schemas.paper_schema import PaperCard
-from app.tools.extract_paper_card import _attach_evidence, _quality_gate, extract_paper_card
+from app.tools.extract_paper_card import _attach_evidence, _quality_gate
 from app.tools.verify_claims import verify_review_claims
 from app.utils.deduplicate import deduplicate_papers
 from tests.card_fixtures import source_card
-
 
 METHOD = "We use a dual encoder method for document retrieval."
 
@@ -139,8 +139,8 @@ def test_b_shared_doi_is_stronger_than_conflicting_weak_metadata():
 
 def test_c_serialized_legacy_true_flag_is_reauthorized_before_writing():
     from app.agent.claim_plan import _is_author_stated
-    from app.tools.write_deliverable import _writer_inputs
     from app.schemas.deliverable_schema import WritingPlan, WritingSection
+    from app.tools.write_deliverable import _writer_inputs
     card = source_card({"paper_id":"p1","title":"Study","abstract":METHOD}).model_dump(mode="json")
     claim = card["field_claims"]["method"][0]
     claim["claim"] = METHOD.replace("We use","We do not use")
@@ -198,8 +198,8 @@ def test_old_verified_draft_is_quarantined_even_with_best_effort():
 
 @pytest.mark.parametrize("issue", ["source_unverified","insufficient_context"])
 def test_source_and_context_failures_are_hard_even_with_high_overall_support(issue):
-    from app.tools.verify_claims import _ENTAILMENT_VERIFIER_VERSION
     from app.agent.nodes.synthesis import _apply_final_quality_gate
+    from app.tools.verify_claims import _ENTAILMENT_VERIFIER_VERSION
     state = {"review":"A synthetic draft.","best_effort_generation":True,
              "claim_verification":{"valid":False,"claims":[{"issues":[issue]}],
                                    "verifier_version":_ENTAILMENT_VERIFIER_VERSION},

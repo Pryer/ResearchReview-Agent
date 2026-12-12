@@ -7,21 +7,21 @@
 """
 
 import pytest
+
+from app.agent.search_plan_builder import build_semantic_search_branches
 from app.agent.writing_plan import (
-    build_writing_plan,
     _absorb_focus_label,
     _evaluate_focus_coverage,
     _semantic_route_name,
-    _merge_and_select_themes,
+    build_writing_plan,
 )
-from app.agent.search_plan_builder import build_semantic_search_branches
 from app.deliverables.renderers.status_renderer import StatusRenderer
 from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan, WritingSection
 from app.schemas.research_plan_schema import (
-    ResearchSemanticFrame,
-    ResearchMode,
-    ResearchMethod,
     EvidenceRequirement,
+    ResearchMethod,
+    ResearchMode,
+    ResearchSemanticFrame,
 )
 
 
@@ -52,8 +52,8 @@ def _make_paper_card(paper_id: str, title: str, summary: str = "", method: str =
             },
             {
                 "field": "results",
-                "claim": f"在标准基准数据集上提升了识别准确率",
-                "statement": f"在标准基准数据集上提升了识别准确率",
+                "claim": "在标准基准数据集上提升了识别准确率",
+                "statement": "在标准基准数据集上提升了识别准确率",
             },
         ],
         "field_claims": {

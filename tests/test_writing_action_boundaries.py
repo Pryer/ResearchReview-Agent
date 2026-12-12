@@ -1,14 +1,14 @@
 """真实规划、写后验证与 Controller 提交契约的组合回归；外部模型使用替身。"""
-import json
 import copy
+import json
 
 import pytest
 
 from app.agent import graph
 from app.agent.action_contracts import validate_patch
 from app.agent.action_registry import ACTION_REGISTRY
-from tests.reference_v1.main_loop import MainAgentLoop
 from app.agent.writing_plan import build_writing_plan
+from tests.reference_v1.main_loop import MainAgentLoop
 
 
 class OutlineLLM:
@@ -63,7 +63,7 @@ def test_background_outline_is_local_and_cannot_be_reused_from_old_state():
 
 
 @pytest.mark.parametrize('operation', ['generate_deliverables', 'rewrite_sections', 'validate_result'])
-def test_real_postwriting_checks_commit_without_releasing_insufficient_draft(monkeypatch, operation):
+def test_real_postwriting_checks_commit_without_releasing_insufficient_draft(legacy_pipeline, monkeypatch, operation):
     state = _state()
     llm = OutlineLLM()
     draft = state.pop('review') + '已有研究以课堂互动为对象，记录课堂行为并讨论不同观察条件下的方法适用性，相关结论仍须由独立核验确认。'
@@ -76,8 +76,6 @@ def test_real_postwriting_checks_commit_without_releasing_insufficient_draft(mon
         current['review'] = draft
 
     monkeypatch.setattr(graph, '_generate_deliverables_or_block', generate)
-    # 此回归不调用外部语义模型；不替换确定性的对齐、引用授权或最终质量门禁。
-    monkeypatch.setattr(graph, 'verify_claims_node', lambda current, **kwargs: current)
     if operation == 'validate_result':
         generate(state)
 
@@ -143,34 +141,32 @@ def test_rejected_writing_blocks_both_entrypoints_before_creating_task(rejected_
 
 
 @pytest.mark.parametrize('operation', ['generate_deliverables', 'rewrite_sections'])
-def test_rejected_candidate_restores_verified_draft_without_second_mutating_validation(monkeypatch, operation):
-    state = _state()
-    state['writing_plans'] = [build_writing_plan('research_background', state).model_dump(mode='json')]
-    state.update(quality_gate={'passed': False, 'draft_released': False},
-                 agent_orchestration_mode='autonomous',
-                 reference_coverage_stats={'final_valid': 40},
-                 claim_verification={'unsupported': 0},
+def test_rejected_candidate_restores_verified_draft_without_second_mutating_validation(legacy_pipeline, observe_calls, monkeypatch, operation):
+    from tests.agent_decision_fakes import EntailmentModel
+    from tests.review_cases import check_task, legacy_candidate, submit_review, validate_review
+
+    state, text = legacy_candidate()
+    state.update(agent_orchestration_mode='autonomous', core_deliverables=['research_background'],
                  claim_verification_cache={'original': {'status': 'supported'}},
                  section_checkpoints={'original': {'text': '旧章节'}}, answer='旧稿说明')
-    state['autonomous_verified_fingerprint'] = graph._draft_fingerprint(state)
-    from tests.agent_decision_fakes import checked_result
-    checked_result(state)
-    state['autonomous_verified_fingerprint'] = graph._draft_fingerprint(state)
+    state['writing_plans'] = [build_writing_plan('research_background', state).model_dump(mode='json')]
+    text = text.replace("研究现状", "研究背景").replace("研究讨论", "研究探讨", 1)
+    submit_review(state, text)
+    check_task(state, lambda working: validate_review(working, EntailmentModel("研究探讨")))
+    assert state["quality_gate"]["passed"] is False
+    assert state["unique_valid_cited_paper_count"] == 40
     previous = copy.deepcopy(state)
     validations = []
     def generate(current, **kwargs):
         current['review'] = '候选较差正文，已有研究以课堂互动为对象，记录课堂行为并讨论不同观察条件下的方法适用性，相关结论仍须由独立核验确认。'
         current['section_checkpoints'] = {'candidate': {'text': '新章节'}}
-    def verify(current, **kwargs):
-        validations.append(current['review'])
-        assert kwargs.get('read_only') is True
-        current['reference_coverage_stats'] = {'final_valid': 38}
-        current['claim_verification_cache'] = {'candidate': {'status': 'unsupported'}}
+    def verify(args):
+        assert args["read_only"] is True
+        validations.append(args["state"]["review"])
+
+    observe_calls(graph._verify_generated_draft, verify)
     monkeypatch.setattr(graph, '_get_llm', lambda: OutlineLLM())
     monkeypatch.setattr(graph, '_generate_deliverables_or_block', generate)
-    monkeypatch.setattr(graph, '_verify_generated_draft', verify)
-    monkeypatch.setattr('app.agent.nodes.synthesis._apply_final_quality_gate', lambda s: s.update(quality_gate={'passed': False}))
-    monkeypatch.setattr('app.agent.recovery.generation_recovery.candidate_is_not_worse', lambda a, b: False)
     def run(loop, current, *, handlers, **kwargs):
         loop.controller.execute(role=ACTION_REGISTRY[operation].role, operation=operation,
             objective='验证候选回滚', state=current,
@@ -189,7 +185,7 @@ def test_rejected_candidate_restores_verified_draft_without_second_mutating_vali
     assert state['recovery_candidate_rejections'][-1]['operation'] == operation
 
 
-def test_legacy_partial_draft_with_unsupported_claims_cannot_finish(monkeypatch):
+def test_legacy_partial_draft_with_unsupported_claims_cannot_finish(legacy_pipeline, monkeypatch):
     state = _state()
     state.update(quality_gate={'passed': False, 'draft_released': True, 'partial_success': True},
                  agent_orchestration_mode='autonomous',

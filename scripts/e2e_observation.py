@@ -1,8 +1,8 @@
 """仅供独立 E2E 进程使用的运行观察；不改变业务返回值和异常。"""
+import json
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from functools import wraps
-import json
 from hashlib import sha256
 from threading import Lock
 from unittest.mock import patch
@@ -44,15 +44,15 @@ class RunObserver:
 
     @contextmanager
     def installed(self):
+        from app.agent.react_context import ContextBudgetExceeded
+        from app.agent.runtime.errors import AgentDecisionError
+        from app.agent.task_main import TaskMainPolicy
         from app.clients.embedding_client import EmbeddingClient
         from app.clients.reranker_client import RerankerClient
         from app.services import retrieval_ranking_service as ranking
+        from app.services.llm_service import LLMService
         from app.storage.pgvector_store import PgVectorStore
         from app.tools import chunk_retriever
-        from app.services.llm_service import LLMService
-        from app.agent.task_main import TaskMainPolicy
-        from app.agent.runtime.errors import AgentDecisionError
-        from app.agent.react_context import ContextBudgetExceeded
         decide_method = TaskMainPolicy.decide
 
         def decide(policy, context, names, trajectory, **kwargs):

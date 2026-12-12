@@ -1,16 +1,17 @@
 """主控只选择任务Profile；专业动作、核验与最终结束由代码执行。"""
 import pytest
-from app.agent.task_main import TaskMainLoop
+
 from app.agent.execution_budget import budget_scope
+from app.agent.task_main import TaskMainLoop
 from app.services.durable_execution_service import durable_scope
-from tests.test_v2_delegation_runtime import db, state
 from tests.test_subagent_react import ScriptedLLM
+from tests.test_v2_delegation_runtime import state
 from tests.test_v2_search_runner import handlers
 
 
 def test_task_tool_scope_and_profiles_describe_actual_authorization_boundary():
-    from app.agent.task_main import TaskMainPolicy
     from app.agent.policy.capability_profiles import PROFILES
+    from app.agent.task_main import TaskMainPolicy
     policy = TaskMainPolicy(object())
     properties = policy.tools[0]['function']['parameters']['properties']
     assert set(properties['profile']['enum']) == set(PROFILES)
@@ -22,10 +23,11 @@ def test_task_tool_scope_and_profiles_describe_actual_authorization_boundary():
 
 @pytest.mark.parametrize('native', [False, True])
 def test_task_policy_exposes_only_currently_admitted_tools_and_profiles(native):
-    from app.agent.task_main import TaskMainPolicy
+    import copy
+
     from app.agent.context_builder import build_main_agent_context
     from app.agent.react_context import ReActContext
-    import copy
+    from app.agent.task_main import TaskMainPolicy
     class RecordingLLM(ScriptedLLM):
         def complete_tool_call(self, messages, *, tools, operation):
             self.tools = copy.deepcopy(tools)
@@ -146,6 +148,7 @@ def test_main_mandatory_task_uses_exact_single_operation(db):
         assert result == 'completed' and calls == ['search']
         assert not current.get('agent_mandatory_actions')
         from sqlalchemy import select
+
         from app.database.models import ResearchDelegationModel
         from app.schemas.delegation_schema import DelegationGrant
         grants = [DelegationGrant.model_validate_json(row.grant_json) for row in db.scalars(select(ResearchDelegationModel))]
@@ -172,11 +175,11 @@ def test_graph_can_select_v2_main_with_existing_search_finish_gate(db, monkeypat
 
 
 def test_task_main_hands_writer_to_independent_check_and_rejects_analysis(db):
-    from tests.test_main_quality_loop import prepared
-    from tests.test_check_agent import checked
     from app.agent.checking import check_is_current
-    current, calls = prepared(), []
-    current['session_id'] = 'v2'
+    from tests.review_cases import review_case, verify_candidate
+    current, calls = review_case('v2'), []
+    candidate_text = current.pop('review')
+    current['pending_result_validation'] = False
     llm = ScriptedLLM({'main_agent_decision': [
         ('delegate_agent', {'agent': 'writing', 'profile': 'draft_generation', 'goal': 'write'}),
         ('delegate_agent', {'agent': 'analysis', 'profile': 'evidence_build', 'goal': 'skip check'}),
@@ -184,10 +187,10 @@ def test_task_main_hands_writer_to_independent_check_and_rejects_analysis(db):
         ('request_finish', {})]})
     def writer(w, args):
         calls.append('write')
-        w.update(review='Candidate text [p0]', pending_result_validation=True)
+        w.update(review=candidate_text, pending_result_validation=True)
     def checker(w, args):
         calls.append('check')
-        checked(w)
+        verify_candidate(w)
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         result = TaskMainLoop(llm).run(current, handlers={
             'generate_deliverables': writer, 'validate_result': checker,
@@ -197,8 +200,8 @@ def test_task_main_hands_writer_to_independent_check_and_rejects_analysis(db):
 
 
 def test_old_task_configuration_upgrades_only_architecture_after_engine_retirement(monkeypatch):
-    from app.core.config import get_settings
     from app.agent.runtime_config import task_settings_scope
+    from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), 'agent_architecture_version', 'v2')
     current = {'effective_config': {'version': 'old', 'values': {'agent_main_max_rounds': 12}}}
     with task_settings_scope(current) as settings:

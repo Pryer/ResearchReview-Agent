@@ -5,7 +5,6 @@
 """
 
 import os
-import sys
 from pathlib import Path
 
 # 设置项目根目录

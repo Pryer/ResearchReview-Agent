@@ -1,32 +1,24 @@
 """新委派协议通过真实 SQLite/Controller 的独立提交与恢复。"""
 import copy
+
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from app.database.models import Base, ResearchDelegationModel, ResearchInvocationModel
-from app.database.delegation_repository import DelegationRepository
-from app.database.runtime_repository import RuntimeConflict
-from app.services.durable_execution_service import durable_scope, active_runtime
-from app.agent.execution_budget import budget_scope
-from app.agent.controller import AgentController
-from app.agent.runtime.action_executor import ActionExecutor
+
 from app.agent.context_builder import context_source_fingerprint
+from app.agent.controller import AgentController
+from app.agent.execution_budget import budget_scope
 from app.agent.policy.authorization import AuthorizationPolicy
-from app.schemas.delegation_schema import DelegationRequest, ActionInvocation
+from app.agent.runtime.action_executor import ActionExecutor
+from app.database.delegation_repository import DelegationRepository
+from app.database.models import ResearchDelegationModel, ResearchInvocationModel
+from app.database.runtime_repository import RuntimeConflict
+from app.schemas.delegation_schema import ActionInvocation, DelegationRequest
+from app.services.durable_execution_service import active_runtime, durable_scope
 
 
 def state():
     return {"session_id": "v2", "user_query": "test", "topic": "test", "steps": [], "errors": [],
             "research_plan": {"task_graph": []}, "agent_orchestration_mode": "autonomous"}
-
-
-@pytest.fixture
-def db(tmp_path):
-    engine = create_engine("sqlite:///" + str(tmp_path / "v2.db"), connect_args={"check_same_thread": False})
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        yield db
-    engine.dispose()
 
 
 def test_independent_action_cursor_observation_and_replay(db):
@@ -171,8 +163,9 @@ def test_mandatory_action_cannot_be_skipped_and_is_atomically_consumed(db):
 @pytest.mark.parametrize('fault', ['cancel', 'revoke', 'business_version', 'grant_revision'])
 def test_commit_rechecks_control_and_authority(db, fault):
     from sqlalchemy import update
-    from app.database.models import ResearchWorkVersionModel
+
     from app.agent.execution_budget import AgentExecutionCancelled
+    from app.database.models import ResearchWorkVersionModel
     current = state()
     cancelled = [False]
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
@@ -249,6 +242,7 @@ def test_committed_result_can_be_read_after_next_mandatory_action_changes(db):
 @pytest.mark.parametrize('verdict', ['deny', 'escalate'])
 def test_v2_sidecar_cannot_execute_denied_action(db, monkeypatch, verdict):
     from types import SimpleNamespace
+
     from app.core.config import get_settings
     monkeypatch.setattr(get_settings(), 'agent_sidecar_enabled', True)
     monkeypatch.setattr(get_settings(), 'agent_sidecar_review_actions', 'search_and_rank')

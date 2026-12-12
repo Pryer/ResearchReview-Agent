@@ -224,6 +224,7 @@ def test_source_position_corruption_rejected_before_model_extraction(store,setti
 
 def test_actual_database_to_paper_card_pipeline_with_mock_models(store,settings,monkeypatch):
     import json
+
     from app.tools.extract_paper_card import extract_paper_card
     from app.tools.parse_pdf import split_paper_sections
     monkeypatch.setattr("app.core.config.get_settings",lambda:settings)
@@ -291,3 +292,22 @@ def test_native_concurrent_claim_has_only_one_owner(store,settings):
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _:claim(),range(2)))
     assert sum(ticket is not None for ticket in results) == 1
+
+
+def test_cancelled_index_cleanup_propagates_stop_after_embedding_error(store, settings):
+    from threading import Event
+
+    from app.agent.execution_budget import AgentExecutionCancelled, budget_scope, check_execution
+    from app.services.chunk_indexer import ensure_chunk_index
+
+    parsed, chunks = retrieval_input()
+    cancelled = Event()
+
+    def embed(texts):
+        cancelled.set()
+        raise OSError("embedding interrupted")
+
+    with budget_scope({}, cancelled.is_set), pytest.raises(AgentExecutionCancelled) as caught:
+        ensure_chunk_index("p", parsed, chunks, chunks, store=store, settings=settings,
+                           embed=embed, check=check_execution)
+    assert isinstance(caught.value.__context__, OSError)

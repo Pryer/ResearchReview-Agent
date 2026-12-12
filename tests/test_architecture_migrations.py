@@ -1,9 +1,11 @@
 """数据库副本升级与备份回退；不对用户数据库执行降级或删除。"""
 import sqlite3
+
 import pytest
 from sqlalchemy import create_engine, inspect, select, update
-from app.database.models import ResearchRuntimeModel
+
 from app.database.architecture_migrations import migrate_architecture, versions
+from app.database.models import ResearchRuntimeModel
 
 
 def test_additive_upgrade_is_repeatable_preserves_old_data_and_backup(tmp_path):

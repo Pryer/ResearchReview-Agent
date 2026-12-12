@@ -1,10 +1,10 @@
 """离线证据漏斗和完整原文审查包；不调用Provider，不代填人工结论。"""
 from __future__ import annotations
+
 import argparse
+import json
 from collections import Counter
 from hashlib import sha256
-import html
-import json
 from pathlib import Path
 
 FIELDS = ('research_problem', 'method', 'dataset', 'metrics', 'results', 'contributions', 'limitations')
@@ -59,14 +59,17 @@ def field_funnel(chunks, retrieval, card, references, *, raw_card=None, attached
 
 def build_package(source_dir, evaluation_dir, output, *, review_only=False):
     output.mkdir(parents=True, exist_ok=False)
-    read = lambda p: json.loads(p.read_text(encoding='utf-8'))
+    def read(p):
+        return json.loads(p.read_text(encoding='utf-8'))
     sources = {d['parsed']['paper_id']: d for d in [read(p) for p in (source_dir/'chunk_sources').glob('*.json')]}
     retrievals = {} if review_only else {r['paper_id']: r['report'] for r in read(source_dir/'chunk_retrieval.json')['papers']}
     cards = read(evaluation_dir/'rate_limited_resume/paper_cards.json')
     references = [] if review_only else read(evaluation_dir/'reference_v2/model_reference.json')
     package, funnels, diagnoses = [], [], []
     for card in cards:
-        pid=card['paper_id']; data=sources[pid]; chunks=[c for c in data['chunks'] if not c['excluded']]
+        pid=card['paper_id']
+        data=sources[pid]
+        chunks=[c for c in data['chunks'] if not c['excluded']]
         if not review_only:
             rows=field_funnel(data['chunks'],retrievals[pid],card,[r for r in references if r['paper_id']==pid])
             funnels.append({'paper_id':pid,'title':card['title'],'fields':rows})
@@ -92,7 +95,8 @@ def build_package(source_dir, evaluation_dir, output, *, review_only=False):
         (output/name).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
     save('review_template.json',payload)
     if not review_only:
-        save('evidence_funnel.json',funnels);save('invalid_card_diagnosis.json',diagnoses)
+        save('evidence_funnel.json',funnels)
+        save('invalid_card_diagnosis.json',diagnoses)
     # 浏览器端仅渲染原文和未填写表单；隐藏检索排名及模型标签，减少锚定效应。
     embedded=json.dumps(payload,ensure_ascii=False).replace('<','\\u003c')
     page='''<!doctype html><html lang="zh"><meta charset="utf-8"><title>21项字段证据审查</title>

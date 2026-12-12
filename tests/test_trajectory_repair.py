@@ -1,14 +1,15 @@
 """轨迹中的目标丢失与重复发布回归，外部模型不参与。"""
 import copy
 from types import SimpleNamespace
+
 import pytest
 
 from tests.test_draft_delivery_policy import draft_state
 
 
 def test_published_candidate_is_not_offered_again():
-    from app.agent.delivery import publish_draft
     from app.agent.action_registry import allowed_actions
+    from app.agent.delivery import publish_draft
     state = draft_state()
     assert 'publish_draft' in allowed_actions(state)
     publish_draft(state)
@@ -46,8 +47,8 @@ def test_section_type_maps_to_plan_but_unknown_target_is_rejected():
 
 
 def test_report_refresh_alone_does_not_create_publication():
-    from app.agent.delivery import publish_draft
     from app.agent.checking import check_input_fingerprint
+    from app.agent.delivery import publish_draft
     state = draft_state()
     state['check_report'] = {'input_fingerprint': check_input_fingerprint(state),
                              'verdict': 'needs_revision', 'issues': []}
@@ -58,7 +59,10 @@ def test_report_refresh_alone_does_not_create_publication():
 
 
 def test_unchanged_quality_rewrite_does_not_reset_attempt_after_rewording():
-    from app.agent.recovery.generation_recovery import repair_basis_fingerprint, rewrite_attempt_exhausted
+    from app.agent.recovery.generation_recovery import (
+        repair_basis_fingerprint,
+        rewrite_attempt_exhausted,
+    )
     state = {'review': '旧措辞', 'claim_verification': {'unsupported': 1},
              'quality_gate': {'passed': False, 'blocking_issues': [{'code': 'claim_evidence_quality_not_met'}]}}
     state['quality_recovery_history'] = [{'action': 'REWRITE_SECTIONS', 'outcome': 'no_progress',
@@ -72,7 +76,11 @@ def test_unchanged_quality_rewrite_does_not_reset_attempt_after_rewording():
 
 def test_inferred_requirement_cannot_be_promoted_by_explicit_topic_entity():
     from app.agent.research_semantic_parser import _annotate_requirement_provenance
-    from app.schemas.research_plan_schema import EvidenceRequirement, ResearchSemanticFrame, SemanticItem
+    from app.schemas.research_plan_schema import (
+        EvidenceRequirement,
+        ResearchSemanticFrame,
+        SemanticItem,
+    )
     frame = ResearchSemanticFrame(canonical_topic='RAG', research_objects=[
         SemanticItem(id='rag', label='RAG', explicit=True, source='user_explicit')])
     requirement = EvidenceRequirement(requirement_id='framework', label='原始框架',

@@ -3,7 +3,8 @@
 import time
 from unittest.mock import MagicMock
 
-from app.core.rate_limiter import TokenBucketRateLimiter, get_rate_limiter, rate_limited
+from app.core.rate_limiter import TokenBucketRateLimiter, rate_limited
+
 
 def test_rate_limiter_acquires_tokens():
     limiter = TokenBucketRateLimiter(rate=10.0, capacity=10.0, name="test_limiter")
@@ -15,7 +16,7 @@ def test_rate_limiter_refills_over_time():
     limiter = TokenBucketRateLimiter(rate=20.0, capacity=2.0, name="test_refill")
     assert limiter.acquire(tokens=2.0) is True
     assert limiter.try_acquire(tokens=1.0) is False
-    
+
     # Wait for refill (20 tokens/sec -> 0.1 sec gives 2 tokens)
     time.sleep(0.12)
     assert limiter.try_acquire(tokens=2.0) is True
@@ -42,6 +43,7 @@ def test_rate_limited_decorator():
 def test_semantic_scholar_requests_pass_through_rate_limiter(monkeypatch):
     """M6 接线回归：Semantic Scholar 请求必须先获取令牌桶令牌。"""
     from unittest.mock import MagicMock
+
     import app.clients.semantic_scholar_client as s2
 
     acquired = []
@@ -69,6 +71,7 @@ def test_arxiv_get_skips_request_when_token_times_out(monkeypatch):
     """M6 接线回归：arXiv 令牌等待超时应放弃请求而不是照发不误。"""
     import pytest
     import requests
+
     import app.clients.arxiv_client as arxiv
 
     monkeypatch.setattr(

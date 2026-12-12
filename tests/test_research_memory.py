@@ -66,8 +66,9 @@ def test_legacy_history_import_is_idempotent_and_marks_unknown_loss(db):
 
 
 def test_summary_only_reads_events_after_saved_cursor(db):
-    from app.database.models import ResearchEventModel
     from sqlalchemy import select
+
+    from app.database.models import ResearchEventModel
     memory = ResearchMemoryService(db)
     memory.append_event(session_id="s", event_type="analysis", payload={"findings": [{"finding": "first"}]})
     memory.rebuild_summary("s")
@@ -80,8 +81,9 @@ def test_summary_only_reads_events_after_saved_cursor(db):
 
 
 def test_history_is_archived_before_window_truncation_and_not_duplicated(db):
+    from sqlalchemy import func, select
+
     from app.database.models import ResearchEventModel
-    from sqlalchemy import select, func
     memory = ResearchMemoryService(db)
     history = [{"role": "user", "content": str(i)} for i in range(70)]
     retained = memory.archive_history("s", history)
@@ -118,8 +120,8 @@ def test_database_marker_governs_legacy_import_across_reloaded_state(db):
 
 
 def test_public_history_does_not_expose_archive_keys(db):
-    from app.services.research_session_store import ResearchSessionStore
     from app.api.routes_review import get_research_session_api
+    from app.services.research_session_store import ResearchSessionStore
     ResearchSessionStore(db).save("s", "created", "test", {
         "conversation_history": [{"role": "user", "content": "test"}]})
     db.commit()

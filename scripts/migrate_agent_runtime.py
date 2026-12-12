@@ -1,13 +1,20 @@
 """幂等创建新增执行/记忆表；不改变既有论文、会话及 artifact 数据。"""
-from pathlib import Path
 import sys
+from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.database.db import engine
 from app.database.models import (
-    ResearchRuntimeModel, ResearchTaskModel, ResearchAttemptModel,
-    ResearchCheckpointModel, ResearchEventModel, ResearchWorkVersionModel,
-    ResearchDelegationModel, ResearchInvocationModel, ResearchMemoryModel,
+    ResearchAttemptModel,
+    ResearchCheckpointModel,
+    ResearchDelegationModel,
+    ResearchEventModel,
+    ResearchInvocationModel,
+    ResearchMemoryModel,
+    ResearchRuntimeModel,
+    ResearchTaskModel,
+    ResearchWorkVersionModel,
 )
 
 

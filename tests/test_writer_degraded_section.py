@@ -1,6 +1,5 @@
 """退化章节与路线兜底命名的可读性约束。"""
 
-import pytest
 
 from app.agent.route_validator import (
     _distinctive_cluster_labels,

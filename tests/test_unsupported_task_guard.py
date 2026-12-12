@@ -9,9 +9,9 @@ from sqlalchemy.orm import sessionmaker
 from app.agent.graph import run_research_agent
 from app.agent.unsupported_task_guard import check_unsupported_task
 from app.database.models import Base
-from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest
 from app.services.research_conversation_service import ResearchConversationService
+from app.services.research_session_store import ResearchSessionStore
 
 
 @pytest.mark.parametrize(

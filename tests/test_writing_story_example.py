@@ -150,10 +150,10 @@ def test_writing_story_from_generation_to_final_delivery(monkeypatch):
             state=state, handler=lambda working: handlers[operation](working, arguments or {}),
         )
 
-    def check(state, verifier):
-        """一次独立校对：语义核验结论由替身给出，报告与结算走生产代码。"""
-        handlers, _finish = graph.build_research_actions(state, llm=None)
-        monkeypatch.setattr(graph, "_verify_generated_draft", verifier)
+    def check(state, contradiction):
+        from tests.agent_decision_fakes import EntailmentModel
+
+        handlers, _finish = graph.build_research_actions(state, llm=EntailmentModel(contradiction))
         return controller.execute(
             role=AgentRole.CHECK, operation="validate_result", objective="独立核验",
             state=state, handler=lambda working: handlers["validate_result"](working, {}),
@@ -214,23 +214,7 @@ def test_writing_story_from_generation_to_final_delivery(monkeypatch):
     v1_review = s["review"]
 
     # T18 · 校对：第 3 节里"所有方法均优于基线"与 p3 原文矛盾。
-    def contradiction_verifier(state, **kwargs):
-        state["claim_verification"] = {
-            "valid": False, "supported": 1, "unsupported": 1, "factual_claims": 2,
-            "unverified": 0, "verification_coverage": 1.0,
-            "claims": [{
-                "claim_id": "c7", "section_id": TARGET, "factual": True,
-                "sentence": "所有方法均优于基线", "support_status": "unsupported",
-                "evidence_ids": ["p3:e001"], "issues": ["contradicts source"],
-            }],
-        }
-        state["quality_gate"] = {
-            "passed": False, "draft_released": False, "phase": "post_generation",
-            "blocking_issues": [{"code": "claim_contradicted_by_evidence",
-                                 "message": "结论与原文矛盾"}],
-        }
-
-    check(s, contradiction_verifier)
+    check(s, "所有方法均优于基线")
     report = s["check_report"]
     assert report["verdict"] == "needs_revision"
     assert "claim_contradicted_by_evidence" in {i["code"] for i in report["issues"]}
@@ -285,20 +269,7 @@ def test_writing_story_from_generation_to_final_delivery(monkeypatch):
     assert s["agent_execution_budget"]["actions_committed"] == 3
 
     # U11 · 再校对：矛盾句已消失，报告通过。
-    def clean_verifier(state, **kwargs):
-        state["claim_verification"] = {
-            "valid": True, "supported": 2, "unsupported": 0, "factual_claims": 2,
-            "unverified": 0, "verification_coverage": 1.0,
-            "claims": [{
-                "claim_id": "c7", "section_id": TARGET, "factual": True,
-                "sentence": "检索结果尚未覆盖跨领域迁移与长文档场景",
-                "support_status": "supported", "evidence_ids": ["p3:e001"], "issues": [],
-            }],
-        }
-        state["quality_gate"] = {"passed": True, "draft_released": True,
-                                 "phase": "post_generation", "blocking_issues": []}
-
-    check(s, clean_verifier)
+    check(s, None)
     assert s["check_report"]["verdict"] == "passed"
     assert s["quality_gate"]["passed"] is True
 

@@ -1,17 +1,14 @@
 import copy
 
-from app.agent.execution_budget import budget_scope
 from app.agent.context_builder import _prewriting_projection, build_main_agent_context
+from app.agent.execution_budget import budget_scope
 
 
-def test_prewriting_cache_reuses_and_invalidates_all_policy_dependencies(monkeypatch):
+def test_prewriting_cache_reuses_and_invalidates_all_policy_dependencies(observe_calls):
     import app.agent.deliverable_router as router
-    original = router.check_generation_readiness
+
     calls = []
-    def counted(state):
-        calls.append(True)
-        return original(state)
-    monkeypatch.setattr(router, 'check_generation_readiness', counted)
+    observe_calls(router.check_generation_readiness, calls.append)
     current = {'user_query': 'topic', 'core_deliverables': ['research_background'],
                'required_reference_count': 5, 'max_papers_explicit': True}
     with budget_scope(current):
@@ -37,6 +34,7 @@ def test_prewriting_cache_reuses_and_invalidates_all_policy_dependencies(monkeyp
 
 def test_recent_results_only_deduplicated_when_feedback_remains_visible():
     import json
+
     from app.agent.react_context import ReActContext
     from app.schemas.agent_decision_schema import AgentDecision
     result = {'operation': 'search_and_rank', 'status': 'completed', 'outcome': 'succeeded',

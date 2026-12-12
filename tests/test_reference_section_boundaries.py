@@ -1,7 +1,7 @@
-from app.tools.chunk_pdf import chunk_pdf
-from app.tools.parse_pdf import build_section_spans
 from app.services.document_ingestion import validate_chunk_sources
+from app.tools.chunk_pdf import chunk_pdf
 from app.tools.chunk_retriever import coverage_order
+from app.tools.parse_pdf import build_section_spans
 
 
 def test_bibliographic_model_line_does_not_reopen_method_on_next_page():

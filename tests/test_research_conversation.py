@@ -7,6 +7,7 @@ import json
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.agent.query_rewrite import rewrite_research_query
 from app.agent.topic_disambiguation import (
     analyze_topic_ambiguity,
     build_scoped_query,
@@ -15,10 +16,9 @@ from app.agent.topic_disambiguation import (
     resolve_scope_conversational,
 )
 from app.database.models import Base
-from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest
 from app.services.research_conversation_service import ResearchConversationService
-from app.agent.query_rewrite import rewrite_research_query
+from app.services.research_session_store import ResearchSessionStore
 
 
 class AmbiguousLLM:
@@ -2188,7 +2188,10 @@ def test_ending_unsatisfied_research_does_not_become_completed():
 
 
 def test_constraint_authorization_only_changes_explicit_dimension():
-    from app.agent.quality_recovery_policy import forbidden_quality_actions, explicit_constraint_change
+    from app.agent.quality_recovery_policy import (
+        explicit_constraint_change,
+        forbidden_quality_actions,
+    )
     state = {"user_query": _STRICT_QUALITY_QUERY}
     assert "accept_available" in forbidden_quality_actions(state)
     assert not explicit_constraint_change("继续", "accept_available")

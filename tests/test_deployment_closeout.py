@@ -6,7 +6,7 @@ import time
 import pytest
 from sqlalchemy import create_engine
 
-from app.database.models import ResearchRuntimeModel, ResearchTaskModel, ResearchEventModel
+from app.database.models import ResearchEventModel, ResearchRuntimeModel, ResearchTaskModel
 from scripts import validate_v2_deployment as script
 
 

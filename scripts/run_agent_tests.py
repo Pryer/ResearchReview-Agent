@@ -16,9 +16,12 @@ import time
 from pathlib import Path
 
 # 把项目根加入 sys.path，使 `python scripts/run_agent_tests.py` 也能 import app。
-_PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
-if _PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, _PROJECT_ROOT)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app.agent.graph import run_research_agent
+from app.core.config import get_settings
+from app.core.logger import get_logger
+
 
 # Force UTF-8 stdout so Chinese prints correctly on Windows.
 def _force_utf8(stream):
@@ -32,9 +35,6 @@ def _force_utf8(stream):
 sys.stdout = _force_utf8(sys.stdout)
 sys.stderr = _force_utf8(sys.stderr)
 
-from app.agent.graph import run_research_agent
-from app.core.config import get_settings
-from app.core.logger import get_logger
 
 logger = get_logger(__name__)
 settings = get_settings()

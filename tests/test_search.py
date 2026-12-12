@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -428,8 +428,9 @@ def test_source_filter_routes_by_query_language():
 
 
 def test_diagnostic_outcomes_distinguish_empty_and_failures():
-    from app.tools.search_papers import _classify_search_exception, _diagnostic_for_outcome
     import requests
+
+    from app.tools.search_papers import _classify_search_exception, _diagnostic_for_outcome
 
     assert _diagnostic_for_outcome("openalex", "success_empty").status == "empty"
     assert _diagnostic_for_outcome("openalex", "success_empty").outcome == "success_empty"

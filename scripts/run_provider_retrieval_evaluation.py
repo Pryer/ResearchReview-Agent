@@ -5,16 +5,15 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
-from datetime import datetime, timedelta
 import copy
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import sys
-import time
+from contextlib import ExitStack
+from datetime import datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -94,14 +93,19 @@ def main():
                        "RETRIEVAL_MAX_RETRIES": "0", "CARD_VECTOR_TENANT": "eval_" + output.name})
     if resume_root:
         os.environ["RETRIEVAL_CACHE_DIR"] = str(resume_root / "cache")
-    from scripts.e2e_reporting import configuration, digest, source_identity, write_csv, write_json
-    from scripts.e2e_observation import RunObserver
-    from app.core.config import get_settings
-    from app.agent.execution_budget import active_budget, budget_scope, check_execution, AgentBudgetExceeded
+    from app.agent.execution_budget import (
+        AgentBudgetExceeded,
+        active_budget,
+        budget_scope,
+        check_execution,
+    )
     from app.clients import embedding_client, reranker_client
+    from app.core.config import get_settings
     from app.core.metrics import get_metrics_collector
     from app.services.rag_runtime import RAG_PIPELINE_VERSION, check_rag_runtime
-    from scripts.evaluate_hybrid_retrieval import evaluate, _metrics
+    from scripts.e2e_observation import RunObserver
+    from scripts.e2e_reporting import configuration, digest, source_identity, write_csv, write_json
+    from scripts.evaluate_hybrid_retrieval import _metrics, evaluate
     from scripts.evaluate_miskill_recovery import evaluate as recovery_evaluate
 
     get_settings.cache_clear()
@@ -292,16 +296,19 @@ def main():
             if not args.skip_semantic:
                 stage = "semantic_admission"
                 from app.services.llm_service import LLMService
-                from app.services.retrieval_ranking_service import rank_candidates, screen_candidates
+                from app.services.retrieval_ranking_service import (
+                    rank_candidates,
+                    screen_candidates,
+                )
                 llm = LLMService()
                 admission = []
                 for task in enriched["tasks"]:
                     check_execution()
                     ranked, _ = rank_candidates(task, settings=settings, include_rerank=True)
                     accepted, diagnostics = screen_candidates(dict(task), ranked, llm, target=len(ranked), strict_provider_errors=True)
-                    labels = {json.loads(l)["paper_id"]: json.loads(l)["relevance"]
-                              for l in (inputs / "human_all_qrels.jsonl").read_text(encoding="utf-8").splitlines()
-                              if l.strip() and json.loads(l)["task_id"] == task["task_id"]}
+                    labels = {json.loads(line)["paper_id"]: json.loads(line)["relevance"]
+                              for line in (inputs / "human_all_qrels.jsonl").read_text(encoding="utf-8").splitlines()
+                              if line.strip() and json.loads(line)["task_id"] == task["task_id"]}
                     admission.append({"task_id": task["task_id"], "candidate_count": len(ranked),
                                       "admitted_ids": [p["paper_id"] for p in accepted], "diagnostics": diagnostics,
                                       "metrics": _metrics([p["paper_id"] for p in accepted], labels, max(1, len(accepted)), 2),
@@ -310,9 +317,9 @@ def main():
                 save_stage("semantic_admission", admission)
             if args.chunk_paper_limit:
                 stage = "chunk_retrieval"
-                from app.tools.parse_pdf import parse_pdf
                 from app.tools.chunk_pdf import chunk_pdf
                 from app.tools.chunk_retriever import retrieve_chunks
+                from app.tools.parse_pdf import parse_pdf
                 files = sorted((ROOT / "data/pdfs").glob("arxiv_*.pdf"))[:args.chunk_paper_limit]
                 chunk_reports, review_rows = [], []
                 for path in files:

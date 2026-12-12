@@ -1,6 +1,6 @@
+import json
 from collections import Counter
 from datetime import datetime, timedelta
-import json
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.agent.claim_plan import _count_independent_sources, _determine_support_level
 from app.agent.execution_budget import budget_scope, budgeted_create
-from app.database.models import Base, ResearchSessionModel, ResearchJobModel
+from app.database.models import Base, ResearchJobModel, ResearchSessionModel
 from app.services.research_job_service import ResearchJobService
 from app.tools.hybrid_retrieval import LexicalIndex, tokenize
 
@@ -47,8 +47,9 @@ def test_unknown_authors_do_not_inflate_independence_and_known_datasets_remain_d
 
 def test_legacy_strong_plan_is_weakened_by_analysis_and_blocked_by_read_only_check():
     from copy import deepcopy
-    from app.agent.claim_plan import enforce_claim_evidence_gate
+
     from app.agent.checking import build_check_report, check_input_fingerprint
+    from app.agent.claim_plan import enforce_claim_evidence_gate
     cards = [{'paper_id': f'p{i}', 'authors': ['same author'], 'dataset': None,
               'evidence_spans': [{'evidence_id': f'p{i}:e1', 'text': '研究报告一个结果。',
                                   'source_type': 'abstract', 'source_url': 'https://example.org/paper'}]}
@@ -84,8 +85,9 @@ def test_claim_source_policy_change_invalidates_prior_check_and_draft(monkeypatc
 
 
 def test_bm25_index_reuses_corpus_and_preserves_reference_scores():
-    import app.tools.hybrid_retrieval as module
     from rank_bm25 import BM25Okapi
+
+    import app.tools.hybrid_retrieval as module
     texts = ['课堂行为识别 teacher interaction', 'teacher observation', '', 'unrelated battery material']
     queries = ['课堂行为', 'teacher', 'absent', '', 'battery material']
     corpus = [tokenize(t) for t in texts]

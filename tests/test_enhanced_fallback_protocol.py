@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """测试增强版筛选协议兜底功能。"""
 
-import pytest
 from app.agent.planner import (
     _enhanced_fallback_screening_protocol,
     build_screening_protocol,

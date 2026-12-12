@@ -1,7 +1,8 @@
 """测试链路可观测性与 Token 消耗监控。"""
 
-from app.core.metrics import MetricsCollector, get_metrics_collector
 from app.agent.nodes.base import append_step
+from app.core.metrics import MetricsCollector, get_metrics_collector
+
 
 def test_metrics_collector_records_llm_tokens():
     collector = MetricsCollector()

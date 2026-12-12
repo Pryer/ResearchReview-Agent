@@ -6,22 +6,31 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import sys
 import time
+from datetime import datetime
+from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.e2e_reporting import REPORT_VERSION, comparison_key, configuration, digest, export_reports, source_identity, write_json
 from scripts.e2e_observation import RunObserver, paper_identity
+from scripts.e2e_reporting import (
+    REPORT_VERSION,
+    comparison_key,
+    configuration,
+    digest,
+    export_reports,
+    source_identity,
+    write_json,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def now():
@@ -54,8 +63,9 @@ def _perform_task(run_id, task, progress):
 
 def _collect_state(run_id, manifest):
     from sqlalchemy import func, select
+
     from app.database.db import SessionLocal
-    from app.database.models import ResearchRuntimeModel, ResearchTaskModel, ResearchCheckpointModel
+    from app.database.models import ResearchCheckpointModel, ResearchRuntimeModel, ResearchTaskModel
     from app.services.research_artifact_service import ResearchArtifactService
     with SessionLocal() as db:
         runtime = db.get(ResearchRuntimeModel, run_id)
@@ -165,11 +175,16 @@ def main(argv=None):
     if args.deadline_seconds is not None:
         os.environ["AGENT_EXECUTION_DEADLINE_SECONDS"] = str(args.deadline_seconds)
     cli_keys=["AGENT_MODEL_REQUEST_LIMIT"]
-    if args.delivery_mode:cli_keys.append("REVIEW_DELIVERY_MODE")
-    if args.token_budget is not None:cli_keys.append("AGENT_MAIN_TOKEN_BUDGET")
-    if args.deadline_seconds is not None:cli_keys.append("AGENT_EXECUTION_DEADLINE_SECONDS")
-    if args.llm_timeout is not None:cli_keys.extend(["LLM_REQUEST_TIMEOUT","LLM_CONTROL_PLANE_TIMEOUT"])
-    if args.llm_failover_timeout is not None:cli_keys.append("LLM_FAILOVER_TOTAL_TIMEOUT")
+    if args.delivery_mode:
+        cli_keys.append("REVIEW_DELIVERY_MODE")
+    if args.token_budget is not None:
+        cli_keys.append("AGENT_MAIN_TOKEN_BUDGET")
+    if args.deadline_seconds is not None:
+        cli_keys.append("AGENT_EXECUTION_DEADLINE_SECONDS")
+    if args.llm_timeout is not None:
+        cli_keys.extend(["LLM_REQUEST_TIMEOUT","LLM_CONTROL_PLANE_TIMEOUT"])
+    if args.llm_failover_timeout is not None:
+        cli_keys.append("LLM_FAILOVER_TOTAL_TIMEOUT")
     os.environ["REVIEW_CLI_OVERRIDE_KEYS"]=",".join(cli_keys)
     stage, result, state, engine, metrics = "source_identity", {}, {}, None, None
     observer = RunObserver(output / "observations.jsonl")

@@ -9,9 +9,10 @@
 """
 
 import pytest
-from app.schemas.paper_schema import PaperMetadata, SourceDiagnostic
-from app.schemas.agent_schema import IntentType
+
 from app.agent.intent import recognize_intent
+from app.schemas.agent_schema import IntentType
+from app.schemas.paper_schema import PaperMetadata, SourceDiagnostic
 
 
 class TestNewIntents:
@@ -100,7 +101,7 @@ class TestCitationCountBySource:
         }
 
         merged = _merge_enrichment(paper, detail)
-        
+
         assert merged["citation_count_by_source"] == {"cnki": 10, "semantic_scholar": 100}
         assert merged["citation_count"] == 100  # max(10, 100)
         assert merged.get("venue") == "CVPR 2023"
@@ -166,8 +167,8 @@ class TestAgentIntegration:
     def test_nodes_import(self):
         """测试主链节点可以正常从包入口导入。"""
         from app.agent.nodes import (
-            generate_deliverables_node,
             final_answer_node,
+            generate_deliverables_node,
         )
 
         assert callable(generate_deliverables_node)

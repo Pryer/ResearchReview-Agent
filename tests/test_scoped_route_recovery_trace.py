@@ -13,7 +13,6 @@ from app.agent.route_validator import extract_route_paper_features, validate_rou
 from app.core.config import get_settings
 from app.tools.cluster_papers import compile_dynamic_taxonomy
 
-
 TOPIC = "少样本动作识别"
 ENGLISH_TOPIC = "few-shot action recognition"
 SCOPE = {"research_mode": "technology_oriented"}

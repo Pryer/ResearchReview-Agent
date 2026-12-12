@@ -5,20 +5,29 @@ import copy
 from uuid import uuid4
 
 from app.agent.action_registry import (
-    ACTION_REGISTRY, allowed_actions, recovery_handoff_action, tool_schemas, validate_arguments,
+    ACTION_REGISTRY,
+    allowed_actions,
+    recovery_handoff_action,
+    tool_schemas,
+    validate_arguments,
 )
 from app.agent.context_builder import _goal, _stable_hash, context_source_fingerprint
-from app.agent.execution_budget import check_execution, AgentExecutionCancelled
-from tests.reference_v1.main_policy import MainAgentPolicy, AgentDecisionError
+from app.agent.execution_budget import AgentExecutionCancelled, check_execution
 from app.agent.react_context import ReActContext, execute_context_recall, observe_terminal
 from app.agent.sidecar import ActionSidecar
-from tests.reference_v1.delegation_context import context_packet, subagent_context
 from app.core.config import get_settings
 from app.core.exceptions import LLMInvocationError
 from app.prompt.agent_system import SYSTEM_PROMPTS
-from tests.reference_v1.prompts import SUBAGENT_REACT_PROMPT, SUBAGENT_REPORT_REPAIR_HINT
 from app.schemas.agent_message_schema import AgentMessage, SubagentReport
-from app.schemas.agent_task_schema import AgentRole, AgentTaskResult, AgentTaskStatus, AgentTaskOutcome
+from app.schemas.agent_task_schema import (
+    AgentRole,
+    AgentTaskOutcome,
+    AgentTaskResult,
+    AgentTaskStatus,
+)
+from tests.reference_v1.delegation_context import context_packet, subagent_context
+from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
+from tests.reference_v1.prompts import SUBAGENT_REACT_PROMPT, SUBAGENT_REPORT_REPAIR_HINT
 
 
 def _validate(name, arguments):
@@ -125,7 +134,7 @@ class SubagentLoop:
                 packet = context_packet(state, decision, decision_context=decision_context)
             except ValueError as exc:
                 raise AgentDecisionError(str(exc)) from exc
-            from app.agent.delegation_memory import prepare_work_context, begin_delegation
+            from app.agent.delegation_memory import begin_delegation, prepare_work_context
             _session(state, role)
             work_context = prepare_work_context(state, role)
             begin_delegation(state, role)

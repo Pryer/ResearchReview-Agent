@@ -5,14 +5,12 @@ import json
 import pytest
 
 from app.agent.context_builder import build_main_agent_context
-from tests.reference_v1.delegation_context import ContextSelectionError, validate_planning
-from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 from app.schemas.agent_decision_schema import AgentDecision, ContextSelection
 from app.schemas.context_schema import KeyEvidence
 from scripts.e2e_observation import RunObserver
-from tests.test_subagent_react import ScriptedLLM, state, store
-from tests.test_main_delegation_context import agent_artifacts
-
+from tests.reference_v1.delegation_context import ContextSelectionError, validate_planning
+from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
+from tests.test_subagent_react import ScriptedLLM, state
 
 PAPER_ID = "s2:659bf9ce7175e1ec266ff54359e2bd76e0b7ff31"
 
@@ -89,11 +87,11 @@ def test_ids_from_another_namespace_are_not_accepted(field):
 
 def test_e2e_observer_keeps_task_protocol_failure_without_changing_exception(tmp_path, monkeypatch):
     observer = RunObserver(tmp_path / "events.jsonl")
-    from app.agent.task_main import TaskMainPolicy
     from app.agent.react_context import ReActContext
+    from app.agent.runtime.errors import AgentDecisionError
+    from app.agent.task_main import TaskMainPolicy
     from app.core.config import get_settings
     from tests.test_subagent_react import ScriptedLLM
-    from app.agent.runtime.errors import AgentDecisionError
     monkeypatch.setattr(get_settings(), 'agent_decision_repair_attempts', 1)
     context = build_main_agent_context(state())
     llm = ScriptedLLM({'main_agent_decision': [('fetch_metadata', {})]})
@@ -162,7 +160,7 @@ def test_selected_snapshot_survives_restart_after_main_plan_replacement(agent_ar
 def test_prepared_snapshot_does_not_replace_latest_gate_or_goal():
     from app.agent.controller import AgentController
     from tests.reference_v1.subagent_loop import SubagentLoop
-    from tests.test_subagent_react import search, report
+    from tests.test_subagent_react import report, search
     current = state()
     selected_id = _previous_plan(current)
     snapshot = build_main_agent_context(current)
@@ -186,7 +184,7 @@ def test_prepared_snapshot_does_not_replace_latest_gate_or_goal():
 def test_oversized_report_repairs_without_reexecuting_tool(native):
     from app.agent.controller import AgentController
     from tests.reference_v1.subagent_loop import SubagentLoop
-    from tests.test_subagent_react import search, report
+    from tests.test_subagent_react import report, search
     current = state()
     calls = []
     def handler(working, args):
@@ -207,7 +205,7 @@ def test_oversized_report_repairs_without_reexecuting_tool(native):
 def test_repeated_oversized_report_returns_main_at_original_retry_limit():
     from app.agent.controller import AgentController
     from tests.reference_v1.subagent_loop import SubagentLoop
-    from tests.test_subagent_react import search, report
+    from tests.test_subagent_react import report, search
     child = ScriptedLLM({"search_agent_decision": ["search_and_rank", report(message="X" * 1201), report(message="X" * 1201)]})
     current = state()
     result = SubagentLoop(child, AgentController()).run(current,
@@ -219,23 +217,23 @@ def test_repeated_oversized_report_returns_main_at_original_retry_limit():
 
 
 @pytest.mark.parametrize("passes", [True, False])
-def test_unchanged_candidate_is_validated_before_no_progress_decision(monkeypatch, passes):
-    from tests.reference_v1.main_loop import MainAgentLoop
+def test_unchanged_candidate_is_validated_before_no_progress_decision(monkeypatch, passes, store):
     from app.core.config import get_settings
+    from tests.reference_v1.main_loop import MainAgentLoop
     from tests.test_subagent_react import report
     monkeypatch.setattr(get_settings(), "agent_main_no_progress_limit", 1)
-    current = state()
-    current.update(paper_cards=[{"paper_id": "p1", "title": "证据"}], claim_plans=[{"claim_id": "c1"}],
-                   review="相同的候选正文", quality_gate={"passed": False, "draft_released": False})
+    from tests.agent_decision_fakes import EntailmentModel
+    from tests.review_cases import legacy_candidate, submit_review, validate_review
+    monkeypatch.setattr(get_settings(), "agent_context_window_tokens", 262144)
+    current, original = legacy_candidate()
+    current.update(quality_gate={"passed": False, "draft_released": False})
     seen = []
     def write(working, args):
         seen.append("write")
-        working.update(review="相同的候选正文", pending_result_validation=True)
+        submit_review(working, original)
     def verify(working, args):
         seen.append("verify")
-        working.update(quality_gate={"passed": passes, "draft_released": passes})
-        from tests.agent_decision_fakes import checked_result
-        checked_result(working)
+        validate_review(working, EntailmentModel(None if passes else "特征表示"))
     llm = ScriptedLLM({"main_agent_decision": ["generate_deliverables", "validate_result", "request_finish"],
                        "writing_agent_decision": ["generate_deliverables", report()],
                        "check_agent_decision": ["validate_result", report()]})
@@ -248,28 +246,29 @@ def test_unchanged_candidate_is_validated_before_no_progress_decision(monkeypatc
 
 
 def test_candidate_cycle_is_checked_after_validation(monkeypatch, store):
-    from tests.reference_v1.main_loop import MainAgentLoop
     from app.core.config import get_settings
+    from tests.reference_v1.main_loop import MainAgentLoop
     from tests.test_subagent_react import report
     monkeypatch.setattr(get_settings(), "agent_main_no_progress_limit", 3)
-    current = state()
-    current.update(paper_cards=[{"paper_id": "p1", "title": "证据"}], claim_plans=[{"claim_id": "c1"}],
-                   review="A", quality_gate={"passed": False})
-    drafts = iter(["B", "A"])
+    from tests.agent_decision_fakes import EntailmentModel
+    from tests.review_cases import legacy_candidate, submit_review, validate_review
+    monkeypatch.setattr(get_settings(), "agent_context_window_tokens", 262144)
+    current, original = legacy_candidate()
+    current.update(quality_gate={"passed": False})
+    changed = original.replace("研究讨论", "研究探讨")
+    drafts = iter([changed, original])
     checks = []
     def write(working, args):
-        working.update(review=next(drafts), pending_result_validation=True)
+        submit_review(working, next(drafts))
     def verify(working, args):
         checks.append(working["review"])
-        working.update(quality_gate={"passed": len(checks) == 2})
-        from tests.agent_decision_fakes import checked_result
-        checked_result(working)
+        validate_review(working, EntailmentModel("研究探讨"))
     llm = ScriptedLLM({"main_agent_decision": ["generate_deliverables", "validate_result", "generate_deliverables", "validate_result", "request_finish"],
                        "writing_agent_decision": ["generate_deliverables", report(), "generate_deliverables", report()],
                        "check_agent_decision": ["validate_result", report(), "validate_result", report()]})
     result = MainAgentLoop(llm).run(current, handlers={"generate_deliverables": write, "validate_result": verify},
         finish_validator=lambda s: not s.get("pending_result_validation") and s["quality_gate"]["passed"])
-    assert checks == ["B", "A"]
+    assert checks == [current["review"].replace("研究讨论", "研究探讨"), current["review"]]
     assert result == "completed"
 
 

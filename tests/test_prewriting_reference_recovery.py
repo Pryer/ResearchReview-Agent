@@ -4,18 +4,21 @@ import copy
 import pytest
 
 from app.agent import graph
-from app.agent.deliverable_router import check_generation_readiness, permits_reference_coverage_writing
+from app.agent.deliverable_router import (
+    check_generation_readiness,
+    permits_reference_coverage_writing,
+)
 from app.agent.execution_budget import budget_scope
 from app.agent.task_main import TaskMainLoop
 from app.core.config import get_settings
 from app.services.durable_execution_service import durable_scope
 from app.services.research_artifact_service import ResearchArtifactService
 from app.services.research_execution_service import _STORE
+from tests.agent_decision_fakes import EntailmentModel
 from tests.retrieval_fakes import admitted_paper
 from tests.test_generation_quality_gate import _card as bare_card
 from tests.test_subagent_react import ScriptedLLM
-from tests.test_v2_delegation_runtime import db, state
-
+from tests.test_v2_delegation_runtime import state
 
 TOPIC = "few-shot action recognition"
 ROUTE_QUERY = f"{TOPIC} prototypical network"
@@ -64,7 +67,7 @@ def _case(usable=118, authorized=94, material_count=118):
     ("refresh", ["refresh", "extract", "validate", "replan", "write"]),
     ("ready", ["write"]),
 ])
-def test_main_repairs_first_draft_count_in_order(db, monkeypatch, case, operations):
+def test_main_repairs_first_draft_count_in_order(db, monkeypatch, observe_calls, case, operations):
     before = 118 if case in {"refill", "ready"} else 94
     current = _case(before, 100 if case == "ready" else 94, 94 if case == "search" else 118)
     calls = []
@@ -77,13 +80,13 @@ def test_main_repairs_first_draft_count_in_order(db, monkeypatch, case, operatio
         ("delegate_agent", {"profile": "draft_generation", "goal": "write"}),
         ("request_finish", {}),
     ]})
-    real_gate = graph.claim_evidence_gate_node
 
-    def gate(work, llm=None, *, refill_only=False):
-        if refill_only:
+    llm.complete = EntailmentModel(None).complete
+
+    def gate(args):
+        if args["refill_only"]:
             calls.append("refill")
-            assert check_generation_readiness(dict(work)).authorized_reference_count == 94
-        return real_gate(work, llm=None, refill_only=refill_only)
+            assert check_generation_readiness(dict(args["state"])).authorized_reference_count == 94
 
     def search(work, **kwargs):
         calls.append("search")
@@ -126,7 +129,7 @@ def test_main_repairs_first_draft_count_in_order(db, monkeypatch, case, operatio
         assert "pending_evidence_recovery" not in work
         work["writing_version"] = 1
 
-    monkeypatch.setattr(graph, "claim_evidence_gate_node", gate)
+    observe_calls(graph.claim_evidence_gate_node, gate)
     monkeypatch.setattr(graph, "claim_plan_node", replan)
     monkeypatch.setattr(graph, "search_node", search)
     monkeypatch.setattr(graph, "rank_node", rank)

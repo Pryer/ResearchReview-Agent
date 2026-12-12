@@ -7,16 +7,19 @@ from sqlalchemy import select
 
 from app.agent.context_builder import build_main_agent_context
 from app.agent.context_compaction import compact_main_context
-from tests.reference_v1.main_loop import MainAgentLoop
-from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 from app.agent.react_context import ReActContext, encode
 from app.core.config import get_settings
 from app.database.models import ResearchEventModel
 from app.schemas.agent_decision_schema import AgentDecision
 from app.services.research_memory_retrieval import (
-    ResearchMemoryRetriever, execute_memory_search, prepare_memory_context,
-    record_memory_control_outcome, record_memory_feedback,
+    ResearchMemoryRetriever,
+    execute_memory_search,
+    prepare_memory_context,
+    record_memory_control_outcome,
+    record_memory_feedback,
 )
+from tests.reference_v1.main_loop import MainAgentLoop
+from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 from tests.test_react_context import state
 
 
@@ -24,6 +27,7 @@ from tests.test_react_context import state
 def store():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
     from app.database.models import Base
     from app.services.research_artifact_service import ResearchArtifactService
     from app.services.research_execution_service import _STORE
@@ -307,9 +311,9 @@ def test_memory_read_failure_clears_cached_result_and_reports_diagnostic(store, 
 
 
 def test_audit_write_failure_is_diagnosable_and_cancellation_stops_writes(store, monkeypatch):
+    import app.services.research_memory_retrieval as module
     from app.agent.execution_budget import AgentExecutionCancelled
     from app.services.research_memory_service import ResearchMemoryService
-    import app.services.research_memory_retrieval as module
     seed(store)
     current = state()
     search(current, query="跨模态")
@@ -325,3 +329,19 @@ def test_audit_write_failure_is_diagnosable_and_cancellation_stops_writes(store,
         search(current, query="跨模态")
     with pytest.raises(AgentExecutionCancelled):
         record_memory_feedback(current, AgentDecision(action="request_finish"))
+
+
+def test_failure_record_propagates_cancellation_before_writing(store):
+    from threading import Event
+
+    from app.agent.execution_budget import AgentExecutionCancelled, budget_scope
+    from app.services.research_memory_retrieval import record_failure
+
+    current = state()
+    trajectory = ReActContext(current)
+    cancelled = Event()
+    with budget_scope(current, cancelled.is_set):
+        cancelled.set()
+        with pytest.raises(AgentExecutionCancelled):
+            record_failure(current, trajectory, {"action": "search", "status": "failed", "sequence": 1})
+    assert events(store, "agent_failure") == []

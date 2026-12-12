@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from app.tools.rank_papers import (
     compute_quality_score,
     compute_relevance_score,

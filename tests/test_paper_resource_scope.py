@@ -1,6 +1,6 @@
 """论文、文件和向量参数绑定真实Action输入；不请求真实Provider。"""
 import hashlib
-from types import SimpleNamespace as NS
+
 import pytest
 
 from app.agent.controller import AgentController
@@ -8,12 +8,12 @@ from app.agent.execution_budget import budget_scope
 from app.agent.runtime.action_executor import ActionExecutor
 from app.core.config import get_settings
 from app.database.runtime_repository import RuntimeConflict
+from app.schemas.vector_schema import IndexSpec
+from app.services.document_ingestion import source_fingerprint
 from app.services.durable_execution_service import durable_scope
 from app.services.tool_execution import execute_tool
-from app.services.document_ingestion import source_fingerprint
-from app.schemas.vector_schema import IndexSpec
-from tests.test_tool_execution import invocation, events
-from tests.test_v2_delegation_runtime import db, state
+from tests.test_tool_execution import events, invocation
+from tests.test_v2_delegation_runtime import state
 
 
 def setup_pdf(current, tmp_path, monkeypatch):
@@ -32,9 +32,12 @@ def test_download_rejects_unapproved_paper_transport_before_call(db, tmp_path, m
     current, calls = state(), []
     paper, path = setup_pdf(current, tmp_path, monkeypatch)
     proposed = dict(paper)
-    if change == 'paper': proposed['paper_id'] = 'other'
-    if change == 'url': proposed['pdf_url'] = 'https://papers.example.test/other.pdf'
-    if change == 'oa': proposed['is_open_access'] = False
+    if change == 'paper':
+        proposed['paper_id'] = 'other'
+    if change == 'url':
+        proposed['pdf_url'] = 'https://papers.example.test/other.pdf'
+    if change == 'oa':
+        proposed['is_open_access'] = False
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         action = invocation(current, operation='fetch_metadata')
         with pytest.raises(RuntimeConflict):
@@ -74,7 +77,8 @@ def test_parse_rejects_unknown_or_changed_file_before_read(db, tmp_path, monkeyp
     with budget_scope(current), durable_scope(db, 'v2', current, current['agent_execution_budget']):
         action = invocation(current, operation='fetch_metadata')
         def work(w, args):
-            if changed: path.write_bytes(b'%PDF-changed')
+            if changed:
+                path.write_bytes(b'%PDF-changed')
             execute_tool('pdf_parse', lambda: calls.append('read'), arguments={
                 'paper_id': 'p', 'pdf_path': str(path if changed else other)})
         with pytest.raises(RuntimeConflict):

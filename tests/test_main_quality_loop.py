@@ -5,12 +5,14 @@ import pytest
 
 from app.agent.action_registry import allowed_actions
 from app.agent.controller import AgentController
-from tests.reference_v1.main_loop import MainAgentLoop, _progress_fingerprint
-from app.agent.recovery.quality_feedback import diagnose_quality_recovery, quality_feedback, complete_main_recovery
 from app.agent.recovery.delegation_recovery import search_once, settle_after_analysis
+from app.agent.recovery.quality_feedback import (
+    diagnose_quality_recovery,
+    quality_feedback,
+)
 from app.schemas.agent_task_schema import AgentRole, AgentTaskOutcome
-from tests.test_subagent_react import ScriptedLLM, report, state, store
-from tests.agent_decision_fakes import checked_result
+from tests.reference_v1.main_loop import MainAgentLoop, _progress_fingerprint
+from tests.test_subagent_react import ScriptedLLM, report, state
 
 
 def card(i):
@@ -46,48 +48,62 @@ def failed_verification(current):
 
 
 @pytest.mark.parametrize('native',[True,False])
-def test_main_selects_search_then_analysis_authorization_then_write_and_verify(monkeypatch,native,store):
-    import app.agent.nodes as nodes
-    monkeypatch.setattr(nodes,'diagnose_evidence_gaps_node',lambda s,**kw:s.update(evidence_gap_report={'needs_recovery':False,'gaps':[]}))
-    monkeypatch.setattr(nodes,'global_evidence_gate_node',lambda s,**kw:s.update(global_evidence_gate={'passed':True}))
-    current=prepared();seen=[];writes=[];checks=[]
+def test_main_selects_search_then_analysis_authorization_then_write_and_verify(native,store):
+    from tests.review_cases import reject_overclaim, review_case, submit_review
+    from tests.test_writing_story_example import STORY_TEXT
+
+    current = review_case("s")
+    current.pop("delivery_mode")
+    current.pop("review")
+    current["pending_result_validation"] = False
+    current["ranked_papers"] = copy.deepcopy(current["paper_details"])
+    writing_plans = copy.deepcopy(current["writing_plans"])
+    original_plans = copy.deepcopy(current["claim_plans"])
+    seen=[]
+    writes=[]
+    checks=[]
     def write(s,args):
         if writes:
             assert len(s['paper_cards'])==4 and not s.get('pending_evidence_recovery')
-            assert s['claim_plans'][0]['claims'][0]['evidence_id']=='p3:e1'
-        writes.append(len(s['paper_cards']));seen.append('write')
-        s.update(review=('初稿' if len(writes)==1 else '新旧证据支持的改写稿')*100,
-                 pending_result_validation=True)
+            assert s['claim_plans'][0]['claims'][0]['evidence_id']=='p4:e1'
+        writes.append(len(s['paper_cards']))
+        seen.append('write')
+        text = STORY_TEXT if len(writes) == 1 else STORY_TEXT.replace("所有方法均优于基线[p3]。", "这些结果尚未覆盖跨领域迁移与长文档场景[p3]。")
+        s['writing_plans'] = copy.deepcopy(writing_plans)
+        submit_review(s, text)
         s.pop('quality_gate',None)
     def verify(s,args):
-        seen.append('verify');checks.append(s['review'])
-        if len(checks)==1:failed_verification(s)
-        else:
-            from app.agent.graph import _draft_fingerprint
-            s.update(quality_gate={'passed':True,'phase':'post_generation','draft_released':True},
-                     unique_valid_cited_paper_count=3,unique_cited_paper_count=3,
-                     claim_verification={'valid':True,'supported':3,'unsupported':0,'unverified':0,'support_rate':1.0})
-        checked_result(s)
-    def diagnose(s,args):seen.append('diagnose');diagnose_quality_recovery(s)
+        seen.append('verify')
+        checks.append(s['review'])
+        reject_overclaim(s)
+        assert s['quality_gate']['passed'] == (len(checks) == 2)
+    def diagnose(s,args):
+        seen.append('diagnose')
+        diagnose_quality_recovery(s)
     def search(s,args):
         seen.append('search')
         def raw(value,**kwargs):
             assert (value['start_year'],value['end_year'],value['required_reference_count'])==(2020,2023,3)
-            value['candidate_papers']=[paper(i) for i in range(4)]
+            value['candidate_papers']=copy.deepcopy(value["paper_details"]) + [paper(4)]
             value['ranked_papers']=copy.deepcopy(value['candidate_papers'])
             value['last_search_new_results']=1
         search_once(s,search=raw,rank=lambda x:None)
-    def fetch(s,args):seen.append('fetch');s['paper_details'].append(paper(3))
-    def extract(s,args):seen.append('extract');s['paper_cards'].append(card(3))
+    def fetch(s,args):
+        seen.append('fetch')
+        s['paper_details'].append(paper(4))
+    def extract(s,args):
+        seen.append('extract')
+        s['paper_cards'].append(card(4))
     def claims(s,args):
         seen.append('claims')
-        s['claim_plans']=[{'claims':[{'claim_id':'new','evidence_id':'p3:e1'}]}]
+        s["claim_plans"] = copy.deepcopy(original_plans)
+        s['claim_plans'][0]['claims'].insert(0, {'claim_id':'new','evidence_id':'p4:e1'})
         settle_after_analysis(s)
     llm=ScriptedLLM({
         'main_agent_decision':['generate_deliverables','validate_result','diagnose_evidence_gaps','targeted_search',
                                'generate_deliverables','validate_result','request_finish'],
         'writing_agent_decision':['generate_deliverables',report(),'generate_deliverables',report()],
-        'check_agent_decision':['validate_result',report('needs_help','c_bad缺证据',['diagnose_evidence_gaps']), 'validate_result',report()],
+        'check_agent_decision':['validate_result',report('needs_help','c006缺证据',['diagnose_evidence_gaps']), 'validate_result',report()],
         'analysis_agent_decision':['diagnose_evidence_gaps',report(), 'extract_paper_cards',report(), 'plan_claims',report()],
         'search_agent_decision':['targeted_search',report(),'fetch_metadata',report()]},native=native)
     status=MainAgentLoop(llm).run(current,handlers={'generate_deliverables':write,'validate_result':verify,
@@ -101,12 +117,13 @@ def test_main_selects_search_then_analysis_authorization_then_write_and_verify(m
     assert current['agent_execution_budget']['recovery_used']==1
     assert current['quality_recovery_history'][-1]['outcome']=='improved'
     assert not current.get('active_quality_recovery')
-    assert all('c_bad' in str(messages) for op,messages in llm.calls
+    assert all('c006' in str(messages) for op,messages in llm.calls
                if op=='main_agent_decision' and '缺证据' in str(messages))
 
 
 def test_pending_candidate_cannot_be_displaced_by_diagnosis_or_replanning():
-    current=prepared();current.update(review='待验证',pending_result_validation=True)
+    current=prepared()
+    current.update(review='待验证',pending_result_validation=True)
     names=allowed_actions(current)
     assert names==['validate_result','report_blocked']
     from app.agent.context_builder import build_main_agent_context
@@ -130,7 +147,9 @@ def test_short_invalid_candidate_is_reported_blocked_with_structured_feedback():
 
 
 def test_feedback_distinguishes_previous_verification_from_current_candidate():
-    current=prepared();current['review']='初稿';failed_verification(current)
+    current=prepared()
+    current['review']='初稿'
+    failed_verification(current)
     first=quality_feedback(current)
     assert first['weak_claims'][0]['claim_id']=='c_bad'
     current.update(review='新候选',pending_result_validation=True)
@@ -143,18 +162,20 @@ def test_feedback_distinguishes_previous_verification_from_current_candidate():
 @pytest.mark.parametrize('stop',['permission','budget'])
 def test_quality_search_respects_existing_permission_and_recovery_budget(stop):
     from app.agent.recovery.evidence_recovery import targeted_search_kind
-    current=prepared();current['review']='已有候选';failed_verification(current)
-    if stop=='permission':current['allow_evidence_expansion']=False
-    else:current['recovery_action_count']=999
+    current=prepared()
+    current['review']='已有候选'
+    failed_verification(current)
+    if stop=='permission':
+        current['allow_evidence_expansion']=False
+    else:
+        current['recovery_action_count']=999
     diagnose_quality_recovery(current)
     assert targeted_search_kind(current)==''
 
 
-def test_empty_quality_retrieval_settles_as_exhausted_without_resetting_history(monkeypatch):
-    import app.agent.nodes as nodes
-    monkeypatch.setattr(nodes,'diagnose_evidence_gaps_node',lambda s,**kw:s.update(evidence_gap_report={'gaps':[]}))
-    monkeypatch.setattr(nodes,'global_evidence_gate_node',lambda s,**kw:None)
-    current=prepared();current.update(recovery_round=1,recovery_action_count=2,
+def test_empty_quality_retrieval_settles_as_exhausted_without_resetting_history():
+    current=prepared()
+    current.update(recovery_round=1,recovery_action_count=2,
         pending_evidence_recovery={'kind':'quality','decision':{'queries':['补证']},'before_card_ids':['p0','p1','p2']})
     settle_after_analysis(current)
     assert current['evidence_recovery_status']=='EXHAUSTED'
@@ -165,7 +186,9 @@ def test_empty_quality_retrieval_settles_as_exhausted_without_resetting_history(
 @pytest.mark.parametrize('change',['review','claim_plans'])
 def test_stale_quality_queries_cannot_be_reused_for_a_new_input(change):
     from app.agent.recovery.evidence_recovery import targeted_search_kind
-    current=prepared();current['review']='待恢复正文';failed_verification(current)
+    current=prepared()
+    current['review']='待恢复正文'
+    failed_verification(current)
     diagnose_quality_recovery(current)
     assert targeted_search_kind(current)=='quality'
     current[change]='新正文' if change=='review' else [{'claims':[{'claim_id':'new'}]}]
@@ -174,8 +197,8 @@ def test_stale_quality_queries_cannot_be_reused_for_a_new_input(change):
 
 @pytest.mark.parametrize('minimum',[3,5,10,40])
 def test_default_ranked_reserve_keeps_surplus_before_first_evidence_batch(minimum):
-    from app.agent.slot_extractor import _derive_count_targets
     from app.agent.nodes.retrieval import absolute_evidence_pool_target
+    from app.agent.slot_extractor import _derive_count_targets
     ranked,_=_derive_count_targets(minimum,True)
     first_batch=absolute_evidence_pool_target(minimum,{},0.5)
     assert ranked>=2*minimum
@@ -184,9 +207,20 @@ def test_default_ranked_reserve_keeps_surplus_before_first_evidence_batch(minimu
 
 @pytest.mark.parametrize('native',[True,False])
 def test_post_commit_report_failure_returns_main_and_does_not_repeat_work(native):
-    current=prepared();seen=[]
-    def write(s,args):seen.append('write');s.update(review='研究正文'*100,pending_result_validation=True)
-    def verify(s,args):seen.append('verify');s.update(quality_gate={'passed':True});checked_result(s)
+    from tests.review_cases import review_case, submit_review, verify_candidate
+    from tests.test_writing_story_example import STORY_TEXT
+
+    current = review_case("s")
+    current.pop("delivery_mode")
+    current.pop("review")
+    current["pending_result_validation"] = False
+    seen=[]
+    def write(s,args):
+        seen.append('write')
+        submit_review(s, STORY_TEXT)
+    def verify(s,args):
+        seen.append('verify')
+        verify_candidate(s)
     llm=ScriptedLLM({'main_agent_decision':['generate_deliverables','validate_result','request_finish'],
         'writing_agent_decision':['generate_deliverables','generate_deliverables','generate_deliverables'],
         'check_agent_decision':['validate_result',report()]},native=native)
@@ -201,7 +235,8 @@ def test_post_commit_report_failure_returns_main_and_does_not_repeat_work(native
 
 
 def test_passed_gate_suggests_finish_instead_of_old_recovery_and_pending_still_requires_validation():
-    current=prepared();current.update(review='当前已通过的正文',quality_gate={'passed':True},
+    current=prepared()
+    current.update(review='当前已通过的正文',quality_gate={'passed':True},
         claim_verification={'valid':True,'unsupported':0},
         quality_recovery_decision={'action':'REWRITE_SECTIONS'},recovery_decision={'queries':['旧补检索建议']})
     assert quality_feedback(current)['suggested_actions']==['request_finish']

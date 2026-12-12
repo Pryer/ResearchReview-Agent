@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from app.tools.generate_citation import (
+    generate_and_validate_citations,
+    generate_bibtex_key,
     generate_reference,
     generate_references,
     validate_citations,
-    generate_and_validate_citations,
-    generate_bibtex_key,
 )
 
 
@@ -435,8 +435,9 @@ class TestCitationOrdering:
         assert mapped == "结果见 [p_b; p_c; p_d]，补充见 [p_a]。"
 
     def test_conflicting_number_mapping_is_rejected(self):
-        from app.core.citation_syntax import resolve_numbered_citations
         import pytest
+
+        from app.core.citation_syntax import resolve_numbered_citations
 
         with pytest.raises(ValueError, match="conflicting"):
             resolve_numbered_citations("见 [1]。", {"p1": 1, "p2": 1})

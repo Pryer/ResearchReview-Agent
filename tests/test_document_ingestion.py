@@ -1,8 +1,8 @@
 """入库指纹与证据锚点基线，不调用模型。"""
 import pytest
 
-from app.services.document_ingestion import source_fingerprint, validate_chunk_sources
 from app.schemas.vector_schema import VectorIntegrityError
+from app.services.document_ingestion import source_fingerprint, validate_chunk_sources
 from app.tools.chunk_pdf import chunk_pdf
 from app.tools.parse_pdf import parse_pdf
 
@@ -39,6 +39,7 @@ def test_page_order_and_document_identity_affect_fingerprint():
 
 def test_layout_reorders_two_columns_without_merging_page_offsets(tmp_path, monkeypatch):
     import fitz
+
     from app.core.config import get_settings
     from app.services.source_alignment import locate_quote
 
@@ -70,6 +71,7 @@ def test_layout_reorders_two_columns_without_merging_page_offsets(tmp_path, monk
 
 def test_layout_table_retains_row_and_column_identity(tmp_path, monkeypatch):
     import fitz
+
     from app.core.config import get_settings
 
     rows = [["Method", "F1", "Accuracy"], ["First", "86%", "91%"], ["Second", "91%", "86%"]]

@@ -1,10 +1,11 @@
 """写作前与写作后质量门禁测试。"""
 
 from __future__ import annotations
-import pytest
 
 import json
 import re
+
+import pytest
 
 from app.agent.deliverable_router import (
     check_deliverable_readiness,
@@ -24,6 +25,10 @@ from app.agent.nodes import (
 )
 from app.agent.nodes.synthesis import _backfill_global_citation_union
 from app.agent.writing_plan import build_writing_plan
+from app.deliverables.renderers import (
+    _merge_failed_or_missing_sections,
+)
+from app.deliverables.renderers.base_renderer import _safe_claim_for_body
 from app.schemas.deliverable_schema import (
     CoreDeliverableType,
     WritingPlan,
@@ -35,12 +40,7 @@ from app.tools.validate_deliverable import (
     validate_deliverable,
     validate_final_review_integrity,
 )
-from app.deliverables.renderers import (
-    _merge_failed_or_missing_sections,
-    _write_sections_in_chinese,
-)
-from app.deliverables.renderers.base_renderer import _safe_claim_for_body
-from app.tools.write_deliverable import write_deliverable
+from app.tools.write_deliverable import _write_sections_in_chinese, write_deliverable
 
 
 def _card(index: int) -> dict:
@@ -147,7 +147,7 @@ def test_final_answer_propagates_cancellation(monkeypatch):
         final_answer_node({}, prevalidated=True)
 
 
-def test_global_citation_backfill_normalizes_evidence_ids(monkeypatch):
+def test_global_citation_backfill_normalizes_evidence_ids():
     """回填分支必须能调用引用归一化，并把 evidence_id 还原为 paper_id。"""
     plan = WritingPlan(
         deliverable_type=CoreDeliverableType.RESEARCH_BACKGROUND,
@@ -169,20 +169,18 @@ def test_global_citation_backfill_normalizes_evidence_ids(monkeypatch):
     class BackfillLLM:
         def complete(self, prompt: str, **kwargs) -> str:
             return (
-                original
-                + "相关研究进一步讨论了人工智能支持的课堂行为编码[p2:e001]。"
+                "## 研究背景\n\n已有研究分析课堂互动编码及其教育应用[p1]。"
+                "\n\n相关研究进一步讨论了人工智能支持的课堂行为编码[p2:e001]。"
+                "\n\n因此，课堂活动的类别和编码标准需要结合具体的学习环境加以说明。"
             )
 
-    monkeypatch.setattr(
-        "app.tools.validate_deliverable.validate_deliverable",
-        lambda text, writing_plan, state: {"valid": True, "errors": []},
-    )
 
     outputs, validations = _backfill_global_citation_union(
         {
             "required_reference_count": 2,
             "paper_cards": cards,
-            "unconfirmed_reference_ids": ["p4"],
+            "paper_details": [_detail(1, "include"), _detail(2, "include"),
+                              _detail(3, "include"), _detail(4, "rule_screened_reserve")],
         },
         BackfillLLM(),
         [original],
@@ -195,8 +193,91 @@ def test_global_citation_backfill_normalizes_evidence_ids(monkeypatch):
     )
 
     assert validations[0]["valid"] is True
+    assert "[p1]" in outputs[0]
     assert "[p2]" in outputs[0]
     assert "[p2:e001]" not in outputs[0]
+    assert "[p4]" not in outputs[0]
+    assert "[unknown]" not in outputs[0]
+
+
+def test_global_citation_backfill_prompt_and_deterministic_path_clean_invalid_citations():
+    """回填提示词与无模型兜底路径必须与严格校验一致，主动清除无效与未确认引用。"""
+    plan = WritingPlan(
+        deliverable_type=CoreDeliverableType.RESEARCH_BACKGROUND,
+        purpose="测试无效引用清理",
+        organizing_strategy="evidence_driven",
+        sections=[WritingSection(
+            id="background",
+            title="研究背景",
+            purpose="说明研究背景",
+            supporting_paper_ids=["p1", "p2"],
+        )],
+        citation_policy={"minimum_unique_references": 2},
+    )
+    card1 = _card(1)
+    card2 = _card(2)
+    card2["field_claims"] = {
+        "research_problem": [{"claim": "人工智能支持的课堂行为编码方法拓展了多模态课堂分析能力", "explicitly_reported": True}],
+    }
+    cards = [card1, card2, {**_card(3), "quality_status": "invalid"}, _card(4)]
+    details = [
+        _detail(1, "include"),
+        _detail(2, "include"),
+        _detail(3, "include"),
+        _detail(4, "rule_screened_reserve"),
+    ]
+    original = (
+        "## 研究背景\n\n"
+        "已有研究分析课堂互动编码及其在教学评估中的应用场景与方法演进[p1; p4]。\n\n"
+        "此外，多模态行为识别技术逐步引入课堂观察并形成了丰富的标注体系[unknown][p3]。"
+    )
+    allocation = [{
+        "deliverable_type": "research_background",
+        "sections": [{"section_id": "background", "paper_ids": ["p1", "p2"]}],
+    }]
+
+    seen_prompts: list[str] = []
+
+    class CapturingLLM:
+        def complete(self, prompt: str, **kwargs) -> str:
+            seen_prompts.append(prompt)
+            return (
+                "## 研究背景\n\n"
+                "已有研究分析课堂互动编码及其在教学评估中的应用场景与方法演进[p1]。\n\n"
+                "人工智能支持的课堂行为编码方法拓展了多模态课堂分析能力[p2]。\n\n"
+                "因此，课堂活动的类别和编码标准需要结合具体的学习环境加以说明。"
+            )
+
+    llm_outputs, llm_validations = _backfill_global_citation_union(
+        {"required_reference_count": 2, "paper_cards": cards, "paper_details": details},
+        CapturingLLM(),
+        [original],
+        [{"valid": False, "errors": ["正文引用了不存在或未授权的论文ID"]}],
+        [plan.model_dump(mode="json")],
+        allocation,
+    )
+    assert seen_prompts
+    for invalid_marker in ("[p3]", "[p4]", "[unknown]"):
+        assert invalid_marker in seen_prompts[0]
+    assert "请删除这些引用标记" in seen_prompts[0]
+    assert llm_validations[0]["valid"] is True
+    assert "[p1]" in llm_outputs[0] and "[p2]" in llm_outputs[0]
+    assert "[p4]" not in llm_outputs[0] and "[unknown]" not in llm_outputs[0]
+
+    fallback_outputs, fallback_validations = _backfill_global_citation_union(
+        {"required_reference_count": 2, "paper_cards": cards, "paper_details": details},
+        None,
+        [original],
+        [{"valid": False, "errors": ["正文引用了不存在或未授权的论文ID"]}],
+        [plan.model_dump(mode="json")],
+        allocation,
+    )
+    assert fallback_validations[0]["valid"] is True
+    assert "[p1]" in fallback_outputs[0]
+    assert "[p2]" in fallback_outputs[0]
+    assert "[p3]" not in fallback_outputs[0]
+    assert "[p4]" not in fallback_outputs[0]
+    assert "[unknown]" not in fallback_outputs[0]
 
 
 def test_explicit_minimum_reference_count_is_a_pre_generation_hard_gate():
@@ -257,10 +338,6 @@ def test_85_percent_reference_coverage_allows_writer_only_with_authorized_eviden
             "## 研究背景\n\n已有可核验研究。"
             + "".join(f"[p{index}]" for index in range(1, 35))
         ),
-    )
-    monkeypatch.setattr(
-        "app.tools.validate_deliverable.validate_deliverable",
-        lambda text, plan, state: {"valid": True, "errors": []},
     )
     generate_deliverables_node(state, llm=None)
     assert state["generation_readiness"]["ready"] is False
@@ -751,7 +828,7 @@ def test_writer_normalizes_evidence_id_to_paper_id():
                 for section in plan.sections
             )
 
-    text = write_deliverable(plan, state, llm=EvidenceIdLLM())
+    write_deliverable(plan, state, llm=EvidenceIdLLM())
 
     normalized = "\n".join(c.get("normalized_text", "") for c in state["writer_candidates"] if not c["stage"].endswith(":received"))
     assert "[p1:e001]" not in normalized
@@ -780,7 +857,7 @@ def test_writer_normalizes_evidence_span_id_without_claim_mirror():
                 for section in plan.sections
             )
 
-    text = write_deliverable(plan, state, llm=EvidenceSpanLLM())
+    write_deliverable(plan, state, llm=EvidenceSpanLLM())
 
     normalized = "\n".join(c.get("normalized_text", "") for c in state["writer_candidates"] if not c["stage"].endswith(":received"))
     assert "[p1:e001]" not in normalized
@@ -2479,7 +2556,9 @@ def test_status_structure_validation_reads_subsection_budget_from_spec():
     """
     from app.deliverables.registry import get_deliverable_spec
     from app.schemas.deliverable_schema import (
-        CoreDeliverableType, WritingPlan, WritingSection,
+        CoreDeliverableType,
+        WritingPlan,
+        WritingSection,
     )
     from app.tools.validate_deliverable import validate_deliverable
 

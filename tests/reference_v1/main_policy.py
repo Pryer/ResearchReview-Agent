@@ -8,13 +8,11 @@ from pydantic import ValidationError
 
 from app.agent.action_registry import ACTION_REGISTRY, tool_schemas, validate_arguments
 from app.agent.react_context import ContextBudgetExceeded, ReActContext, encode
+from app.agent.runtime.errors import AgentDecisionError
 from app.core.exceptions import NativeToolsUnsupportedError
-from tests.reference_v1.prompts import MAIN_AGENT_SYSTEM_PROMPT
 from app.schemas.agent_decision_schema import AgentDecision, MemoryFeedback
 from app.schemas.context_schema import MainAgentContext
-
-
-from app.agent.runtime.errors import AgentDecisionError
+from tests.reference_v1.prompts import MAIN_AGENT_SYSTEM_PROMPT
 
 
 class MainAgentPolicy:

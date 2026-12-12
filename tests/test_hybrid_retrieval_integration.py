@@ -38,19 +38,11 @@ def hybrid_settings(tmp_path, monkeypatch):
         "retrieval_cross_encoder_max_k": 4,
         "search_refinement_max_rounds": 0,
     })
-    fake = lambda *args, **kwargs: patched
-    monkeypatch.setattr(config_module, "get_settings", fake)
-    # graph/nodes 通过 `from app.core.config import get_settings` 把函数绑定到
-    # 了各自模块命名空间，patch config 模块本身影响不到这些绑定，必须分别
-    # patch；否则 profile 决策读到的仍是 conftest 固定的 rules 单例。
-    from app.agent import graph as graph_module
-    from app.agent.nodes import retrieval as retrieval_node_module
-    from app.agent import retrieval_loop as retrieval_loop_module
-
-    monkeypatch.setattr(graph_module, "get_settings", fake)
-    monkeypatch.setattr(retrieval_node_module, "get_settings", fake)
-    monkeypatch.setattr(retrieval_loop_module, "get_settings", fake)
-    return patched
+    token = config_module._TASK_SETTINGS.set(patched)
+    try:
+        yield patched
+    finally:
+        config_module._TASK_SETTINGS.reset(token)
 
 
 def _patch_clients(monkeypatch, embedding=None, reranker=None):
@@ -301,16 +293,11 @@ def hybrid_deepen_settings(hybrid_settings, monkeypatch):
         "retrieval_cross_encoder_max_k": 20,
         "search_refinement_max_rounds": 2,
     })
-    fake = lambda *args, **kwargs: patched
-    monkeypatch.setattr(config_module, "get_settings", fake)
-    from app.agent import graph as graph_module
-    from app.agent.nodes import retrieval as retrieval_node_module
-    from app.agent import retrieval_loop as retrieval_loop_module
-
-    monkeypatch.setattr(graph_module, "get_settings", fake)
-    monkeypatch.setattr(retrieval_node_module, "get_settings", fake)
-    monkeypatch.setattr(retrieval_loop_module, "get_settings", fake)
-    return patched
+    token = config_module._TASK_SETTINGS.set(patched)
+    try:
+        yield patched
+    finally:
+        config_module._TASK_SETTINGS.reset(token)
 
 
 _TOPIC_PAPER_VARIANTS = [
@@ -513,41 +500,28 @@ def test_blocked_public_diagnostic_separates_cards_from_usable_and_cited():
     assert "最终引用 3 篇" in output["answer"]
 
 
-class _DecisionLLM:
-    """最小主控决策假机：search_and_rank 后 request_finish。"""
-
-    native_tools_enabled = True
-
-    def __init__(self):
-        self.actions = iter(["search_and_rank", ("request_finish", {})])
-
-    def complete_tool_call(self, messages, **kwargs):
-        from tests.agent_decision_fakes import delegated_response
-        child = delegated_response(messages, kwargs.get("operation"))
-        if child is not None:
-            return child
-        action = next(self.actions)
-        if isinstance(action, tuple):
-            return {"name": action[0], "arguments": action[1]}
-        return {"name": action, "arguments": {}}
-
-
 def _run_graph_and_capture_profile(monkeypatch, initial_state):
     from app.agent import graph
+    from tests.test_research_delegation_service import configure
+    from tests.test_subagent_react import ScriptedLLM
 
-    captured: list[str] = []
+    captured = []
+    configure(monkeypatch, [])
+    search = graph._search_rank_with_refinement
 
-    def fake_search(current, **kwargs):
-        captured.append(str((current.get("retrieval_profile") or {}).get("mode")))
-        current["ranked_papers"] = [{"paper_id": "p1", "title": "论文"}]
+    def record_search(current, **kwargs):
+        captured.append(current["retrieval_profile"]["mode"])
+        return search(current, **kwargs)
 
-    monkeypatch.setattr(graph, "_get_llm", lambda: _DecisionLLM())
-    monkeypatch.setattr(
-        graph, "plan_node",
-        lambda current, **kwargs: current.update({"intent": "search_papers", "topic": "主题"}),
-    )
-    monkeypatch.setattr(graph, "_search_rank_with_refinement", fake_search)
+    llm = ScriptedLLM({"main_agent_decision": [
+        ("delegate_agent", {"agent": "search", "profile": "initial_research", "goal": "检索"}),
+        ("request_finish", {}),
+    ]})
+    monkeypatch.setattr(graph, "_get_llm", lambda: llm)
+    monkeypatch.setattr(graph, "plan_node", lambda current, **kwargs: current.update(intent="search_papers", topic="主题"))
+    monkeypatch.setattr(graph, "_search_rank_with_refinement", record_search)
     output = graph.run_research_agent("检索主题论文", initial_state=initial_state)
+    assert output["research_state"]["architecture_version"] == 2
     return output, captured
 
 

@@ -9,7 +9,6 @@ from app.core.text_quality import detect_english_sentences
 from app.tools.generate_citation import render_in_text_citations
 from app.tools.rank_papers import evaluate_topic_anchor_filter, rank_papers
 
-
 # ---------- F1：中英混杂关键词清洗 ----------
 
 def test_mixed_keyword_extracts_chinese_segment_and_strips_time_prefix():

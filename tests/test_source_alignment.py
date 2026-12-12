@@ -1,4 +1,5 @@
 import pytest
+
 from app.services.source_alignment import locate_quote
 
 
@@ -29,12 +30,13 @@ def test_exact_quote_keeps_exact_coordinates():
 
 def test_aligned_card_survives_readback_serialization_and_claim_verification(monkeypatch):
     import json
+
     from app.core.config import Settings
     from app.schemas.chunk_schema import ChunkRetrievalReport
     from app.schemas.paper_schema import PaperCard
+    from app.services.evidence_support import authorized_field_claim
     from app.tools.extract_paper_card import extract_paper_card
     from app.tools.verify_claims import verify_review_claims
-    from app.services.evidence_support import authorized_field_claim
     source='Methods\nWe propose a dual encoder method for\n  document retrieval.'
     quote='We propose a dual encoder method for document retrieval.'
     monkeypatch.setattr('app.core.config.get_settings',lambda:Settings(_env_file=None,card_extraction_max_chunks=1))

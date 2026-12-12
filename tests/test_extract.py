@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import pytest
 
+from app.schemas.paper_schema import PaperCard
 from app.tools.extract_paper_card import (
     _is_clean_evidence_sentence,
     extract_paper_card,
     resolve_evidence_permissions,
     validate_paper_card,
 )
-from app.schemas.paper_schema import PaperCard
 from tests.card_fixtures import source_card
 
 

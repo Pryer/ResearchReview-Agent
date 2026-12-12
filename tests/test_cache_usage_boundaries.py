@@ -1,10 +1,11 @@
 """每个响应计一次费；缓存优化不丢提示规则。"""
-import json
 from types import SimpleNamespace as NS
+
 import pytest
-from app.services.llm_service import LLMService
-from app.core.metrics import get_metrics_collector
+
 from app.core.exceptions import LLMInvocationError
+from app.core.metrics import get_metrics_collector
+from app.services.llm_service import LLMService
 
 
 def response(content="ok", *, invalid=False, reasoning=False):

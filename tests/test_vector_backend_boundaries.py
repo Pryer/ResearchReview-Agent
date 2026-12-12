@@ -3,11 +3,11 @@ import pytest
 
 from app.agent.execution_budget import AgentBudgetExceeded
 from app.core.config import Settings
-from app.schemas.vector_schema import VectorStoreUnavailable, VectorIntegrityError
+from app.schemas.vector_schema import VectorIntegrityError, VectorStoreUnavailable
+from app.storage.pgvector_store import normalized_vectors
 from app.tools.chunk_pdf import chunk_pdf
 from app.tools.chunk_retriever import retrieve_chunks
-from app.tools.extract_paper_card import extract_paper_card, batch_extract_paper_cards
-from app.storage.pgvector_store import normalized_vectors
+from app.tools.extract_paper_card import batch_extract_paper_cards, extract_paper_card
 
 
 @pytest.fixture

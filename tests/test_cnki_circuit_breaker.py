@@ -1,10 +1,10 @@
 """测试 CNKI 客户端的熔断保护机制。"""
 
-from unittest.mock import patch
 import pytest
+
 from app.clients import cnki_client
 from app.clients.cnki_client import search_cnki
-from app.core.circuit_breaker import get_circuit_breaker, CircuitState
+from app.core.circuit_breaker import CircuitState, get_circuit_breaker
 
 
 @pytest.fixture(autouse=True)

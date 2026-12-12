@@ -13,7 +13,6 @@ from app.main import app
 from app.services.durable_execution_service import active_runtime, durable_scope
 from app.services.execution_progress import bind_job
 from tests.test_draft_delivery_policy import draft_state
-from tests.test_v2_delegation_runtime import db
 
 
 @pytest.mark.parametrize('status', ['cancelled', 'failed', 'needs_clarification'])

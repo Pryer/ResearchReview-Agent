@@ -49,7 +49,6 @@ def test_graph_writer_boundary_preserves_control_stop(monkeypatch, stop):
         raise stop
 
     monkeypatch.setattr(graph, 'generate_deliverables_node', fail)
-    monkeypatch.setattr('app.agent.state_invariants.validate_research_state_invariants', lambda _: {})
     with pytest.raises(type(stop)) as caught:
         graph._generate_deliverables_or_block({}, llm=object())
     assert caught.value is stop
@@ -68,7 +67,7 @@ def test_budget_stop_is_visible_even_with_quality_failure(gate_code):
     assert output['body'] == ''
 
 
-def test_failed_full_rebuild_keeps_private_candidate_across_restarts(monkeypatch):
+def test_failed_full_rebuild_keeps_private_candidate_across_restarts(legacy_pipeline, monkeypatch):
     from tests.reference_v1.main_loop import MainAgentLoop
     old_review = '旧证据正文 [old-paper]。'
     old = {'review': old_review, 'references': ['旧文献'], 'claim_plans': [{'route_id': 'old'}],
@@ -112,6 +111,7 @@ def test_failed_full_rebuild_keeps_private_candidate_across_restarts(monkeypatch
 def test_quarantined_candidate_is_fragmented_and_not_readable_by_agents():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
     from app.database.models import Base
     from app.services.research_artifact_service import ResearchArtifactService
 
@@ -143,24 +143,18 @@ def test_pre_generation_message_cannot_replace_previous_candidate():
     assert state['quarantined_generation_snapshot'] == saved
 
 
-def test_real_writing_pipeline_rejects_outline_reservation_without_sending_request(monkeypatch):
+def test_real_writing_pipeline_rejects_outline_reservation_without_sending_request():
     from unittest.mock import Mock
-    from app.agent.execution_budget import budget_scope, budgeted_create
-    from app.schemas.deliverable_schema import GenerationReadinessResult, DeliverableReadinessResult
-    from tests.card_fixtures import source_card
 
-    paper = {'paper_id': 'p1', 'title': '课堂行为识别', 'authors': ['测试作者'],
-             'year': 2024, 'venue': '测试期刊', 'abstract': '该研究通过课堂行为自动识别分析学生参与度。'}
-    card = source_card(paper).model_dump(mode='json')
-    state = {'topic': '课堂行为分析', 'intent': 'generate_review',
-             'core_deliverables': ['research_background'], 'paper_details': [paper],
-             'paper_cards': [card], 'required_reference_count': 40, 'steps': [], 'errors': [],
-             'agent_execution_budget': {'token_limit': 1000000, 'llm_tokens': 970019}}
-    monkeypatch.setattr('app.agent.deliverable_router.check_generation_readiness',
-                        lambda _, **kwargs: GenerationReadinessResult(ready=True, usable_reference_count=1))
-    monkeypatch.setattr('app.agent.deliverable_router.check_deliverable_readiness',
-                        lambda kind, _, **kwargs: DeliverableReadinessResult(requested_type=kind, effective_type=kind, ready=True))
-    monkeypatch.setattr('app.agent.state_invariants.validate_research_state_invariants', lambda _: {})
+    from app.agent.execution_budget import budget_scope, budgeted_create
+    from tests.test_prewriting_reference_recovery import _case
+
+    state = _case(usable=40, authorized=40, material_count=40)
+    state.update(
+        core_deliverables=['research_background'],
+        required_reference_count=40,
+        agent_execution_budget={'token_limit': 1000000, 'llm_tokens': 970019},
+    )
     create = Mock()
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     calls = []
@@ -185,6 +179,7 @@ def test_real_writing_pipeline_rejects_outline_reservation_without_sending_reque
 def test_explicit_ten_million_budget_preserves_retrieval_and_llm_usage():
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
+
     from app.database.models import Base
     from app.services.durable_runtime import ResearchRuntimeRepository
 

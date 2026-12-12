@@ -1,20 +1,21 @@
 """局部模型双协议、有限纠错及真实任务入口的计划恢复边界。"""
 import json
+
 import pytest
 
 from app.agent.execution_budget import AgentExecutionCancelled, budget_scope
-from app.agent.runtime.errors import AgentDecisionError
 from app.agent.policy.authorization import AuthorizationPolicy
-from app.agent.runtime.search_strategy import RoleReActStrategy, RolePlanAndActStrategy
+from app.agent.runtime.errors import AgentDecisionError
+from app.agent.runtime.search_strategy import RolePlanAndActStrategy, RoleReActStrategy
 from app.agent.task_main import TaskMainLoop
 from app.core.config import get_settings
 from app.core.exceptions import NativeToolsUnsupportedError
 from app.database.delegation_repository import DelegationRepository
 from app.schemas.delegation_schema import DelegationRequest
-from app.services.durable_execution_service import durable_scope, active_runtime
+from app.services.durable_execution_service import active_runtime, durable_scope
 from app.services.research_delegation_service import run_delegation
 from tests.test_subagent_react import ScriptedLLM
-from tests.test_v2_delegation_runtime import db, state
+from tests.test_v2_delegation_runtime import state
 from tests.test_v2_professional_roles import analysis_handlers
 
 

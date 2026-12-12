@@ -2,40 +2,41 @@
 
 from __future__ import annotations
 
-import hashlib
-import copy
-import json
-from contextvars import ContextVar
-from contextlib import contextmanager
 from collections import deque
 from collections.abc import Callable
 from typing import Any
 
 from app.agent.action_registry import (
-    action_spec, admitted_ranked_papers, allowed_actions, recovery_handoff_action,
+    action_spec,
+    allowed_actions,
+    recovery_handoff_action,
     validate_arguments,
 )
 from app.agent.context_builder import refresh_main_agent_context
 from app.agent.controller import AgentController
-from app.agent.sidecar import ActionSidecar
+from app.agent.execution import AgentCancelledError
 from app.agent.execution_budget import (
     AgentBudgetExceeded,
     AgentExecutionStale,
     budget_scope,
     check_execution,
 )
-from app.agent.execution import AgentCancelledError
-from app.core.exceptions import LLMInvocationError
-from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
-from app.agent.react_context import ContextBudgetExceeded, ReActContext, execute_context_recall, observe_terminal
-from app.schemas.agent_decision_schema import AgentDecision
+from app.agent.react_context import (
+    ContextBudgetExceeded,
+    ReActContext,
+    execute_context_recall,
+    observe_terminal,
+)
+from app.agent.runtime.progress import _progress_fingerprint, progress_cache_scope
+from app.agent.sidecar import ActionSidecar
 from app.core.config import get_settings
+from app.core.exceptions import LLMInvocationError
 from app.database.runtime_repository import RuntimeConflict
-
+from app.schemas.agent_decision_schema import AgentDecision
+from tests.reference_v1.main_policy import AgentDecisionError, MainAgentPolicy
 
 TERMINAL_STATUSES = {"completed", "partial", "blocked", "failed", "cancelled", "waiting_user"}
 
-from app.agent.runtime.progress import _progress_fingerprint, progress_cache_scope
 
 
 class MainAgentLoop:

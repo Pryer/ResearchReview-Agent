@@ -14,7 +14,7 @@ from app.services.research_artifact_service import ResearchArtifactService
 from app.services.research_execution_service import _STORE
 from tests.retrieval_fakes import admitted_paper
 from tests.test_subagent_react import ScriptedLLM
-from tests.test_v2_delegation_runtime import db, state
+from tests.test_v2_delegation_runtime import state
 
 
 def _paper(index):

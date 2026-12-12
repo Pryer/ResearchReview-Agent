@@ -12,8 +12,7 @@ from sqlalchemy.orm import Session
 from app.agent import graph
 from app.agent.runtime_config import task_settings_scope
 from app.core.config import Settings, get_settings
-from app.database.models import ResearchRuntimeModel, ResearchTaskModel, ResearchEventModel
-from tests.test_v2_delegation_runtime import db
+from app.database.models import ResearchEventModel, ResearchRuntimeModel, ResearchTaskModel
 
 
 def test_production_has_one_runtime_and_no_retired_dependency():
@@ -74,10 +73,10 @@ def test_invalid_old_settings_do_not_partially_commit_architecture_upgrade():
 
 
 def test_default_python_entry_uses_real_durable_action_and_tool_receipts(db, monkeypatch):
-    from tests.test_research_delegation_service import configure
-    from tests.test_subagent_react import ScriptedLLM
     from app.services import durable_execution_service
     from app.services.tool_execution import execute_tool
+    from tests.test_research_delegation_service import configure
+    from tests.test_subagent_react import ScriptedLLM
     calls = []
     configure(monkeypatch, calls)
     monkeypatch.setattr(durable_execution_service, 'standalone_session', lambda: Session(db.get_bind()))
@@ -131,13 +130,22 @@ def test_inventory_is_read_only_and_aggregates_without_private_state(db):
     assert [(row.session_id, row.state_json, row.budget_json) for row in db.scalars(select(ResearchRuntimeModel))] == before
 
 
-def test_reference_v1_imports_stay_confined_to_manifest_and_migration_tests():
+def test_reference_v1_imports_stay_confined_to_manifest_and_migration_tests(request):
     """tests.reference_v1 仅允许历史清单与显式迁移/对比测试引用，严禁 v2 测试反向依赖。"""
     root = Path(__file__).resolve().parents[1]
     tests_dir = root / "tests"
     manifest = json.loads((tests_dir / "reference_v1" / "manifest.json").read_text(encoding="utf-8"))
     manifest_modules = set(manifest["test_modules"])
     # 校验清单中登记的每个测试文件真实存在
+    from inspect import signature
+
+    for item in request.session.items:
+        if "legacy_pipeline" not in item.fixturenames:
+            continue
+        assert item.path.name in manifest_modules, item.nodeid
+        assert "legacy_pipeline" in signature(item.function).parameters, item.nodeid
+        assert not item.path.name.startswith("test_v2_") and "production" not in item.name, item.nodeid
+
     missing = sorted(name for name in manifest_modules if not (tests_dir / name).exists())
     assert not missing, f"tests/reference_v1/manifest.json 引用了不存在的测试文件：{missing}"
 
