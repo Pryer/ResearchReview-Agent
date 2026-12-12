@@ -74,8 +74,8 @@ def begin_delegation(state, role):
     trajectory = session.get("main_agent_trajectory")
     if not trajectory:
         return
-    from app.services.research_execution_service import artifact_store
     from app.agent.react_context import archive_payload
+    from app.services.research_execution_service import artifact_store
     refs = []
     if artifact_store() is not None and state.get("session_id"):
         refs = archive_payload(state, "context_epoch", {"messages": trajectory.get("messages", []),

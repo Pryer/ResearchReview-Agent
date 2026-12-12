@@ -6,7 +6,10 @@ from app.core.logger import get_logger
 from app.schemas.retrieval_schema import fingerprint
 from app.schemas.vector_schema import IndexCoverage, IndexSpec, VectorIntegrityError
 from app.services.document_ingestion import (
-    source_fingerprint, validate_chunk_sources, processing_profile, embedding_profile,
+    embedding_profile,
+    processing_profile,
+    source_fingerprint,
+    validate_chunk_sources,
 )
 
 logger = get_logger(__name__)
@@ -58,6 +61,8 @@ def ensure_chunk_index(paper_id, parsed, all_chunks, selected_chunks, *, store, 
                 check_execution()
                 store.fail(spec, ticket, cancelled=isinstance(exc, InterruptedError) or is_control_exception(exc))
             except Exception as cleanup:
+                if is_control_exception(cleanup) and not is_control_exception(exc):
+                    raise
                 logger.warning("Vector build cleanup deferred: %s", type(cleanup).__name__)
             raise
     rows = store.load(spec, snapshot, revision)

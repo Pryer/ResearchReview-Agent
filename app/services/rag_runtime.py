@@ -24,8 +24,8 @@ def check_rag_runtime(settings, *, check_database=True, store=None) -> dict:
         checks["vector_connection"] = bool(settings.card_vector_database_url)
         if check_database and checks["vector_connection"]:
             database_checked = True
+            from app.schemas.vector_schema import VectorIntegrityError, VectorStoreUnavailable
             from app.storage.pgvector_store import PgVectorStore
-            from app.schemas.vector_schema import VectorStoreUnavailable, VectorIntegrityError
             try:
                 checks["vector_schema"] = bool((store or PgVectorStore(settings)).ready())
             except (VectorStoreUnavailable, VectorIntegrityError):

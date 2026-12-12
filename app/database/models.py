@@ -7,9 +7,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List
 
-from sqlalchemy import DateTime, Integer, String, Text, Float, Boolean, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 from app.core.logger import get_logger
@@ -54,6 +53,8 @@ class PaperCardModel(Base):
     """论文卡片表。"""
 
     __tablename__ = "paper_cards"
+
+    source: Mapped[str] = mapped_column(String(64), default="unknown", server_default="unknown")
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     paper_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.agent.delivery import public_draft_result
@@ -86,8 +89,6 @@ def cancel_research_job_api(job_id: str, db: Session = Depends(get_db)):
     return APIResponse.ok(job)
 
 
-from pydantic import BaseModel, Field
-from typing import Any
 
 class ConfigurationRevision(BaseModel):
     expected_revision: int = Field(ge=0)
@@ -115,9 +116,11 @@ def list_execution_reports_api(session_id: str, db: Session = Depends(get_db)):
 @router.get("/sessions/{session_id}/reports/{report_id}/files/{name}", summary="读取运行报告及导出文件")
 def execution_report_file_api(session_id: str, report_id: str, name: str, db: Session = Depends(get_db)):
     from fastapi.responses import FileResponse
+
     from app.services.execution_report_service import report_file
     path=report_file(db,session_id,report_id,name)
-    if path is None:raise HTTPException(status_code=404,detail="运行报告不存在或尚未完成")
+    if path is None:
+        raise HTTPException(status_code=404,detail="运行报告不存在或尚未完成")
     media='text/html' if name=='report.html' else 'application/zip' if name=='bundle.zip' else 'application/gzip' if name.endswith('.gz') else 'application/json'
     return FileResponse(path,media_type=media,headers={
         'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',

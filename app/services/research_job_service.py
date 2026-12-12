@@ -2,24 +2,24 @@
 
 from __future__ import annotations
 
-import uuid
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from sqlalchemy import update, select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.agent.graph import AgentCancelledError
 from app.agent.execution_budget import AgentExecutionStale
-from app.agent.public_errors import public_stop_reason, public_result_failure_reason
-from app.core.logger import get_logger
+from app.agent.graph import AgentCancelledError
+from app.agent.public_errors import public_result_failure_reason, public_stop_reason
 from app.core.config import get_settings
+from app.core.logger import get_logger
 from app.database.db import SessionLocal
 from app.database.repositories import ResearchJobRepository
-from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest, ResearchRevisionRequest
 from app.services.research_conversation_service import ResearchConversationService
+from app.services.research_session_store import ResearchSessionStore
 
 logger = get_logger(__name__)
 _JOB_SETTINGS = get_settings()
@@ -117,15 +117,17 @@ class ResearchJobService:
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         job=self.repo.get(job_id)
-        if not job: return None
+        if not job:
+            return None
         from app.services.execution_progress import job_progress
         execution = job_progress(self.db, job)
         if execution:
             job['execution_progress'] = execution
         from app.services.research_artifact_service import ResearchArtifactService
         public=ResearchArtifactService(self.db).read_published_delivery(job["session_id"],status=job["status"])
-        if public:job["available_delivery"]=public
-        from app.services.execution_report_service import get_report,report_id,report_urls
+        if public:
+            job["available_delivery"]=public
+        from app.services.execution_report_service import get_report, report_id, report_urls
         info=get_report(self.db,job['session_id'],report_id(job_id))
         if not info and get_settings().execution_report_enabled and job['status'] in {'completed','partial','blocked','failed','cancelled','needs_clarification'}:
             # 终态提交与报告文件发布之间可能有短暂间隔；保留可重试下载入口。
@@ -133,7 +135,8 @@ class ResearchJobService:
             info={'report_id':rid,'state':'pending',**report_urls(job['session_id'],rid)}
         if info:
             job['execution_report']=info
-            if isinstance(job.get('result'),dict):job['result']['execution_report']=info
+            if isinstance(job.get('result'),dict):
+                job['result']['execution_report']=info
         return job
 
     def cancel(self, job_id: str) -> dict[str, Any] | None:
@@ -203,7 +206,8 @@ class ResearchJobService:
                     ).values(status='cancelled' if job['status'] == 'cancel_requested' else 'failed'))
             db.commit()
             for recovered in jobs:
-                if recovered['status']!='queued':_finish_job_report(db,repo.get(recovered['job_id']),None)
+                if recovered['status']!='queued':
+                    _finish_job_report(db,repo.get(recovered['job_id']),None)
         for job_id in requeue_ids:
             if ResearchJobService._enqueue(job_id):
                 summary["requeued"] += 1
@@ -381,15 +385,19 @@ class ResearchJobService:
 
 def _finish_job_report(db,job,service):
     from app.core.config import get_settings
-    if not job or not get_settings().execution_report_enabled:return
+    if not job or not get_settings().execution_report_enabled:
+        return
     from app.services.execution_report_capture import Capture
     from app.services.execution_report_service import finalize_capture
     pending=getattr(service,'pending_execution_report',None) if service else None
-    if pending:cap,result=pending
+    if pending:
+        cap,result=pending
     else:
         # 未进入执行租约的失败/排队取消只输出空轨迹，不能读取别的执行。
         cap=Capture(job['session_id'],str(job['request'].get('user_query') or job['request'].get('instruction') or ''),job['job_id'])
         result=job.get('result')
-        if job.get('current_step')=='interrupted_by_restart':cap.error_type='InterruptedByRestart'
-        elif job.get('current_step')=='queue_submission_failed':cap.error_type='QueueSubmissionFailed'
+        if job.get('current_step')=='interrupted_by_restart':
+            cap.error_type='InterruptedByRestart'
+        elif job.get('current_step')=='queue_submission_failed':
+            cap.error_type='QueueSubmissionFailed'
     finalize_capture(db,cap,result,job['status'])

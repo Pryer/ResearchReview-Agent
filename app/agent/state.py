@@ -20,6 +20,10 @@ class ResearchAgentState(TypedDict, total=False):
 
     # ---------- 用户输入 ----------
     user_query: str
+    current_time: Dict[str, Any]
+    conversation_history: List[Dict[str, Any]]
+    verification_only_recovery: bool
+    _runtime_version: int
     session_id: str
     user_operation_sequence: int
     agent_orchestration_mode: str
@@ -142,6 +146,7 @@ class ResearchAgentState(TypedDict, total=False):
     context_snapshot_version: int
     agent_task_results: List[Dict[str, Any]]
     main_agent_trajectory: Dict[str, Any]
+    main_agent_decisions: List[Dict[str, Any]]
     subagent_sessions: Dict[str, Any]
     active_subagent: str
     agent_context_usage: Dict[str, Any]

@@ -7,6 +7,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+
 from app.schemas.check_schema import ResultIssue, SuggestedAction
 
 

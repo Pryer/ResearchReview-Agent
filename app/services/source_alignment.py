@@ -1,6 +1,6 @@
 """只规范空白以定位原文；大小写、标点、连字、断词和否定关系均不改写。"""
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)

@@ -1,9 +1,10 @@
 """Task-scoped, credential-free configuration; persisted usage is never reset."""
-from contextlib import contextmanager
 import hashlib
 import json
 import os
-from app.core.config import get_settings, _TASK_SETTINGS
+from contextlib import contextmanager
+
+from app.core.config import _TASK_SETTINGS, get_settings
 from app.runtime_kernel.context import delivery_mode_of
 
 POLICY_VERSION = "draft-delivery.v1"

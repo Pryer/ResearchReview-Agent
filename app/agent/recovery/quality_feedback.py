@@ -4,19 +4,21 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any, Mapping
 
+if TYPE_CHECKING:
+    from app.agent.state import ResearchAgentState
 
 CHECK_REPORT_REF_PREFIX = "state://check-report/"
 
 
 def blocking_claim_page(
-    state: dict[str, Any], report: dict[str, Any], *, offset: int = 0, limit: int = 3,
+    state: Mapping[str, Any], report: dict[str, Any], *, offset: int = 0, limit: int = 3,
 ) -> dict[str, Any]:
     """从已确认当前的 Check 报告生成有界的阻断主张入口。"""
     from app.services.evidence_support import independent_spans
 
-    groups = {}
+    groups: dict[str, list[dict[str, Any]]] = {}
     for issue in report.get("issues") or []:
         claim_id = issue.get("claim_id")
         if claim_id and (issue.get("blocks_final") or issue.get("blocks_draft")):
@@ -63,7 +65,7 @@ def blocking_claim_page(
             "total": total, "next_offset": next_offset if next_offset < total else None}
 
 
-def candidate_usability(state: dict[str, Any]) -> dict[str, Any]:
+def candidate_usability(state: Mapping[str, Any]) -> dict[str, Any]:
     review = str(state.get("review") or "").strip()
     problems = [str(error)[:180]
                 for report in state.get("deliverable_validation") or []
@@ -77,7 +79,7 @@ def candidate_usability(state: dict[str, Any]) -> dict[str, Any]:
             "pending_validation": bool(state.get("pending_result_validation"))}
 
 
-def quality_feedback(state: dict[str, Any], *, limit: int = 3, include_blocking_claims: bool = False) -> dict[str, Any]:
+def quality_feedback(state: Mapping[str, Any], *, limit: int = 3, include_blocking_claims: bool = False) -> dict[str, Any]:
     gate = state.get("quality_gate") or {}
     report = state.get("claim_verification") or {}
     if not any(state.get(k) for k in ("review", "quality_gate", "claim_verification", "deliverable_validation")):
@@ -111,7 +113,7 @@ def quality_feedback(state: dict[str, Any], *, limit: int = 3, include_blocking_
         if candidate_usability(state)["usable"]:
             recommendations.append("request_finish")
     elif not pending and gate.get("passed") is False:
-        operation = mapping.get(decision.get("action"))
+        operation = mapping.get(decision.get("action") or "")
         if operation == "rewrite_sections":
             from app.agent.recovery.generation_recovery import rewrite_attempt_exhausted
             if rewrite_attempt_exhausted(state):
@@ -143,7 +145,7 @@ def quality_feedback(state: dict[str, Any], *, limit: int = 3, include_blocking_
             "recovery_reason": str(decision.get("reason") or "")[:200]}
 
 
-def checked_recovery(state: dict[str, Any]):
+def checked_recovery(state: Mapping[str, Any]):
     """从当前版本的 Check 报告重新计算恢复路径。"""
     if (state.get("active_quality_recovery") or state.get("pending_result_validation")
             or (state.get("check_report") or {}).get("verdict") != "needs_revision"):
@@ -157,8 +159,9 @@ def checked_recovery(state: dict[str, Any]):
     return decide_generation_recovery(state, max_actions=get_settings().recovery_total_action_budget)
 
 
-def checked_section_revision(state: dict[str, Any], recovery):
+def checked_section_revision(state: Mapping[str, Any], recovery):
     """由当前 Check 和恢复策略签出有界的 Writing 请求。"""
+    from app.schemas.agent_task_schema import AgentRole
     from app.schemas.delegation_schema import DelegationRequest
 
     plans = state.get("writing_plans") or []
@@ -174,14 +177,14 @@ def checked_section_revision(state: dict[str, Any], recovery):
         return None
     if not 1 <= len(targets) <= 3 or not set(targets) <= (permitted & set(known)):
         return None
-    return DelegationRequest(agent="writing", profile="section_revision", goal=recovery.reason,
+    return DelegationRequest(agent=AgentRole.WRITING, profile="section_revision", goal=recovery.reason,
                              scope={"section_ids": targets})
 
 
-def diagnose_quality_recovery(state: dict[str, Any]) -> None:
+def diagnose_quality_recovery(state: ResearchAgentState) -> None:
     """分析角色提交缺口和备选查询，检索与写作仍由Main另行选择。"""
-    from app.agent.recovery.generation_recovery import decide_generation_recovery, input_fingerprint
     from app.agent.recovery.evidence_recovery import query_novelty, route_recovery_stop_reason
+    from app.agent.recovery.generation_recovery import decide_generation_recovery, input_fingerprint
     from app.core.config import get_settings
     if state.get("pending_result_validation") or (state.get("quality_gate") or {}).get("passed") is not False:
         return
@@ -219,8 +222,11 @@ def begin_main_recovery(state: dict[str, Any], operation: str, arguments: dict[s
     if (state.get("active_quality_recovery") or state.get("pending_result_validation")
             or (state.get("quality_gate") or {}).get("passed") is not False):
         return
-    from app.agent.recovery.generation_recovery import decide_generation_recovery, start_recovery_action
     from app.agent.execution_budget import AgentBudgetExceeded
+    from app.agent.recovery.generation_recovery import (
+        decide_generation_recovery,
+        start_recovery_action,
+    )
     from app.core.config import get_settings
     from app.schemas.recovery_schema import RecoveryAction
     mapping = {"rewrite_sections": RecoveryAction.REWRITE_SECTIONS,

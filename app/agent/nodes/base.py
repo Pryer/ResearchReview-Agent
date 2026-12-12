@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict
 
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState

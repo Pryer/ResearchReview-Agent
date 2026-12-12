@@ -8,25 +8,21 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import re
+from datetime import datetime
 from typing import Any, Dict, List, Sequence
 
 from app.core.logger import get_logger
 from app.tools.paper_matching import (
     compile_scope,
-    term_matches_haystack as _term_matches_haystack,
-)
-from app.tools.paper_matching import (
     excluded_term_matches_title,
     hard_anchor_matches_haystack,
 )
 from app.tools.paper_matching import matches_seed_context as _matches_seed_context
-from app.tools.paper_rerank import llm_rerank_papers
-from app.tools.paper_rerank import (
-    best_protocol_route as _best_protocol_route,
-    concept_coverage as _concept_coverage,
-)
+from app.tools.paper_matching import term_matches_haystack as _term_matches_haystack
+from app.tools.paper_rerank import best_protocol_route as _best_protocol_route
+from app.tools.paper_rerank import concept_coverage as _concept_coverage
+from app.tools.paper_rerank import llm_rerank_papers as llm_rerank_papers
 from app.tools.venue_tiers import classify_venue_tier as _classify_venue_tier
 from app.tools.venue_tiers import is_degree_thesis
 from app.utils.deduplicate import deduplicate_papers

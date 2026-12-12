@@ -2,29 +2,15 @@
 
 from __future__ import annotations
 
-import json
-import math
 import re
 import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict
 
 from app.agent.decorators import node, optional, provides, requires
 from app.agent.nodes.base import (
-    _compact_debug_value,
-    _latest_step,
-    _needs_current_time_tool,
-    _paper_debug_item,
-    _paper_identity_key,
-    _preview_text,
-    _select_branch_diverse_keywords,
-    _select_search_keywords,
-    _summarize_papers,
     append_step,
 )
-from app.core.config import get_review_threshold_policy, get_settings
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState
@@ -221,9 +207,8 @@ def cluster_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentState":
     """按方法、任务、数据集、年份聚类论文。"""
     t0 = time.time()
     try:
-        from app.tools.cluster_papers import cluster_papers
-
         from app.agent.candidate_routes import uses_candidate_routes
+        from app.tools.cluster_papers import cluster_papers
 
         evidence_first = uses_candidate_routes(state)
         scope = dict(state.get("selected_scope") or {})

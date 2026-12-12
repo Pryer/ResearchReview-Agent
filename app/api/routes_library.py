@@ -14,14 +14,21 @@ logger = get_logger(__name__)
 router = APIRouter()
 
 
+def library_extractor():
+    from app.services.llm_service import LLMService
+
+    return LLMService().for_agent("analysis")
+
+
 @router.post("/import_pdf", response_model=APIResponse, summary="导入本地 PDF")
 def import_pdf_api(
     file_path: str,
+    llm=Depends(library_extractor),
     db: Session = Depends(get_db),
 ):
     """导入本地 PDF 文件到论文库。"""
     service = LibraryService(db)
-    result = service.import_pdf(file_path)
+    result = service.import_pdf(file_path, llm=llm)
     if not result:
         raise HTTPException(status_code=400, detail="PDF 导入失败")
     return APIResponse.ok(result)

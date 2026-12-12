@@ -27,11 +27,6 @@ def build_action_handlers(
     ctx: ActionHandlerContext,
 ) -> dict[str, Callable[[ResearchAgentState, dict[str, Any]], None]]:
     """将本轮共享依赖绑定到专业动作上。"""
-    from app.agent.action_handlers.retrieval import (
-        handle_fetch_metadata,
-        handle_search_and_rank,
-        handle_targeted_search,
-    )
     from app.agent.action_handlers.analysis import (
         handle_cluster_papers,
         handle_diagnose_evidence_gaps,
@@ -39,9 +34,14 @@ def build_action_handlers(
         handle_revise_scope,
         handle_validate_routes,
     )
+    from app.agent.action_handlers.retrieval import (
+        handle_fetch_metadata,
+        handle_search_and_rank,
+        handle_targeted_search,
+    )
     from app.agent.action_handlers.synthesis import handle_plan_claims
-    from app.agent.action_handlers.writing import handle_generate_deliverables
     from app.agent.action_handlers.verification import handle_validate_result
+    from app.agent.action_handlers.writing import handle_generate_deliverables
 
     write = partial(handle_generate_deliverables, ctx)
     return {

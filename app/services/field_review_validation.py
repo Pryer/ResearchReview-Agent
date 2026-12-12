@@ -1,5 +1,6 @@
 """离线字段审查验收：标注覆盖、AI预审和独立人工签署分别计算。"""
 from __future__ import annotations
+
 from datetime import datetime
 
 
@@ -47,14 +48,18 @@ def validate_field_review(template: dict, review: dict, template_sha256: str) ->
                 error('incomplete_human_signature')
     tasks=review.get('tasks',[])
     if not isinstance(tasks,list):
-        error('invalid_tasks');tasks=[]
-    seen=set();results=[]
+        error('invalid_tasks')
+        tasks=[]
+    seen=set()
+    results=[]
     for task in tasks:
         if not isinstance(task,dict):
-            error('invalid_task');continue
+            error('invalid_task')
+            continue
         key=(task.get('paper_id'),task.get('field'))
         if any(not isinstance(v,str) for v in key) or key not in expected or key in seen:
-            error('unknown_or_duplicate_task');continue
+            error('unknown_or_duplicate_task')
+            continue
         seen.add(key)
         paper=papers[key[0]]
         if task.get('source_pdf_sha256')!=paper['source_pdf_sha256']:
@@ -62,21 +67,29 @@ def validate_field_review(template: dict, review: dict, template_sha256: str) ->
         chunks={c['chunk_id']:c for c in paper['chunks']}
         rows=task.get('rows',[])
         if not isinstance(rows,list):
-            error('invalid_rows');rows=[]
-        row_ids=set();judged=0;uncertain=0;all_confirmed=True
+            error('invalid_rows')
+            rows=[]
+        row_ids=set()
+        judged=0
+        uncertain=0
+        all_confirmed=True
         for row in rows:
             if not isinstance(row,dict):
-                error('invalid_row');continue
+                error('invalid_row')
+                continue
             cid=row.get('chunk_id')
             if type(cid) is not int or cid not in chunks or cid in row_ids:
-                error('unknown_or_duplicate_chunk');continue
+                error('unknown_or_duplicate_chunk')
+                continue
             row_ids.add(cid)
             label=row.get('relevance')
             if not isinstance(label,str) or label not in {'relevant','irrelevant','uncertain','not_reviewed'}:
-                error('invalid_relevance');continue
+                error('invalid_relevance')
+                continue
             quote=row.get('evidence_quote','')
             if not isinstance(quote,str):
-                error('invalid_quote');quote=''
+                error('invalid_quote')
+                quote=''
             # WHY: quote_exact、status、human_gold均由外部输入声明，不能作为验收依据。
             if label=='relevant' and (not quote.strip() or quote not in chunks[cid]['text']):
                 error('quote_not_in_original_chunk')

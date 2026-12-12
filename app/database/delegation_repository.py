@@ -1,10 +1,12 @@
 """复用运行 Repository 的租约和事务，不维护第二套业务提交器。"""
 import json
+
 from sqlalchemy import select, update
+
 from app.database.models import ResearchDelegationModel as Delegation
+from app.database.models import ResearchEventModel as Event
 from app.database.models import ResearchInvocationModel as Invocation
 from app.database.models import ResearchWorkVersionModel as Work
-from app.database.models import ResearchEventModel as Event
 from app.database.runtime_repository import RuntimeConflict, dumps
 from app.schemas.delegation_schema import ActionInvocation, DelegationGrant
 

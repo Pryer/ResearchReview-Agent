@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+
 from sqlalchemy import select
 
 from app.agent.action_contracts import CONTRACTS
@@ -131,9 +132,9 @@ def check_file(guard):
 
 def record_result(runtime, context, tool, arguments, result, guard):
     from app.services.action_resources import _scope
-    from app.services.tool_execution import current_tool_call_id
-    from app.services.research_artifact_service import ResearchArtifactService
     from app.services.document_ingestion import source_fingerprint
+    from app.services.research_artifact_service import ResearchArtifactService
+    from app.services.tool_execution import current_tool_call_id
     update = {}
     if tool == 'metadata_read' and 'papers' in arguments:
         ids = {str(p.get('paper_id')) for p in arguments['papers']}

@@ -7,7 +7,7 @@
 
 使用方式：
     from app.agent.exceptions import FatalAgentError, RetryableAgentError
-    
+
     # 致命错误
     if not keywords:
         raise FatalAgentError(
@@ -15,7 +15,7 @@
             step="plan",
             should_stop=True
         )
-    
+
     # 可重试错误
     try:
         papers = search_papers(...)
@@ -33,14 +33,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-
 # ============================================================
 # 基础异常类
 # ============================================================
 
 class AgentError(Exception):
     """Agent 基础异常"""
-    
+
     def __init__(
         self,
         message: str,
@@ -59,7 +58,7 @@ class AgentError(Exception):
         self.should_retry = should_retry
         self.original_error = original_error
         self.context = context or {}
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典（用于日志和返回）"""
         return {
@@ -80,13 +79,13 @@ class AgentError(Exception):
 
 class FatalAgentError(AgentError):
     """致命错误，立即停止执行
-    
+
     场景：
     - 规划失败（无法生成检索策略）
     - 必需输入缺失（如 Related Work 缺少 our_work）
     - 不支持的任务类型
     """
-    
+
     def __init__(
         self,
         message: str,
@@ -126,13 +125,13 @@ class UnsupportedTaskError(FatalAgentError):
 
 class RetryableAgentError(AgentError):
     """可重试错误
-    
+
     场景：
     - 网络请求失败
     - API 限流
     - 临时性服务不可用
     """
-    
+
     def __init__(
         self,
         message: str,
@@ -164,7 +163,7 @@ class NetworkError(RetryableAgentError):
 
 class RateLimitError(RetryableAgentError):
     """API 限流"""
-    
+
     def __init__(
         self,
         message: str,
@@ -194,13 +193,13 @@ class ServiceUnavailableError(RetryableAgentError):
 
 class DegradableAgentError(AgentError):
     """可降级错误
-    
+
     场景：
     - 部分数据源失败（可以用其他源）
     - LLM 生成失败（可以用模板）
     - PDF 解析失败（可以只用摘要）
     """
-    
+
     def __init__(
         self,
         message: str,
@@ -224,7 +223,7 @@ class DegradableAgentError(AgentError):
 
 class PartialDataSourceError(DegradableAgentError):
     """部分数据源失败"""
-    
+
     def __init__(
         self,
         message: str,
@@ -247,7 +246,7 @@ class PartialDataSourceError(DegradableAgentError):
 
 class LLMGenerationError(DegradableAgentError):
     """LLM 生成失败"""
-    
+
     def __init__(
         self,
         message: str,
@@ -275,13 +274,13 @@ class LLMGenerationError(DegradableAgentError):
 
 class QualityGateError(AgentError):
     """质量门禁失败
-    
+
     场景：
     - 检索结果不足目标数量
     - 引用验证失败率过高
     - 生成质量不达标
     """
-    
+
     def __init__(
         self,
         message: str,

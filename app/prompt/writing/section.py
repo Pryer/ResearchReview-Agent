@@ -1,8 +1,9 @@
 """章节改写：固定规则在前，章节资料在后。"""
 import json
 from typing import Any
-from app.schemas.deliverable_schema import CoreDeliverableType
+
 from app.deliverables.few_shot_blueprints import get_section_blueprint
+from app.schemas.deliverable_schema import CoreDeliverableType
 
 
 def _heading(title, level):

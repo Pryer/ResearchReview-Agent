@@ -12,13 +12,14 @@ def evaluate_finish_condition(ctx: ActionHandlerContext, current: ResearchAgentS
     if current.get("intent") == "search_papers":
         from app.agent.focus_coverage import required_focus_coverage
         from app.agent.nodes.base import _paper_identity_key
-        from app.utils.search_constraints import search_count_bounds, exact_search_title
+        from app.utils.search_constraints import exact_search_title, search_count_bounds
 
         papers = list(current.get("ranked_papers") or [])
         requested_title = exact_search_title(current)
         if requested_title:
             # WHY: 指定题名是交付边界，候选相关度不能把相邻论文变成同名命中。
-            normalize_title = lambda value: " ".join(str(value or "").split()).casefold()
+            def normalize_title(value):
+                return " ".join(str(value or "").split()).casefold()
             papers = [paper for paper in papers if normalize_title(paper.get("title")) == normalize_title(requested_title)]
             current["ranked_papers"] = papers
         bounds = search_count_bounds(current)
@@ -56,7 +57,12 @@ def evaluate_finish_condition(ctx: ActionHandlerContext, current: ResearchAgentS
             current.setdefault("errors", []).append({"code": "search_results_empty", "message": ""})
         graph.final_answer_node(current)
         return True
-    from app.agent.delivery import draft_first, draft_preflight, draft_publication_leaks, published_delivery
+    from app.agent.delivery import (
+        draft_first,
+        draft_preflight,
+        draft_publication_leaks,
+        published_delivery,
+    )
     if draft_first(current):
         preflight = draft_preflight(current)
         if preflight["ready"]:

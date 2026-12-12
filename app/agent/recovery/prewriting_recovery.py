@@ -2,13 +2,15 @@
 from app.core.config import get_settings
 from app.core.source_capabilities import sanitize_search_keyword
 
-
 COUNT_ISSUES = {"minimum_references_not_met", "minimum_planned_references_not_met"}
 
 
 def _search_queries(state):
     from app.agent.recovery.evidence_recovery import (
-        _query_tokens, _route_query_anchors, _scoped_route_candidates, query_novelty,
+        _query_tokens,
+        _route_query_anchors,
+        _scoped_route_candidates,
+        query_novelty,
     )
 
     settings = get_settings()

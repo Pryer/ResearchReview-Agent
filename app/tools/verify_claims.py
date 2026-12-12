@@ -6,10 +6,8 @@
 
 from __future__ import annotations
 
-from app.services.verifier_profile import verifier_profile, set_verifier_receipt, verifier_receipt
-
-import json
 import hashlib
+import json
 import re
 from typing import Any, Dict, List
 
@@ -18,13 +16,13 @@ from app.core.citation_syntax import (
     normalize_citation_syntax,
 )
 from app.core.config import get_review_threshold_policy, get_settings
-from app.services.evidence_support import independent_spans, EVIDENCE_POLICY_VERSION
 from app.schemas.verification_schema import (
     AtomicClaimEvidence,
     ClaimEvidenceResult,
     ClaimVerificationReport,
 )
-
+from app.services.evidence_support import EVIDENCE_POLICY_VERSION, independent_spans
+from app.services.verifier_profile import set_verifier_receipt, verifier_profile, verifier_receipt
 
 _STRONG_TERMS = {
     "显著优于": "高于",

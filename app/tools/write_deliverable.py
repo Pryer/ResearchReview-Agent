@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import logging
 from typing import Any
 
@@ -12,13 +12,12 @@ from app.core.text_quality import (
     strip_evidence_meta_language,
 )
 from app.deliverables.renderers import (
-    get_renderer,
     _allocated_paper_ids,
     _claim_constraints_for_title,
-    _heading,
     _split_planned_sections,
     _survey_papers,
     _validate_rewritten_section,
+    get_renderer,
 )
 from app.schemas.deliverable_schema import WritingPlan
 from app.services.evidence_support import authorized_field_claim
@@ -27,6 +26,43 @@ _AGENT_PROCESS_LANGUAGE_RE = AGENT_PROCESS_LANGUAGE_RE
 _strip_evidence_meta_language = strip_evidence_meta_language
 
 logger = logging.getLogger(__name__)
+
+
+def _write_sections_in_chinese(draft, plan, state, cards, llm):
+    from app.deliverables.renderers.section_rewriter import write_sections_in_chinese
+    from app.services.section_recovery_cache import cached_section, descriptor, enabled
+    from app.services.writer_support import (
+        normalize_writer_citations,
+        record_candidate,
+        substantive,
+    )
+
+    return write_sections_in_chinese(
+        draft, plan, state, cards, llm,
+        validate_fn=_validate_rewritten_section,
+        substantive_fn=substantive,
+        normalize_citations_fn=normalize_writer_citations,
+        record_candidate_fn=record_candidate,
+        cache_ops=(descriptor, cached_section, enabled),
+    )
+
+
+def renderer_dependencies():
+    from app.deliverables.renderers.base_renderer import RendererDependencies
+    from app.services.writer_support import (
+        normalize_writer_citations,
+        record_candidate,
+        substantive,
+    )
+    from app.tools.validate_deliverable import validate_deliverable
+
+    return RendererDependencies(
+        write_sections=_write_sections_in_chinese,
+        normalize_writer_citations=normalize_writer_citations,
+        record_candidate=record_candidate,
+        substantive=substantive,
+        validate_deliverable=validate_deliverable,
+    )
 
 
 def _section_checkpoint_key(plan: WritingPlan, section_id: str) -> str:
@@ -120,10 +156,11 @@ def _section_input_fingerprint(
             state.get("claim_plans"), section.title
         ),
     }
-    from app.services.role_execution_profile import execution_profile
-    from app.prompt.writing.section import _section_rewrite_prompt
-    from app.deliverables.few_shot_blueprints import get_section_blueprint
     import inspect
+
+    from app.deliverables.few_shot_blueprints import get_section_blueprint
+    from app.prompt.writing.section import _section_rewrite_prompt
+    from app.services.role_execution_profile import execution_profile
     # WHY: 章节输入相同但写手或提示已变化时，旧局部检查点也必须重新生成/核验。
     payload['writer'] = execution_profile(llm, 'writing')['fingerprint']
     payload['prompt_source'] = inspect.getsource(_section_rewrite_prompt)
@@ -423,7 +460,6 @@ def write_deliverable(
     """交付物主写作入口，按 deliverable_type 委派给独立渲染器。"""
     plan = plan if isinstance(plan, WritingPlan) else WritingPlan.model_validate(plan)
     cards, safe_synthesis = _writer_inputs(plan, state)
-    from app.services.writer_support import authorized_writer_claims
     allocated = set(_allocated_paper_ids(state))
     supplied = {c['paper_id'] for c in cards if c.get('claims')}
     missing = sorted(allocated - supplied) if state.get('claim_plans') else []
@@ -447,6 +483,7 @@ def write_deliverable(
         state["_reusable_section_texts"] = reusable_sections
     try:
         text = renderer.render(
+            dependencies=renderer_dependencies(),
             plan=plan,
             state=state,
             cards=cards,

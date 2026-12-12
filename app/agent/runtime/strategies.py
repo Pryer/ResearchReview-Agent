@@ -1,6 +1,6 @@
 """共享执行器上的确定性局部策略与持久计划策略。"""
-from app.agent.policy.direct_arguments import direct_arguments
 from app.agent.action_registry import validate_arguments
+from app.agent.policy.direct_arguments import direct_arguments
 
 
 def deterministic_decision(grant, state, available, results):

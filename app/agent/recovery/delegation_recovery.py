@@ -1,10 +1,12 @@
 """单次补检索与分析结算；角色之间始终返回 Main，不嵌套整条生成链。"""
 from __future__ import annotations
 
-from app.agent.execution_budget import consume, check_execution
+from app.agent.execution_budget import check_execution, consume
 from app.agent.recovery.recovery_loop import (
-    _append_recovery_history, _route_core_counts, _refresh_evidence_snapshot,
+    _append_recovery_history,
     _record_route_evidence_deficits,
+    _refresh_evidence_snapshot,
+    _route_core_counts,
 )
 from app.core.config import get_settings
 
@@ -89,16 +91,29 @@ def search_once(state, *, search, rank, should_cancel=None):
 
 def settle_after_analysis(state):
     """新证据经过路线分析后才结算边际收益，不能把搜索命中数当证据数。"""
-    from app.agent.recovery.evidence_recovery import count_new_relevant_evidence
     from app.agent.nodes import diagnose_evidence_gaps_node, global_evidence_gate_node
+    from app.agent.recovery.evidence_recovery import count_new_relevant_evidence
     from app.schemas.recovery_schema import RecoveryAction, RecoveryStatus
     pending = state.get("pending_evidence_recovery")
     if not pending:
         return
     settings = get_settings()
     _refresh_evidence_snapshot(state)
-    diagnose_evidence_gaps_node(state, llm=None)
-    if pending["kind"] == "quality":
+    has_routes = state.get("route_decisions") is not None and state.get("route_validation_report") is not None
+    diagnose_routes = pending["kind"] == "route" or has_routes
+    if diagnose_routes:
+        diagnose_evidence_gaps_node(state, llm=None)
+    if diagnose_routes and (state.get("evidence_gap_report") or {}).get("diagnosis_source") == "failed":
+        from app.agent.nodes.planning import recovery_controller_node
+
+        recovery_controller_node(state)
+        state["evidence_recovery_status"] = RecoveryStatus.DEGRADED.value
+        _append_recovery_history(state, round=int(state.get("recovery_round") or 0),
+            action=RecoveryAction(pending["decision"].get("action") or RecoveryAction.TARGETED_SEARCH),
+            status=RecoveryStatus.DEGRADED,
+            affected_route_ids=pending["decision"].get("affected_route_ids") or [],
+            queries=pending["decision"].get("queries") or [], stop_reason=state["recovery_decision"]["reason"])
+    elif pending["kind"] == "quality":
         new_cards = [c for c in state.get("paper_cards") or []
                      if str(c.get("paper_id")) not in pending["before_card_ids"]
                      and c.get("quality_status") != "invalid" and c.get("evidence_spans")]
@@ -110,7 +125,7 @@ def settle_after_analysis(state):
             new_evidence=len(new_cards), new_relevant_evidence=len(new_cards),
             coverage_before=0, coverage_after=0, coverage_gain=0,
             query_novelty=0, stop_reason="" if new_cards else "补检索没有新增可用内容证据")
-    if pending["kind"] == "route":
+    elif pending["kind"] == "route":
         decision = pending["decision"]
         validation = state.get("route_validation_report") or {}
         after_coverage = float((validation.get("coverage") or {}).get("evidence_understood_rate") or 0)

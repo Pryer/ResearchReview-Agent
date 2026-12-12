@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-from typing import List
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.logger import get_logger
 from app.database.db import get_db
 from app.schemas.common_schema import APIResponse
-from app.schemas.paper_schema import PaperMetadata, PaperSearchRequest
+from app.schemas.paper_schema import PaperSearchRequest
 from app.services.paper_service import PaperService
 
 logger = get_logger(__name__)

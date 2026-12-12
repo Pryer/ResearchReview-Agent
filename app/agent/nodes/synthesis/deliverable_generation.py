@@ -2,43 +2,29 @@
 
 from __future__ import annotations
 
-import json
-import math
-import re
 import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any
 
 from app.agent.decorators import node, optional, provides, requires
 from app.agent.nodes.base import (
-    _compact_debug_value,
-    _latest_step,
-    _needs_current_time_tool,
-    _paper_debug_item,
-    _paper_identity_key,
     _preview_text,
-    _select_branch_diverse_keywords,
-    _select_search_keywords,
-    _summarize_papers,
     append_step,
 )
-from app.core.config import get_review_threshold_policy, get_settings
+from app.agent.nodes.synthesis.citation_allocation import (
+    _backfill_global_citation_union,
+    _citation_allocation_budget,
+    _claim_authorized_paper_ids,
+    _global_deliverable_citation_quotas,
+    _is_two_part_background_status_request,
+    _plan_citation_allocation,
+)
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState
 
 logger = get_logger(__name__)
 
-from app.agent.nodes.synthesis.citation_allocation import (
-    _citation_allocation_budget,
-    _global_deliverable_citation_quotas,
-    _claim_authorized_paper_ids,
-    _plan_citation_allocation,
-    _is_two_part_background_status_request,
-    _backfill_global_citation_union,
-)
 
 
 
@@ -75,7 +61,6 @@ def generate_deliverables_node(
     t0 = time.time()
     try:
         from app.agent.deliverable_router import (
-            check_deliverable_readiness,
             check_generation_readiness,
             permits_reference_coverage_writing,
             resolve_core_deliverables,
@@ -184,12 +169,6 @@ def generate_deliverables_node(
         readiness_results: list[dict[str, Any]] = []
         downgrades: list[dict[str, Any]] = []
         generated_types: set[CoreDeliverableType] = set()
-        display_names = {
-            CoreDeliverableType.RESEARCH_BACKGROUND: "研究背景",
-            CoreDeliverableType.RESEARCH_STATUS: "研究现状",
-            CoreDeliverableType.RELATED_WORK: "相关工作",
-            CoreDeliverableType.NARRATIVE_REVIEW: "叙述性综述初稿",
-        }
         global_reference_target = min(
             int(state.get("required_reference_count") or 0),
             int(global_readiness.usable_reference_count or 0),
@@ -202,77 +181,13 @@ def generate_deliverables_node(
             usable=int(global_readiness.usable_reference_count or 0),
             generation_limit=int(state.get("generation_limit") or 0),
         )
-
-        # 先完成全部交付物的 readiness / downgrade 解析，再分配全局引用量。
-        # 旧逻辑先按原请求把 40 篇拆成 10+30，之后若研究现状降级并被
-        # 去重跳过，30 篇配额会直接消失。预解析后，配额只在最终真正会
-        # 生成的有效类型之间分配。
-        resolved_deliverables: list[dict[str, Any]] = []
-        for raw_type in requested:
-            requested_dtype = CoreDeliverableType(raw_type)
-            dtype = requested_dtype
-            readiness = check_deliverable_readiness(dtype, state, phase="post_evidence")
-            downgrade_reasons: list[str] = []
-            visited_types = {dtype}
-            while not readiness.ready and readiness.downgrade_suggestion:
-                downgrade_reasons.extend([
-                    *readiness.missing_inputs,
-                    *readiness.insufficient_evidence,
-                ])
-                next_dtype = readiness.downgrade_suggestion
-                if next_dtype in visited_types:
-                    break
-                dtype = next_dtype
-                visited_types.add(dtype)
-                readiness = check_deliverable_readiness(
-                    dtype, state, phase="post_evidence"
-                )
-
-            unique_reasons = list(dict.fromkeys(downgrade_reasons))
-            readiness_data = readiness.model_dump(mode="json")
-            readiness_data["requested_type"] = requested_dtype.value
-            readiness_data["effective_type"] = dtype.value
-            readiness_data["downgrade_applied"] = (
-                dtype != requested_dtype and readiness.ready
-            )
-            readiness_data["downgrade_reasons"] = unique_reasons
-            readiness_results.append(readiness_data)
-            if dtype != requested_dtype and readiness.ready:
-                downgrades.append({
-                    "requested_type": requested_dtype.value,
-                    "effective_type": dtype.value,
-                    "reasons": unique_reasons,
-                })
-            resolved_deliverables.append({
-                "requested": requested_dtype,
-                "effective": dtype,
-                "readiness": readiness,
-                "downgrade_reasons": unique_reasons,
-            })
-
-        effective_type_values: list[str] = []
-        for item in resolved_deliverables:
-            dtype = item["effective"]
-            if (
-                item["readiness"].ready
-                and dtype.value not in effective_type_values
-            ):
-                effective_type_values.append(dtype.value)
-        # 引用预算按用户请求的交付物分配，而不是按降级后的唯一类型重算。
-        # 否则“研究现状未生成”会把整份40篇配额全部压到研究背景，破坏文体。
-        citation_quotas = _global_deliverable_citation_quotas(
-            [item["requested"].value for item in resolved_deliverables],
-            global_reference_target,
-        )
-        # 分配预算沿用同一权重函数拆分到各交付物；只有预算高于验收下限
-        # 时才计算，避免与下限配额完全一致造成误导性的两套数字。
-        budget_quotas = (
-            _global_deliverable_citation_quotas(
-                [item["requested"].value for item in resolved_deliverables],
-                citation_allocation_budget,
-            )
-            if citation_allocation_budget > global_reference_target
-            else {}
+        resolved_deliverables, citation_quotas, budget_quotas = _resolve_deliverable_quotas(
+            state=state,
+            requested=requested,
+            global_reference_target=global_reference_target,
+            citation_allocation_budget=citation_allocation_budget,
+            readiness_results=readiness_results,
+            downgrades=downgrades,
         )
         globally_allocated_ids: set[str] = set()
         # 每轮生成重置路线并入诊断：build_writing_plan 会为每份交付物追加事件。
@@ -290,7 +205,6 @@ def generate_deliverables_node(
             requested_dtype = item["requested"]
             dtype = item["effective"]
             readiness = item["readiness"]
-            downgrade_reasons = item["downgrade_reasons"]
             if not readiness.ready:
                 continue
             if dtype in generated_types:
@@ -429,3 +343,83 @@ def generate_deliverables_node(
         # 管线或数据契约错误，必须让后台任务失败，不能伪装成零篇检索结果。
         raise error from exc
     return state
+
+
+def _resolve_deliverable_quotas(
+    *, state, requested, global_reference_target, citation_allocation_budget, readiness_results, downgrades
+):
+    from app.agent.deliverable_router import check_deliverable_readiness
+    from app.schemas.deliverable_schema import CoreDeliverableType
+
+
+    # 先完成全部交付物的 readiness / downgrade 解析，再分配全局引用量。
+    # 旧逻辑先按原请求把 40 篇拆成 10+30，之后若研究现状降级并被
+    # 去重跳过，30 篇配额会直接消失。预解析后，配额只在最终真正会
+    # 生成的有效类型之间分配。
+    resolved_deliverables: list[dict[str, Any]] = []
+    for raw_type in requested:
+        requested_dtype = CoreDeliverableType(raw_type)
+        dtype = requested_dtype
+        readiness = check_deliverable_readiness(dtype, state, phase="post_evidence")
+        downgrade_reasons: list[str] = []
+        visited_types = {dtype}
+        while not readiness.ready and readiness.downgrade_suggestion:
+            downgrade_reasons.extend([
+                *readiness.missing_inputs,
+                *readiness.insufficient_evidence,
+            ])
+            next_dtype = readiness.downgrade_suggestion
+            if next_dtype in visited_types:
+                break
+            dtype = next_dtype
+            visited_types.add(dtype)
+            readiness = check_deliverable_readiness(
+                dtype, state, phase="post_evidence"
+            )
+
+        unique_reasons = list(dict.fromkeys(downgrade_reasons))
+        readiness_data = readiness.model_dump(mode="json")
+        readiness_data["requested_type"] = requested_dtype.value
+        readiness_data["effective_type"] = dtype.value
+        readiness_data["downgrade_applied"] = (
+            dtype != requested_dtype and readiness.ready
+        )
+        readiness_data["downgrade_reasons"] = unique_reasons
+        readiness_results.append(readiness_data)
+        if dtype != requested_dtype and readiness.ready:
+            downgrades.append({
+                "requested_type": requested_dtype.value,
+                "effective_type": dtype.value,
+                "reasons": unique_reasons,
+            })
+        resolved_deliverables.append({
+            "requested": requested_dtype,
+            "effective": dtype,
+            "readiness": readiness,
+        })
+
+    effective_type_values: list[str] = []
+    for item in resolved_deliverables:
+        dtype = item["effective"]
+        if (
+            item["readiness"].ready
+            and dtype.value not in effective_type_values
+        ):
+            effective_type_values.append(dtype.value)
+    # 引用预算按用户请求的交付物分配，而不是按降级后的唯一类型重算。
+    # 否则“研究现状未生成”会把整份40篇配额全部压到研究背景，破坏文体。
+    citation_quotas = _global_deliverable_citation_quotas(
+        [item["requested"].value for item in resolved_deliverables],
+        global_reference_target,
+    )
+    # 分配预算沿用同一权重函数拆分到各交付物；只有预算高于验收下限
+    # 时才计算，避免与下限配额完全一致造成误导性的两套数字。
+    budget_quotas = (
+        _global_deliverable_citation_quotas(
+            [item["requested"].value for item in resolved_deliverables],
+            citation_allocation_budget,
+        )
+        if citation_allocation_budget > global_reference_target
+        else {}
+    )
+    return resolved_deliverables, citation_quotas, budget_quotas

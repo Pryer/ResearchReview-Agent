@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 import json
+import os
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -15,7 +15,7 @@ from app.clients.embedding_client import EmbeddingClient
 from app.clients.reranker_client import RerankerClient
 from app.clients.retrieval_http import RetrievalProviderError
 from app.schemas.retrieval_schema import RetrievalDocument, RetrievalQuery, fingerprint
-from app.tools.hybrid_retrieval import dense_rank, fuse_rankings, LexicalIndex
+from app.tools.hybrid_retrieval import LexicalIndex, dense_rank, fuse_rankings
 from app.tools.language_router import detect_paper_language
 from app.utils.deduplicate import deduplicate_papers
 
@@ -175,7 +175,8 @@ def build_queries(state: dict[str, Any], max_queries: int) -> list[RetrievalQuer
             for query in (branch.get("queries") or [])[:2]:
                 add(str(query), "gap", f"gap:{index}", "targeted_recovery")
     for query in ((state.get("recovery_decision") or {}).get("queries") or [])[:2]:
-        if isinstance(query, dict): query=query.get("query") or query.get("keyword") or ""
+        if isinstance(query, dict):
+            query=query.get("query") or query.get("keyword") or ""
         add(str(query), "gap", "gap:active", "recovery_decision")
     for index, branch in enumerate(state.get("search_branches") or []):
         if not isinstance(branch, dict):

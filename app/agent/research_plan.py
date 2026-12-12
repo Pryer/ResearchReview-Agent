@@ -13,12 +13,11 @@ from app.schemas.research_plan_schema import (
     ResearchConstraints,
     ResearchOperation,
     ResearchRequestPlan,
-    ResearchSemanticFrame,
     ResearchScope,
+    ResearchSemanticFrame,
     TaskNode,
     TimeConstraint,
 )
-
 
 _RETRIEVAL_OPERATIONS = [
     ResearchOperation.QUERY_EXPANSION,

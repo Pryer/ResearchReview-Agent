@@ -11,8 +11,8 @@ import logging
 import re
 from typing import Any
 
+from app.core.citation_syntax import extract_citation_ids as extract_normalized_citation_ids
 from app.core.citation_syntax import (
-    extract_citation_ids as extract_normalized_citation_ids,
     normalize_citation_syntax,
     paper_id_from_evidence,
 )
@@ -24,10 +24,7 @@ from app.core.text_quality import (
     detect_token_only_fragments,
     strip_evidence_meta_language,
 )
-from app.deliverables.few_shot_blueprints import (
-    get_section_blueprint,
-)
-from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
+from app.schemas.deliverable_schema import WritingPlan
 
 _AGENT_PROCESS_LANGUAGE_RE = AGENT_PROCESS_LANGUAGE_RE
 _EDITORIAL_LEAKAGE_RE = EDITORIAL_LEAKAGE_RE
@@ -453,7 +450,6 @@ def _merge_failed_or_missing_sections(
 ) -> None:
     """将失败路线或漏引论文迁移到可写路线并仅重写受影响章节。"""
     diagnostic_by_id = {str(item.get("section_id") or ""): item for item in diagnostics}
-    section_by_id = {section.id: section for section in plan.sections}
     surviving_routes = [
         section for section in plan.sections
         if section.id.startswith("theme_")

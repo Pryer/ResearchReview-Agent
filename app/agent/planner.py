@@ -8,11 +8,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-from app.core.json_utils import parse_json_object as _parse_json_object_robust
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 from app.schemas.agent_schema import IntentType, SlotResult
 
 logger = get_logger(__name__)
@@ -241,8 +240,8 @@ def build_screening_protocol(
         return fallback.model_dump(mode="json")
 
     try:
-        from app.prompt.screening import SCREENING_PROTOCOL_GENERATION_PROMPT
         from app.core.config import get_settings
+        from app.prompt.screening import SCREENING_PROTOCOL_GENERATION_PROMPT
 
         prompt = SCREENING_PROTOCOL_GENERATION_PROMPT.format(
             original_query=original_query,
@@ -282,6 +281,8 @@ def build_screening_protocol(
         )
         return protocol.model_dump(mode="json")
     except Exception as exc:
+        if is_control_exception(exc):
+            raise
         logger.warning(
             "Screening protocol generation failed; using deterministic fallback: %s",
             exc,
@@ -358,7 +359,7 @@ def _enhanced_fallback_screening_protocol(
     从 search_branches 提取 soft_include_criteria，从 semantic_frame 提取 routes，
     使 rank_papers 能够执行基础的主题软打分和路线覆盖计算。
     """
-    from app.schemas.screening_schema import ScreeningProtocol, ScreeningCriterion, ScreeningRoute
+    from app.schemas.screening_schema import ScreeningCriterion, ScreeningProtocol, ScreeningRoute
 
     soft_criteria: list[ScreeningCriterion] = []
     routes: list[ScreeningRoute] = []
@@ -407,14 +408,13 @@ def _enhanced_fallback_screening_protocol(
                 rationale=f"语义框架研究角色: {role_type}",
             ))
 
-    generated_by = "enhanced_fallback" if (soft_criteria or routes) else "minimal_fallback"
     return ScreeningProtocol(
         corpus_goal=f"形成与「{topic}」直接相关的多路线证据池",
         hard_include_criteria=[],
         soft_include_criteria=soft_criteria,
         hard_exclude_title_terms=[],
         routes=routes,
-        generated_by=generated_by,
+        generated_by="enhanced_fallback" if (soft_criteria or routes) else "minimal_fallback",
         notes=["增强兜底：从检索分支和语义框架自动构建软条件，无需 LLM"] if (soft_criteria or routes) else ["最小兜底：不预设任何硬过滤条件，语义判断交由 LLM screening"],
     )
 
@@ -608,6 +608,8 @@ def generate_search_strategy(
                 # 不再静默丢弃 list 形态导致概念组从未进入打分链路。
                 topic_anchors = _normalize_topic_anchor_groups(llm_concepts)
         except Exception as e:
+            if is_control_exception(e):
+                raise
             logger.warning("LLM keyword generation failed: %s", e)
             planning_error = str(e)
 
@@ -630,6 +632,8 @@ def generate_search_strategy(
             merged = final_keywords + [str(item["keyword"]) for item in typed_items]
             final_keywords = _deduplicate_keywords(merged, limit=12)
         except Exception as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning("Keyword generation expansion skipped: %s", exc)
     if planning_error and (
         any(has_english_search_keyword(kw, name_source) for kw in final_keywords)
@@ -730,6 +734,8 @@ def refine_search_strategy(
             keywords = keywords + [str(item["keyword"]) for item in typed_items]
             keywords = _deduplicate_keywords(keywords, limit=12)
         except Exception as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning("Keyword generation expansion skipped: %s", exc)
     return {
         "keywords": keywords,
@@ -791,7 +797,6 @@ def _fallback_search_strategy(topic: str, *, semantic_frame=None) -> dict[str, A
         build_semantic_search_branches,
         prioritized_branch_queries,
     )
-
     from app.schemas.research_plan_schema import ResearchSemanticFrame
 
     frame = (
@@ -813,7 +818,7 @@ def _topic_requires_cjk(topic: str) -> bool:
 _LATIN_NAME_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[-_.][A-Za-z0-9]+)*")
 
 
-def search_name_source(state: dict, *, resumed: bool) -> str:
+def search_name_source(state: Mapping[str, Any], *, resumed: bool) -> str:
     if not resumed:
         return str(state.get("user_query") or "")
     # WHY: 澄清改写可含模型扩写，只能用原始请求和用户实际回答授予专名例外。
@@ -970,6 +975,8 @@ def _request_llm_strategy_with_anchor_gate(
                     "dropped_monolingual_groups": [*dropped, *retry_dropped],
                 }
         except Exception as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning("Bilingual anchor regeneration failed: %s", exc)
 
     return {

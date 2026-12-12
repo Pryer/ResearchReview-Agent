@@ -15,8 +15,6 @@
 
 from __future__ import annotations
 
-from app.runtime_kernel import research_tool
-
 import hashlib
 import io
 import json
@@ -27,7 +25,14 @@ import time
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
+
+from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
+from app.core.config import get_settings
+from app.core.logger import get_logger
+from app.runtime_kernel import research_tool
+from app.schemas.paper_schema import PaperMetadata
+
 
 # Force UTF-8 on stdout/stderr so Chinese titles print correctly on Windows
 # terminals whose default code page is GBK.
@@ -63,13 +68,20 @@ try:
 except ImportError:
     SELENIUM_AVAILABLE = False
     webdriver = None
-    class WebDriverException(Exception): pass
-    class TimeoutException(WebDriverException): pass
-    class ElementNotInteractableException(WebDriverException): pass
-    class NoAlertPresentException(WebDriverException): pass
-    class StaleElementReferenceException(WebDriverException): pass
-    class UnexpectedAlertPresentException(WebDriverException): pass
-    class SessionNotCreatedException(WebDriverException): pass
+    class WebDriverException(Exception):
+        pass
+    class TimeoutException(WebDriverException):
+        pass
+    class ElementNotInteractableException(WebDriverException):
+        pass
+    class NoAlertPresentException(WebDriverException):
+        pass
+    class StaleElementReferenceException(WebDriverException):
+        pass
+    class UnexpectedAlertPresentException(WebDriverException):
+        pass
+    class SessionNotCreatedException(WebDriverException):
+        pass
     Options = None
     Service = None
     By = None
@@ -77,13 +89,9 @@ except ImportError:
     EC = None
     WebDriverWait = None
 
-from app.core.config import get_settings
-from app.core.logger import get_logger
-from app.schemas.paper_schema import PaperMetadata
 # WHY: 五个检索客户端（arxiv/crossref/openalex/semantic_scholar/cnki）此前
 # 各自逐字重复定义了这个诊断记录函数；下沉到 app.clients.diagnostics 后用
 # 别名导入保持调用点不变。
-from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
 
 logger = get_logger(__name__)
 settings = get_settings()
@@ -177,18 +185,18 @@ def build_driver(
     binary = chrome_binary or find_local_chrome()
     if binary:
         options.binary_location = binary
-    
+
     if headless:
         # Chrome's newer headless mode is less likely to break modern pages.
         options.add_argument("--headless=new")
-    
+
     # 基础配置
     options.add_argument("--disable-gpu")
     options.add_argument("--start-maximized")
     options.add_argument("--lang=zh-CN")
-    
+
     options.add_experimental_option("prefs", {"profile.managed_default_content_settings.images": 2})
-    
+
     options.add_argument("--window-size=1920,1080")
 
     if chromedriver:
@@ -201,7 +209,7 @@ def build_driver(
     # 或新标签页导航；两者必须分别设置。
     driver.set_page_load_timeout(max(5, settings.cnki.page_load_timeout_seconds))
     driver.set_script_timeout(max(5, settings.cnki.page_load_timeout_seconds))
-    
+
     return driver
 
 
@@ -757,7 +765,7 @@ def _to_paper_metadata(raw: dict) -> PaperMetadata:
             year = None
 
     detail_url = raw.get("url") or ""
-    
+
     # CNKI 当前不提供引用量，设置为 None
     # citation_count_by_source 也设置为 None（未来如果 CNKI 提供引用量，可在此添加）
     return PaperMetadata(

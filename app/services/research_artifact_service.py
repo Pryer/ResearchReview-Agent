@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
-import copy
 from pathlib import Path
 from typing import Any
-from pydantic import BaseModel
 
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.agent.context_builder import build_context_snapshot
@@ -29,10 +29,11 @@ class ResearchArtifactService:
         self.repo = ResearchArtifactRepository(db)
 
     def read_published_delivery(self, session_id, *, status="running"):
+        from app.agent.delivery import delivery_output, published_delivery
         from app.database.models import ResearchRuntimeModel
-        from app.agent.delivery import published_delivery, delivery_output
         row=self.repo.db.get(ResearchRuntimeModel,session_id,populate_existing=True)
-        if row is None or not row.state_json: return None
+        if row is None or not row.state_json:
+            return None
         stored=json.loads(row.state_json)
         minimal={key:stored[key] for key in ("session_id","user_query","quality_original_query","research_request",
             "published_versions","publication_reviews","published_artifact_ref","delivery_metrics") if key in stored}
@@ -40,7 +41,8 @@ class ResearchArtifactService:
         minimal["artifact_manifest"]={key:value for key,value in (stored.get("artifact_manifest") or {}).items()
             if key=="published_versions"}
         state=self.hydrate_state(session_id,minimal)
-        if not published_delivery(state):return None
+        if not published_delivery(state):
+            return None
         return delivery_output(state,{"status":status})
 
     def persist_main_context(self, session_id: str, state: dict[str, Any]) -> str:

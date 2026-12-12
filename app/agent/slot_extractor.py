@@ -10,10 +10,9 @@ import math
 import re
 from typing import Optional
 
-from app.core.json_utils import parse_json_object as _parse_json_object_robust
-
 from app.core.exceptions import SlotExtractionError
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 from app.schemas.agent_schema import IntentType, SlotResult
 from app.utils.date_utils import current_year as get_current_year
 
@@ -81,6 +80,8 @@ def extract_slots(
                 if llm_topic and has_topic_content(llm_topic):
                     slot.topic = llm_topic
         except Exception as e:
+            if is_control_exception(e):
+                raise
             logger.warning("LLM slot extraction failed: %s", e)
 
     return slot
@@ -417,6 +418,8 @@ def llm_extract_slots(
         response = llm.complete(prompt, response_format="json")
         return _safe_parse_json(response)
     except Exception as e:
+        if is_control_exception(e):
+            raise
         raise SlotExtractionError(f"LLM 槽位抽取失败: {e}")
 
 

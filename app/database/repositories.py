@@ -83,14 +83,16 @@ class ResearchArtifactRepository:
                 ResearchArtifactModel.artifact_id == artifact_id,
             )
         ).scalar_one_or_none()
-        if not row:
-            return None
+        return self._artifact_dict(row) if row else None
+
+    @staticmethod
+    def _artifact_dict(row: ResearchArtifactModel) -> dict:
         try:
             payload = json.loads(row.payload_json or "{}")
             provenance = json.loads(row.provenance_json or "{}")
         except (json.JSONDecodeError, TypeError) as exc:
             raise ResearchArtifactCorruptionError(
-                f"artifact {artifact_id} contains invalid JSON"
+                f"artifact {row.artifact_id} contains invalid JSON"
             ) from exc
         return {
             "artifact_id": row.artifact_id,
@@ -110,7 +112,7 @@ class ResearchArtifactRepository:
         if artifact_type:
             stmt = stmt.where(ResearchArtifactModel.artifact_type == artifact_type)
         rows = self.db.execute(stmt.order_by(ResearchArtifactModel.created_at.desc())).scalars().all()
-        return [self.get(session_id, row.artifact_id) for row in rows]
+        return [self._artifact_dict(row) for row in rows]
 
 
 # ============================================================
@@ -269,6 +271,7 @@ class PaperCardRepository:
         )
         data = dict(
             title=card.title,
+            source=card.source,
             authors=json.dumps(card.authors, ensure_ascii=False),
             year=card.year,
             venue=card.venue,
@@ -351,6 +354,7 @@ class PaperCardRepository:
 
         return PaperCard(
             paper_id=row.paper_id,
+            source=row.source or "unknown",
             title=row.title,
             authors=_load_json(getattr(row, "authors", ""), []),
             year=row.year,
@@ -531,9 +535,10 @@ class ResearchJobRepository:
 
     def get(self, job_id: str) -> dict | None:
         row = self.get_row(job_id)
-        if not row:
-            return None
+        return self._job_dict(row) if row else None
 
+    @staticmethod
+    def _job_dict(row: ResearchJobModel) -> dict:
         def load(value: str | None, default):
             try:
                 return json.loads(value) if value else default
@@ -610,7 +615,7 @@ class ResearchJobRepository:
         rows = self.db.execute(
             select(ResearchJobModel).where(ResearchJobModel.status.in_(statuses))
         ).scalars().all()
-        return [self.get(row.job_id) for row in rows]
+        return [self._job_dict(row) for row in rows]
 
     def find_active_for_session(self, session_id: str) -> dict | None:
         """返回同一会话尚未结束的任务，防止并发改写会话状态。"""

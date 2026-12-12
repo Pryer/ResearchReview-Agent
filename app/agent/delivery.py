@@ -1,5 +1,6 @@
 """Controller-owned graded delivery; immutable publication survives later failures."""
 from __future__ import annotations
+
 import copy
 import hashlib
 import re
@@ -8,13 +9,14 @@ from pathlib import PurePosixPath
 
 from app.agent.runtime_config import delivery_mode
 
+
 def draft_first(state):
     return delivery_mode(state) == "draft_first"
 
 def draft_materials(state):
-    from app.services.evidence_support import independent_spans
-    from app.agent.evidence_roles import citation_eligible_paper_ids
     from app.agent.deliverable_router import unconfirmed_reference_ids
+    from app.agent.evidence_roles import citation_eligible_paper_ids
+    from app.services.evidence_support import independent_spans
     cards=state.get("paper_cards") or []
     eligible=citation_eligible_paper_ids(state.get("research_semantic_frame") or {}, cards)
     rejected=unconfirmed_reference_ids(state)
@@ -25,26 +27,32 @@ def draft_materials(state):
     title=exact_search_title(state)
     def scope_ok(card):
         paper=details.get(str(card.get("paper_id") or ""),card)
-        if title and " ".join(str(paper.get("title") or "").split()).casefold() != " ".join(title.split()).casefold():return False
+        if title and " ".join(str(paper.get("title") or "").split()).casefold() != " ".join(title.split()).casefold():
+            return False
         if explicit:
             year=paper.get("year")
-            if isinstance(year,bool) or not isinstance(year,int):return False
-            if state.get("start_year") is not None and year<int(state["start_year"]):return False
-            if state.get("end_year") is not None and year>int(state["end_year"]):return False
+            if isinstance(year,bool) or not isinstance(year,int):
+                return False
+            if state.get("start_year") is not None and year<int(state["start_year"]):
+                return False
+            if state.get("end_year") is not None and year>int(state["end_year"]):
+                return False
         return True
     return {str(c["paper_id"]): independent_spans(c) for c in cards
             if c.get("paper_id") in eligible and c.get("paper_id") not in rejected
             and c.get("quality_status") != "invalid" and scope_ok(c) and independent_spans(c)}
 
 def supplement_draft_plans(state):
-    if not draft_first(state): return
+    if not draft_first(state):
+        return
     materials=draft_materials(state)
     existing=state.get("claim_plans") or []
     from app.agent.claim_plan import claim_authorized_paper_ids
     known=claim_authorized_paper_ids(existing)
     claims=[]
     for pid,spans in materials.items():
-        if pid in known: continue
+        if pid in known:
+            continue
         span=spans[0]
         claims.append({"claim_id":"draft_"+hashlib.sha256(span["evidence_id"].encode()).hexdigest()[:16],
             "claim_text":span["text"],"claim_type":"background_fact", "evidence_ids":[span["evidence_id"]],
@@ -236,8 +244,8 @@ def draft_publication_leaks(state, *, preflight=None):
 
 
 def _inspect_draft(state):
-    from app.services.writer_support import substantive
     from app.core.citation_syntax import extract_citation_ids
+    from app.services.writer_support import substantive
     raw_text = str(state.get("review") or "")
     text = raw_text.strip()
     errors=[]
@@ -249,7 +257,8 @@ def _inspect_draft(state):
         errors.append("citation_source_version_mismatch")
     ids=set(extract_citation_ids(source))
     materials=draft_materials(state)
-    if not ids or ids-set(materials): errors.append("citation_source_unresolved")
+    if not ids or ids-set(materials):
+        errors.append("citation_source_unresolved")
     validation=state.get("citation_validation") or {}
     if not validation or set(validation.get("cited_ids") or []) != ids or any(validation.get(key) for key in
             ("missing_citations", "unverified_metadata", "retracted_references", "duplicate_dois")):
@@ -257,9 +266,11 @@ def _inspect_draft(state):
     report=state.get("check_report") or {}
     from app.agent.checking import check_is_current
     current_check=check_is_current(state)
-    if report and not current_check: errors.append("stale_check_report")
+    if report and not current_check:
+        errors.append("stale_check_report")
     issues=(report.get("issues") or []) if current_check else []
-    if any(i.get("blocks_draft",True) for i in issues): errors.append("draft_blocking_issue")
+    if any(i.get("blocks_draft",True) for i in issues):
+        errors.append("draft_blocking_issue")
     actual=len(ids & set(materials))
     preflight = {"errors":errors,"cited_paper_ids":sorted(ids & set(materials)),
         "metadata_warnings":validation.get("incomplete_metadata") or validation.get("unknown_publication_status") or [],
@@ -306,7 +317,8 @@ def published_delivery(state):
 def publication_fingerprint(state, preflight=None):
     """绑定公开内容及核验语义，供准入与发布共用；随机报告ID不产生新版本。"""
     import json
-    from app.agent.checking import check_is_current, check_input_fingerprint
+
+    from app.agent.checking import check_input_fingerprint, check_is_current
     preflight = preflight or draft_preflight(state)
     final = _publication_is_final(state, preflight, check_is_current(state))
     report = state.get("check_report") or {}
@@ -335,14 +347,16 @@ def _public_draft_text(state, preflight, text, final):
     if not final:
         notes.append("草稿")
         notes.append(f"已引用{preflight['actual_reference_count']}篇；最终目标{preflight['requested_reference_count']}篇" if preflight['requested_reference_count'] else f"已引用{preflight['actual_reference_count']}篇")
-        if preflight["verification_status"]!="complete": notes.append("语义核验尚未全部通过，待完善项见质量报告")
+        if preflight["verification_status"]!="complete":
+            notes.append("语义核验尚未全部通过，待完善项见质量报告")
     public_text=("> "+"；".join(notes)+"。\n\n" if notes else "")+text
     if not final:
         pending=[]
         for claim in (state.get("claim_verification") or {}).get("claims") or []:
             if claim.get("support_status") in {"unsupported","partially_supported"} or claim.get("verification_status") in {"not_completed","unverified"}:
                 sentence=re.sub(r"\[[^\]]*\]", "",str(claim.get("sentence") or "")).strip()
-                if sentence and sentence not in pending: pending.append(sentence)
+                if sentence and sentence not in pending:
+                    pending.append(sentence)
         if pending:
             public_text+="\n\n## 待完善内容\n\n以下论述仍需收窄或补充直接证据，暂不作为已确认结论：\n\n"+"\n".join("- “"+x[:240]+"”" for x in pending[:12])
         if preflight.get("metadata_warnings"):
@@ -356,15 +370,18 @@ def _public_draft_text(state, preflight, text, final):
 def publish_draft(state):
     from app.agent.execution_budget import check_execution
     check_execution()
-    if not draft_first(state): raise ValueError("draft publication is not authorized by task policy")
+    if not draft_first(state):
+        raise ValueError("draft publication is not authorized by task policy")
     preflight, public_text = _inspect_draft(state)
-    if not preflight["ready"]: raise ValueError("draft preflight failed: "+",".join(preflight["errors"]))
+    if not preflight["ready"]:
+        raise ValueError("draft preflight failed: "+",".join(preflight["errors"]))
     from app.agent.checking import check_input_fingerprint
     grade,digest=publication_fingerprint(state, preflight)
     final=grade == "final"
     versions=state.setdefault("published_versions",[])
     previous=published_delivery(state)
-    if previous and previous["fingerprint"]==digest: return previous
+    if previous and previous["fingerprint"]==digest:
+        return previous
     version=len(versions)+1
     refs=copy.deepcopy(state.get("references") or [])
     record={"version":version,"fingerprint":digest,"task_identity":publication_identity(state),
@@ -391,7 +408,8 @@ def publish_draft(state):
     metrics=state.setdefault("delivery_metrics",{})
     metrics.setdefault("first_draft_at",record["published_at"])
     started=(state.get("agent_execution_budget") or {}).get("started_at")
-    if started: metrics.setdefault("first_draft_seconds",round(record["published_at"]-float(started),3))
+    if started:
+        metrics.setdefault("first_draft_seconds",round(record["published_at"]-float(started),3))
     return copy.deepcopy(record)
 
 def delivery_output(state, output):
@@ -423,16 +441,19 @@ def delivery_output(state, output):
         output["quality_gate"]={**(record.get("quality_gate") or {}),"passed":record["grade"]=="final","draft_released":True,
             "published_version":record["version"],"published_verification_status":record["verification_status"]}
         # Keep cancellation/failure visible; a stopped optimization with a draft is partial delivery.
-        if status not in {"cancelled","waiting_user"}: output["status"]="completed" if record["grade"]=="final" else "partial"
+        if status not in {"cancelled","waiting_user"}:
+            output["status"]="completed" if record["grade"]=="final" else "partial"
     return output
 
 
 def review_published_delivery(state):
     """A later Check can withdraw the same bad version, never a different earlier candidate."""
-    from app.agent.checking import check_is_current, check_input_fingerprint
+    from app.agent.checking import check_input_fingerprint, check_is_current
     report=state.get("check_report") or {}
-    if not check_is_current(state):return
-    if not any(i.get("blocks_draft",True) for i in report.get("issues") or []):return
+    if not check_is_current(state):
+        return
+    if not any(i.get("blocks_draft",True) for i in report.get("issues") or []):
+        return
     fingerprint=check_input_fingerprint(state)
     for version in state.get("published_versions") or []:
         if version.get("source_fingerprint")==fingerprint:

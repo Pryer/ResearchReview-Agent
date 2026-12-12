@@ -4,24 +4,22 @@
 纯数据模型与底层持久化原语，不再反向依赖 ``services`` 与 ``agent``。
 """
 
-from contextlib import contextmanager
 import json
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from uuid import uuid4
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as OrmSession
 
-from app.database.models import (
-    ResearchAttemptModel as Attempt,
-    ResearchCheckpointModel as Checkpoint,
-    ResearchEventModel as Event,
-    ResearchRuntimeModel as Runtime,
-    ResearchTaskModel as Task,
-)
+from app.database.models import ResearchAttemptModel as Attempt
+from app.database.models import ResearchCheckpointModel as Checkpoint
+from app.database.models import ResearchEventModel as Event
+from app.database.models import ResearchRuntimeModel as Runtime
+from app.database.models import ResearchTaskModel as Task
 from app.database.runtime_repository import (
     RuntimeConflict,
     cancel_runtime,
@@ -699,10 +697,11 @@ class ResearchRuntimeRepository:
         return updated
 
     def revise_configuration(self, *, expected_revision, values):
+        import hashlib
+
         from app.agent.runtime_config import POLICY_VERSION, _snapshot_fields
         from app.core.config import get_settings
         from app.database.models import ResearchJobModel
-        import hashlib
 
         with self.transaction():
             row = self._row()

@@ -4,25 +4,25 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.citation_syntax import (
     extract_citation_ids,
     malformed_citation_fragments,
     normalize_citation_syntax,
 )
-from app.deliverables.few_shot_blueprints import detect_blueprint_leakage
-from app.deliverables.registry import get_deliverable_spec
-from app.core.geography import has_reliable_geographic_comparison
 from app.core.config import get_review_threshold_policy
+from app.core.geography import has_reliable_geographic_comparison
 from app.core.text_quality import (
     AGENT_PROCESS_LANGUAGE_RE,
     EDITORIAL_LEAKAGE_RE,
-    content_sentences as _content_sentences,
-    detect_english_sentences as _english_sentences,
-    detect_incomplete_fragments as _incomplete_section_fragments,
     detect_token_only_fragments,
 )
+from app.core.text_quality import content_sentences as _content_sentences
+from app.core.text_quality import detect_english_sentences as _english_sentences
+from app.core.text_quality import detect_incomplete_fragments as _incomplete_section_fragments
+from app.deliverables.few_shot_blueprints import detect_blueprint_leakage
+from app.deliverables.registry import get_deliverable_spec
 from app.schemas.deliverable_schema import (
     CoreDeliverableType,
     DeliverableValidationResult,
@@ -82,7 +82,7 @@ def _is_route_section_id(section_id: str) -> bool:
 
 def _section_authorized_ids(
     sections: list[dict[str, Any]],
-    state: dict[str, Any],
+    state: Mapping[str, Any],
 ) -> dict[str, set[str]]:
     """逐章节的授权论文集合 = 计划支撑 ∪ 该章节引用分配，并交卡片池。"""
     card_ids = {
@@ -141,7 +141,7 @@ def _resolve_body_citation_ids(
 def _section_evidence_floor_findings(
     text: str,
     sections: list[dict[str, Any]],
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     *,
     fallback_minimum: int,
 ) -> list[dict[str, Any]]:
@@ -237,7 +237,7 @@ def _section_floor_error_messages(
 
 def validate_final_review_integrity(
     text: str,
-    state: dict[str, Any],
+    state: Mapping[str, Any],
 ) -> dict[str, Any]:
     """在主张删除/弱化之后再次审计最终成文，而非复用写作前结果。"""
     rendered = str(text or "")
@@ -413,7 +413,7 @@ def find_similar_sentence(
 def _runtime_identifier_leakage(
     text: str,
     plan: WritingPlan,
-    state: dict[str, Any],
+    state: Mapping[str, Any],
 ) -> list[str]:
     """只检查本次运行真实产生的内部 ID，不维护领域词表。"""
     frame = state.get("research_semantic_frame") or {}
@@ -449,7 +449,7 @@ def _runtime_identifier_leakage(
 def validate_deliverable(
     text: str,
     plan: WritingPlan | dict[str, Any],
-    state: dict[str, Any],
+    state: Mapping[str, Any],
 ) -> dict[str, Any]:
     plan = plan if isinstance(plan, WritingPlan) else WritingPlan.model_validate(plan)
     card_ids = {
@@ -477,7 +477,6 @@ def validate_deliverable(
     dtype = plan.deliverable_type
     errors: list[str] = []
     warnings: list[str] = []
-    floor_findings: list[dict[str, Any]] = []
     missing = [
         section.title for section in plan.sections
         if _expected_heading(section) not in text
@@ -585,172 +584,15 @@ def validate_deliverable(
     ):
         errors.append(f"{deliverable_names[dtype]}被错误包装为叙述性综述初稿")
 
-    if dtype == CoreDeliverableType.RESEARCH_BACKGROUND:
-        metric_count = len(re.findall(r"\b(?:accuracy|precision|recall|F1|mAP)\b|准确率|召回率|精确率", text, re.I))
-        experimental_detail_sentences = [
-            sentence for sentence in _content_sentences(text)
-            if re.search(r"准确率|召回率|精确率|\bmAP\b|\bF1\b|提升\s*\d|降低\s*\d|\d+(?:\.\d+)?%", sentence, re.I)
-        ]
-        if metric_count > 2 or len(experimental_detail_sentences) > 2:
-            errors.append("研究背景包含过多模型指标或单篇实验细节")
-        if len(all_citations) < 2:
-            errors.append("研究背景缺少至少两篇独立文献支持")
-        h2 = [title for level, title in _markdown_headings(text) if level == 2]
-        nested = [title for level, title in _markdown_headings(text) if level >= 3]
-        if len(h2) != 1 or nested:
-            errors.append("研究背景只能包含一个可见二级标题且不得设置内部小标题")
-        if re.search(
-            r"^(?:研究问题与场景|研究价值与必要性|主要挑战|进一步研究(?:的)?必要性|证据范围说明)\s*[：:]",
-            text or "",
-            re.M,
-        ):
-            errors.append("研究背景包含伪装成自然段的内部规划标题")
-        body = _planned_section_bodies(text).get(plan.sections[0].title, "") if plan.sections else ""
-        paragraphs = [part for part in re.split(r"\n\s*\n", body) if part.strip()]
-        structure = get_deliverable_spec(dtype).structure
-        if structure and not (
-            (structure.min_paragraphs or 0) <= len(paragraphs)
-            <= (structure.max_paragraphs or 10**6)
-        ):
-            errors.append(
-                f"研究背景应写成{structure.min_paragraphs}—{structure.max_paragraphs}个连续自然段"
-            )
-    elif dtype == CoreDeliverableType.RESEARCH_STATUS:
-        if plan.undercovered_focuses:
-            errors.append(
-                "研究现状写作计划未覆盖用户明确重点："
-                + "、".join(plan.undercovered_focuses)
-            )
-        planned_theme_titles = [
-            section.title for section in plan.sections
-            if section.id.startswith("theme_")
-        ]
-        if planned_theme_titles and not any(
-            title and _strip_section_ordinal(title) in text for title in planned_theme_titles
-        ):
-            errors.append("研究现状未使用动态主题组织正文")
-        if len(state.get("theme_synthesis") or []) < 2:
-            # 窄题/小语料的证据可能确实只支持单一研究路线；这是证据边界
-            # 而不是写作缺陷，硬性否决会让生成在重试循环里耗尽恢复次数。
-            warnings.append("当前证据仅归纳出单一研究路线，无法形成多路线对比")
-        headings = _markdown_headings(text)
-        h2_count = sum(level == 2 for level, _ in headings)
-        h3_count = sum(level == 3 for level, _ in headings)
-        # 子节数量上限必须读 spec，不能写死：spec 的 max_subsections 放宽到 6
-        # 后，硬编码的 <=4 会让每份 5-6 节的正文都被判结构非法。
-        structure = get_deliverable_spec(dtype).structure
-        max_subsections = int((structure.max_subsections if structure else 0) or 4)
-        min_subsections = max(1, int((structure.min_subsections if structure else 1) or 1))
-        planned_route_count = sum(
-            1 for section in plan.sections if section.id.startswith("theme_")
-        )
-        if planned_route_count:
-            min_subsections = max_subsections = planned_route_count
-        if h2_count != 1 or not min_subsections <= h3_count <= max_subsections:
-            errors.append(
-                f"研究现状应包含一个二级主标题和 {min_subsections} 至 "
-                f"{max_subsections} 个动态三级研究路线"
-            )
-        forbidden = get_deliverable_spec(dtype).validation.forbidden_visible_sections
-        leaked = [item for item in forbidden if any(item in title for _, title in headings)]
-        if leaked:
-            errors.append("研究现状包含禁止独立展示的内部章节：" + "、".join(leaked))
-        theme_sections = [
-            section for section in plan.sections if section.id.startswith("theme_")
-        ]
-        if theme_sections:
-            final_bodies = _planned_section_bodies(text)
-            final_core = _strip_section_ordinal(theme_sections[-1].title)
-            final_body = final_bodies.get(theme_sections[-1].title) or next(
-                (
-                    body
-                    for title, body in final_bodies.items()
-                    if _strip_section_ordinal(title) == final_core
-                ),
-                "",
-            )
-            final_paragraph = next(
-                (
-                    part.strip()
-                    for part in reversed(re.split(r"\n\s*\n", final_body))
-                    if part.strip()
-                ),
-                "",
-            )
-            if not re.search(r"综合|总体|共同|差异|跨路线|上述证据", final_paragraph):
-                errors.append("研究现状末段缺少跨路线综合")
-        cards_by_id = {
-            str(card.get("paper_id") or ""): card
-            for card in state.get("paper_cards") or []
-            if card.get("paper_id")
-        }
-        prose_only = re.sub(r"^#{1,4}.*$", "", text or "", flags=re.M)
-        geographic_comparisons = [
-            paragraph
-            for paragraph in re.split(r"\n\s*\n", prose_only)
-            if re.search(r"国内研究.{0,160}国外研究|国外研究.{0,160}国内研究", paragraph, re.S)
-        ]
-        unsupported_geographic = []
-        for paragraph in geographic_comparisons:
-            cited_cards = [
-                cards_by_id[paper_id]
-                for paper_id in set(extract_citation_ids(paragraph))
-                if paper_id in cards_by_id
-            ]
-            if not has_reliable_geographic_comparison(cited_cards):
-                unsupported_geographic.append(paragraph[:120])
-        if unsupported_geographic:
-            errors.append("国内外比较缺少同时覆盖两侧的可靠地域元数据")
-        planned_sections = [
-            section.model_dump(mode="json") for section in plan.sections
-        ]
-        floor_findings = _section_evidence_floor_findings(
-            text,
-            planned_sections,
-            state,
-            # 计划未携带章节契约时沿用既有口径：仅高引用量综述要求每节两篇。
-            fallback_minimum=(
-                2 if int(state.get("required_reference_count") or 0) >= 20 else 0
-            ),
-        )
-        errors.extend(_section_floor_error_messages(
-            floor_findings,
-            sparse_prefix="研究路线章节证据过少或内容过短：",
-            evidence_limited_prefix="正式研究现状仍包含未完成的证据边界章节：",
-        ))
-    elif dtype == CoreDeliverableType.RELATED_WORK:
-        profile = state.get("user_paper_profile") or {}
-        if not profile.get("research_problem") or not (profile.get("proposed_method") or profile.get("research_direction")):
-            errors.append("相关工作缺少用户论文问题或方法路线")
-        if re.search(r"本文方法(?:显著|全面)?优于|our method significantly outperforms", text, re.I):
-            errors.append("正文无依据声称用户方法优于已有工作")
-        h3_count = sum(level == 3 for level, _ in _markdown_headings(text))
-        if not 2 <= h3_count <= 4:
-            errors.append("相关工作应包含二至四个与用户论文直接相关的三级小节")
-        alignment_terms = [
-            str(profile.get(key) or "").strip()
-            for key in (
-                "research_problem", "proposed_method", "research_direction",
-                "target_task", "application_scenario",
-            )
-            if profile.get(key)
-        ]
-        if alignment_terms and not any(term in text for term in alignment_terms):
-            errors.append("相关工作未围绕用户论文的研究问题、任务或方法组织")
-    elif dtype == CoreDeliverableType.NARRATIVE_REVIEW:
-        if re.search(r"本系统综述|系统综述遵循|PRISMA流程|双人独立筛选", text, re.I):
-            errors.append("叙述性综述冒用了未执行的系统综述流程")
-        h3_count = sum(level == 3 for level, _ in _markdown_headings(text))
-        if not 4 <= h3_count <= 7:
-            errors.append("叙述性综述应包含四至七个动态三级小节")
-        actual_section_ids = {
-            section.id for section in plan.sections
-            if _expected_heading(section) in text
-        }
-        if not any(section_id.startswith("theme_") for section_id in actual_section_ids):
-            errors.append("叙述性综述缺少基于证据生成的动态分类路线")
-        if not {"comparison_and_gaps", "conclusion"}.issubset(actual_section_ids):
-            errors.append("叙述性综述缺少研究比较、证据支持的不足或综合总结")
+    floor_findings = _validate_deliverable_structure(
+        text=text,
+        plan=plan,
+        dtype=dtype,
+        state=state,
+        all_citations=all_citations,
+        errors=errors,
+        warnings=warnings,
+    )
 
     paragraphs = [
         part.strip() for part in re.split(r"\n\s*\n", text or "")
@@ -900,3 +742,180 @@ def _repeated_template_phrases(text: str) -> list[str]:
         "不具备直接横向比较条件": r"不具备直接横向比较的?条件",
     }
     return [label for label, pattern in patterns.items() if len(re.findall(pattern, text or "")) > 1]
+
+
+def _validate_deliverable_structure(
+    *, text, plan, dtype, state, all_citations, errors, warnings
+):
+    floor_findings: list[dict[str, Any]] = []
+
+    if dtype == CoreDeliverableType.RESEARCH_BACKGROUND:
+        metric_count = len(re.findall(r"\b(?:accuracy|precision|recall|F1|mAP)\b|准确率|召回率|精确率", text, re.I))
+        experimental_detail_sentences = [
+            sentence for sentence in _content_sentences(text)
+            if re.search(r"准确率|召回率|精确率|\bmAP\b|\bF1\b|提升\s*\d|降低\s*\d|\d+(?:\.\d+)?%", sentence, re.I)
+        ]
+        if metric_count > 2 or len(experimental_detail_sentences) > 2:
+            errors.append("研究背景包含过多模型指标或单篇实验细节")
+        if len(all_citations) < 2:
+            errors.append("研究背景缺少至少两篇独立文献支持")
+        h2 = [title for level, title in _markdown_headings(text) if level == 2]
+        nested = [title for level, title in _markdown_headings(text) if level >= 3]
+        if len(h2) != 1 or nested:
+            errors.append("研究背景只能包含一个可见二级标题且不得设置内部小标题")
+        if re.search(
+            r"^(?:研究问题与场景|研究价值与必要性|主要挑战|进一步研究(?:的)?必要性|证据范围说明)\s*[：:]",
+            text or "",
+            re.M,
+        ):
+            errors.append("研究背景包含伪装成自然段的内部规划标题")
+        body = _planned_section_bodies(text).get(plan.sections[0].title, "") if plan.sections else ""
+        paragraphs = [part for part in re.split(r"\n\s*\n", body) if part.strip()]
+        structure = get_deliverable_spec(dtype).structure
+        if structure and not (
+            (structure.min_paragraphs or 0) <= len(paragraphs)
+            <= (structure.max_paragraphs or 10**6)
+        ):
+            errors.append(
+                f"研究背景应写成{structure.min_paragraphs}—{structure.max_paragraphs}个连续自然段"
+            )
+    elif dtype == CoreDeliverableType.RESEARCH_STATUS:
+        if plan.undercovered_focuses:
+            errors.append(
+                "研究现状写作计划未覆盖用户明确重点："
+                + "、".join(plan.undercovered_focuses)
+            )
+        planned_theme_titles = [
+            section.title for section in plan.sections
+            if section.id.startswith("theme_")
+        ]
+        if planned_theme_titles and not any(
+            title and _strip_section_ordinal(title) in text for title in planned_theme_titles
+        ):
+            errors.append("研究现状未使用动态主题组织正文")
+        if len(state.get("theme_synthesis") or []) < 2:
+            # 窄题/小语料的证据可能确实只支持单一研究路线；这是证据边界
+            # 而不是写作缺陷，硬性否决会让生成在重试循环里耗尽恢复次数。
+            warnings.append("当前证据仅归纳出单一研究路线，无法形成多路线对比")
+        headings = _markdown_headings(text)
+        h2_count = sum(level == 2 for level, _ in headings)
+        h3_count = sum(level == 3 for level, _ in headings)
+        # 子节数量上限必须读 spec，不能写死：spec 的 max_subsections 放宽到 6
+        # 后，硬编码的 <=4 会让每份 5-6 节的正文都被判结构非法。
+        structure = get_deliverable_spec(dtype).structure
+        max_subsections = int((structure.max_subsections if structure else 0) or 4)
+        min_subsections = max(1, int((structure.min_subsections if structure else 1) or 1))
+        planned_route_count = sum(
+            1 for section in plan.sections if section.id.startswith("theme_")
+        )
+        if planned_route_count:
+            min_subsections = max_subsections = planned_route_count
+        if h2_count != 1 or not min_subsections <= h3_count <= max_subsections:
+            errors.append(
+                f"研究现状应包含一个二级主标题和 {min_subsections} 至 "
+                f"{max_subsections} 个动态三级研究路线"
+            )
+        validation = get_deliverable_spec(dtype).validation
+        if validation is None:
+            raise ValueError(f"缺少交付物校验规则 {dtype}")
+        forbidden = validation.forbidden_visible_sections
+        leaked = [item for item in forbidden if any(item in title for _, title in headings)]
+        if leaked:
+            errors.append("研究现状包含禁止独立展示的内部章节：" + "、".join(leaked))
+        theme_sections = [
+            section for section in plan.sections if section.id.startswith("theme_")
+        ]
+        if theme_sections:
+            final_bodies = _planned_section_bodies(text)
+            final_core = _strip_section_ordinal(theme_sections[-1].title)
+            final_body = final_bodies.get(theme_sections[-1].title) or next(
+                (
+                    body
+                    for title, body in final_bodies.items()
+                    if _strip_section_ordinal(title) == final_core
+                ),
+                "",
+            )
+            final_paragraph = next(
+                (
+                    part.strip()
+                    for part in reversed(re.split(r"\n\s*\n", final_body or ""))
+                    if part.strip()
+                ),
+                "",
+            )
+            if not re.search(r"综合|总体|共同|差异|跨路线|上述证据", final_paragraph):
+                errors.append("研究现状末段缺少跨路线综合")
+        cards_by_id = {
+            str(card.get("paper_id") or ""): card
+            for card in state.get("paper_cards") or []
+            if card.get("paper_id")
+        }
+        prose_only = re.sub(r"^#{1,4}.*$", "", text or "", flags=re.M)
+        geographic_comparisons = [
+            paragraph
+            for paragraph in re.split(r"\n\s*\n", prose_only)
+            if re.search(r"国内研究.{0,160}国外研究|国外研究.{0,160}国内研究", paragraph, re.S)
+        ]
+        unsupported_geographic = []
+        for paragraph in geographic_comparisons:
+            cited_cards = [
+                cards_by_id[paper_id]
+                for paper_id in set(extract_citation_ids(paragraph))
+                if paper_id in cards_by_id
+            ]
+            if not has_reliable_geographic_comparison(cited_cards):
+                unsupported_geographic.append(paragraph[:120])
+        if unsupported_geographic:
+            errors.append("国内外比较缺少同时覆盖两侧的可靠地域元数据")
+        planned_sections = [
+            section.model_dump(mode="json") for section in plan.sections
+        ]
+        floor_findings = _section_evidence_floor_findings(
+            text,
+            planned_sections,
+            state,
+            # 计划未携带章节契约时沿用既有口径：仅高引用量综述要求每节两篇。
+            fallback_minimum=(
+                2 if int(state.get("required_reference_count") or 0) >= 20 else 0
+            ),
+        )
+        errors.extend(_section_floor_error_messages(
+            floor_findings,
+            sparse_prefix="研究路线章节证据过少或内容过短：",
+            evidence_limited_prefix="正式研究现状仍包含未完成的证据边界章节：",
+        ))
+    elif dtype == CoreDeliverableType.RELATED_WORK:
+        profile = state.get("user_paper_profile") or {}
+        if not profile.get("research_problem") or not (profile.get("proposed_method") or profile.get("research_direction")):
+            errors.append("相关工作缺少用户论文问题或方法路线")
+        if re.search(r"本文方法(?:显著|全面)?优于|our method significantly outperforms", text, re.I):
+            errors.append("正文无依据声称用户方法优于已有工作")
+        h3_count = sum(level == 3 for level, _ in _markdown_headings(text))
+        if not 2 <= h3_count <= 4:
+            errors.append("相关工作应包含二至四个与用户论文直接相关的三级小节")
+        alignment_terms = [
+            str(profile.get(key) or "").strip()
+            for key in (
+                "research_problem", "proposed_method", "research_direction",
+                "target_task", "application_scenario",
+            )
+            if profile.get(key)
+        ]
+        if alignment_terms and not any(term in text for term in alignment_terms):
+            errors.append("相关工作未围绕用户论文的研究问题、任务或方法组织")
+    elif dtype == CoreDeliverableType.NARRATIVE_REVIEW:
+        if re.search(r"本系统综述|系统综述遵循|PRISMA流程|双人独立筛选", text, re.I):
+            errors.append("叙述性综述冒用了未执行的系统综述流程")
+        h3_count = sum(level == 3 for level, _ in _markdown_headings(text))
+        if not 4 <= h3_count <= 7:
+            errors.append("叙述性综述应包含四至七个动态三级小节")
+        actual_section_ids = {
+            section.id for section in plan.sections
+            if _expected_heading(section) in text
+        }
+        if not any(section_id.startswith("theme_") for section_id in actual_section_ids):
+            errors.append("叙述性综述缺少基于证据生成的动态分类路线")
+        if not {"comparison_and_gaps", "conclusion"}.issubset(actual_section_ids):
+            errors.append("叙述性综述缺少研究比较、证据支持的不足或综合总结")
+    return floor_findings

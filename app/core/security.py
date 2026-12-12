@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import secrets
 import ipaddress
+import secrets
 
 from fastapi import Header, HTTPException
 

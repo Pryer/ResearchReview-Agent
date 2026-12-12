@@ -3,28 +3,10 @@
 from __future__ import annotations
 
 import json
-import math
 import re
-import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Mapping
 
-from app.agent.decorators import node, optional, provides, requires
-from app.agent.nodes.base import (
-    _compact_debug_value,
-    _latest_step,
-    _needs_current_time_tool,
-    _paper_debug_item,
-    _paper_identity_key,
-    _preview_text,
-    _select_branch_diverse_keywords,
-    _select_search_keywords,
-    _summarize_papers,
-    append_step,
-)
-from app.core.config import get_review_threshold_policy, get_settings
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState
@@ -112,7 +94,7 @@ def _citation_allocation_budget(
     return min(usable, ceiling)
 
 
-def _claim_authorized_paper_ids(state: dict[str, Any]) -> set[str]:
+def _claim_authorized_paper_ids(state: Mapping[str, Any]) -> set[str]:
     """返回当前 Claim Plan 中有证据授权的论文 ID。"""
     from app.agent.claim_plan import _paper_id_from_evidence
 
@@ -135,6 +117,33 @@ def _is_two_part_background_status_request(state: "ResearchAgentState") -> bool:
     )
 
 
+def _strip_invalid_citation_ids(
+    text: str,
+    invalid_ids: set[str],
+    *,
+    valid_ids: set[str],
+) -> str:
+    """移除正文引用组中的无效或未确认论文标识，保留同组内的有效引用。"""
+    if not invalid_ids:
+        return text
+    from app.core.citation_syntax import (
+        _ASCII_GROUP_RE,
+        normalize_citation_syntax,
+        split_citation_group,
+    )
+
+    normalized = normalize_citation_syntax(text, valid_ids)
+
+    def replace_group(match: re.Match[str]) -> str:
+        values = split_citation_group(match.group(1))
+        if not any(value in invalid_ids for value in values):
+            return match.group(0)
+        kept = [value for value in values if value not in invalid_ids]
+        return "[" + "; ".join(kept) + "]" if kept else ""
+
+    return _ASCII_GROUP_RE.sub(replace_group, normalized)
+
+
 def _backfill_global_citation_union(
     state: "ResearchAgentState",
     llm,
@@ -148,19 +157,19 @@ def _backfill_global_citation_union(
     引用配额按交付物分配（如 10+30=40），但主题代表复用和逐节 LLM 改写
     可能造成两份正文重叠、唯一并集不足用户硬性要求。这里对拥有未引用
     计划论文的交付物做一次定向 LLM 补写：论文必须自然融入既有段落，
-    不得新增凑数段落；补写结果必须保留原有引用集合并重新通过交付物
+    不得新增凑数段落；补写结果必须保留原有有效引用集合并重新通过交付物
     校验才会被接受，否则保留原稿。
     """
     required = int(state.get("required_reference_count") or 0)
     if required <= 0 or not outputs:
         return outputs, validations
 
+    from app.agent.deliverable_router import unconfirmed_reference_ids
     from app.core.citation_syntax import extract_citation_ids
-    from app.deliverables.renderers.base_renderer import _normalize_evidence_citations
     from app.schemas.deliverable_schema import WritingPlan
     from app.tools.validate_deliverable import validate_deliverable
 
-    unconfirmed_ids = {str(item) for item in state.get("unconfirmed_reference_ids") or []}
+    unconfirmed_ids = unconfirmed_reference_ids(state)
     cards_by_id = {
         str(card.get("paper_id") or ""): card
         for card in state.get("paper_cards") or []
@@ -199,12 +208,19 @@ def _backfill_global_citation_union(
             continue
 
         plan_obj = WritingPlan.model_validate(plans[index])
-        from app.services.writer_support import authorized_writer_claims, record_candidate, normalize_writer_citations
+        from app.services.writer_support import (
+            authorized_writer_claims,
+            normalize_writer_citations,
+            record_candidate,
+        )
         authorized_inputs = {pid: authorized_writer_claims(state, pid) for pid in missing_ids}
         if state.get('claim_plans') and any(not v for v in authorized_inputs.values()):
             state.setdefault('writer_attempt_issues', []).append({'code': 'citation_plan_input_mismatch',
                 'reason': '引用补写请求缺少当前ClaimPlan授权，交Main重新规划'})
             continue
+        raw_old_ids = set(extract_citation_ids(outputs[index], valid_ids=valid_ids))
+        old_ids = raw_old_ids & valid_ids
+        invalid_old_ids = sorted(raw_old_ids - valid_ids)
         if llm is None:
             from app.deliverables.renderers.base_renderer import _citation_recovery_paragraph
 
@@ -213,7 +229,10 @@ def _backfill_global_citation_union(
             )
             if not recovery_paragraph:
                 continue
-            revised = outputs[index].rstrip() + "\n\n" + recovery_paragraph
+            base_text = _strip_invalid_citation_ids(
+                outputs[index], set(invalid_old_ids), valid_ids=valid_ids
+            )
+            revised = base_text.rstrip() + "\n\n" + recovery_paragraph
         else:
             paper_lines = []
             for paper_id in missing_ids:
@@ -229,11 +248,20 @@ def _backfill_global_citation_union(
                 )
             papers_block = (json.dumps(authorized_inputs, ensure_ascii=False) if state.get('claim_plans')
                             else "\n".join(paper_lines))
+            invalid_notice = (
+                "原稿中的以下引用标记无效或未经语义确认，请删除这些引用标记，不要保留未授权引用："
+                + "、".join(f"[{paper_id}]" for paper_id in invalid_old_ids)
+                + "。"
+                if invalid_old_ids
+                else ""
+            )
             prompt = (
                 "你是中文学术编辑。下面正文的唯一引用数未达到硬性要求，"
                 "请把列出的论文自然融入最相关的段落：可以并入已有复合引用，"
                 "也可以补一句基于要点的综合转述，但不得新增独立小节或文末凑数段落，"
-                "不得改动既有引用标记和事实表述。引用标记必须原样保留 [paper_id] 形式。"
+                "不得改动既有有效引用标记和对应事实表述。"
+                f"{invalid_notice}"
+                "引用标记必须原样保留 [paper_id] 形式。"
                 "请完整输出修改后的全文，不要任何解释。\n\n"
                 f"需补入的论文：\n{papers_block}\n\n正文：\n{outputs[index]}"
             )
@@ -261,7 +289,6 @@ def _backfill_global_citation_union(
         raw_revised = revised
         revised, protocol_issues = normalize_writer_citations(revised, list(cards_by_id.values()))
         new_ids = set(extract_citation_ids(revised, valid_ids=valid_ids))
-        old_ids = set(extract_citation_ids(outputs[index], valid_ids=valid_ids))
         guard_errors = []
         if not set(missing_ids) <= new_ids or not old_ids <= new_ids:
             guard_errors.append('citation_coverage_not_monotonic')
@@ -688,7 +715,7 @@ def _compile_single_section_assignments(
     """将语义偏好确定性编译为“单篇单节”分配计划。"""
     # 旧实现允许同一论文被分配到多节，且只按当前章节长度补齐，
     # 会把语义不相关的证据硬塞进短章节。
-    proposed = {spec["section_id"]: [] for spec in section_specs}
+    proposed: dict[str, list[str]] = {spec["section_id"]: [] for spec in section_specs}
     capacity = max(
         3,
         (target + max(1, len(section_specs)) - 1) // max(1, len(section_specs)) + 2,

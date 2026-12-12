@@ -6,25 +6,29 @@ arXiv 提供免费的 Atom XML API，无需 API key。
 
 from __future__ import annotations
 
-from app.runtime_kernel import research_tool
-
-import time
 import threading
+import time
 import xml.etree.ElementTree as ET
 from typing import List
 from urllib.parse import urlencode
 
 import requests
 
-from app.core.config import get_settings
-from app.core.logger import get_logger
-from app.core.rate_limiter import RateLimitAcquireTimeout
-from app.core.retry_policy import bounded_request_timeout, interruptible_sleep, retry_after_seconds, check_retrieval_execution
-from app.schemas.paper_schema import PaperMetadata
-from app.utils.title_cleaner import clean_abstract, clean_title
 # WHY: 四个 HTTP 检索客户端 + CNKI 客户端此前各自逐字重复定义了这个诊断
 # 记录函数；下沉到 app.clients.diagnostics 后用别名导入保持调用点不变。
 from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
+from app.core.config import get_settings
+from app.core.logger import get_logger
+from app.core.rate_limiter import RateLimitAcquireTimeout
+from app.core.retry_policy import (
+    bounded_request_timeout,
+    check_retrieval_execution,
+    interruptible_sleep,
+    retry_after_seconds,
+)
+from app.runtime_kernel import research_tool
+from app.schemas.paper_schema import PaperMetadata
+from app.utils.title_cleaner import clean_abstract, clean_title
 
 logger = get_logger(__name__)
 settings = get_settings()

@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar, copy_context
 import json
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+from typing import Any
 
 from app.runtime_kernel.exceptions import (
     AgentActionTimeout,
@@ -24,12 +25,12 @@ from app.runtime_kernel.exceptions import (
 
 # WHY: 这些 ContextVar 统一由运行内核持有，由 services/agent 的作用域管理器
 # 进入时 set、退出时 reset，不在模块间新增全局可变回调注册表。
-_RUNTIME = ContextVar("durable_research_runtime", default=None)
-_TASK = ContextVar("durable_research_task", default=None)
-_ACTIVE = ContextVar("research_budget", default=None)
-_ACTION_DEPTH = ContextVar("research_action_depth", default=0)
-_RESEARCH_STAGE = ContextVar("research_stage", default="")
-_ACTION_DEADLINE = ContextVar("research_action_deadline", default=None)
+_RUNTIME: ContextVar[Any] = ContextVar("durable_research_runtime", default=None)
+_TASK: ContextVar[Any] = ContextVar("durable_research_task", default=None)
+_ACTIVE: ContextVar[dict[str, Any] | None] = ContextVar("research_budget", default=None)
+_ACTION_DEPTH: ContextVar[int] = ContextVar("research_action_depth", default=0)
+_RESEARCH_STAGE: ContextVar[str] = ContextVar("research_stage", default="")
+_ACTION_DEADLINE: ContextVar[float | None] = ContextVar("research_action_deadline", default=None)
 _LOCK = threading.RLock()
 
 

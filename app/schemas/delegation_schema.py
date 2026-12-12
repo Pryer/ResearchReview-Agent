@@ -1,7 +1,9 @@
 """服务端委派授权与单步调用身份；模型请求不携带执行权限。"""
 from typing import Any, Literal
 from uuid import uuid4
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from app.schemas.agent_task_schema import AgentRole
 
 SCOPE_FIELDS = ('section_ids', 'gap_ids', 'paper_ids')

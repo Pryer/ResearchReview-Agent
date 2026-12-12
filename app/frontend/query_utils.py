@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 INTENT_HINTS = (
     "综述", "文献综述", "调研", "研究现状", "survey", "review",
     "找", "搜索", "检索", "推荐", "论文", "paper",

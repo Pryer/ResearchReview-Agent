@@ -1,7 +1,7 @@
 """从当前上下文可达的归档回查观察；不向模型返回原始提示词或思考协议。"""
-from collections import deque
 import hashlib
 import json
+from collections import deque
 
 from app.agent.execution_budget import check_execution
 
@@ -45,8 +45,8 @@ def _load_archive(store, session_id, ref, scope_id, remaining_bytes):
 
 
 def recall_history(state, trajectory, evidence_id, *, limit=None, offset=0):
-    from app.core.config import get_settings
     from app.agent.recovery.quality_feedback import CHECK_REPORT_REF_PREFIX
+    from app.core.config import get_settings
 
     settings = get_settings()
     maximum=settings.agent_context_recall_limit
@@ -144,8 +144,8 @@ def recall_history(state, trajectory, evidence_id, *, limit=None, offset=0):
 
 def _recall_check_blocking_claims(state, trajectory, report_ref, offset, limit, max_chars):
     from app.agent.checking import check_is_current
-    from app.agent.recovery.quality_feedback import CHECK_REPORT_REF_PREFIX, blocking_claim_page
     from app.agent.react_context import ContextBudgetExceeded, encode
+    from app.agent.recovery.quality_feedback import CHECK_REPORT_REF_PREFIX, blocking_claim_page
 
     report = state.get("check_report") or {}
     report_id = report.get("report_id")

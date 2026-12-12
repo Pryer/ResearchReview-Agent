@@ -1,11 +1,12 @@
 """四角色共享的有界任务运行器；每一步复用独立授权与提交。"""
 import copy
 import json
-from app.agent.execution_budget import check_execution, AgentExecutionCancelled
-from app.agent.context_builder import context_source_fingerprint, _stable_hash
+
+from app.agent.context_builder import _stable_hash, context_source_fingerprint
+from app.agent.execution_budget import AgentExecutionCancelled, check_execution
 from app.agent.policy.acceptance import accept_delegation
-from app.agent.runtime.strategies import deterministic_decision, PlanAndActStrategy
 from app.agent.policy.authorization import AuthorizationPolicy
+from app.agent.runtime.strategies import PlanAndActStrategy, deterministic_decision
 from app.database.delegation_repository import DelegationRepository
 from app.schemas.delegation_schema import ActionInvocation, DelegationResult
 from app.services.durable_execution_service import active_runtime

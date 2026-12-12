@@ -2,30 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from app.agent.execution_budget import submit_with_context
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, List
 
 from app.agent.decorators import node, optional, provides, requires
+from app.agent.execution_budget import submit_with_context
 from app.agent.nodes.base import (
-    _compact_debug_value,
     _latest_step,
-    _needs_current_time_tool,
-    _paper_debug_item,
     _paper_identity_key,
     _preview_text,
-    _select_batch_first_keywords,
-    _select_branch_diverse_keywords,
     _select_search_keywords,
     _summarize_papers,
     append_step,
 )
-from app.core.config import get_settings
+from app.agent.nodes.base import _select_batch_first_keywords as _select_batch_first_keywords
+from app.agent.nodes.base import _select_branch_diverse_keywords as _select_branch_diverse_keywords
 from app.core.logger import get_logger
 from app.core.source_capabilities import source_name
 from app.schemas.paper_schema import SourceDiagnostic
@@ -750,8 +744,8 @@ def rank_node(state: "ResearchAgentState", llm=None, should_cancel=None) -> "Res
             excluded_title_terms=excluded_title_terms,
         )
         state["compiled_scope"] = compiled_scope
-        from app.services.retrieval_ranking_service import rank_candidates, screen_candidates
         from app.schemas.retrieval_schema import fingerprint
+        from app.services.retrieval_ranking_service import rank_candidates, screen_candidates
 
         config_fingerprint = fingerprint((
             settings.retrieval_provider, settings.retrieval_embedding_model,
@@ -821,14 +815,14 @@ def refine_search_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentS
     """根据检索和筛选反馈，让 LLM 生成下一轮关键词。"""
     t0 = time.time()
     try:
+        from app.agent.focus_coverage import (
+            required_focus_coverage,
+            supplemental_focus_queries,
+        )
         from app.agent.planner import (
             _normalize_topic_anchor_groups,
             refine_search_strategy,
             search_name_source,
-        )
-        from app.agent.focus_coverage import (
-            required_focus_coverage,
-            supplemental_focus_queries,
         )
 
         current_keywords = list(state.get("keywords") or [])
@@ -1101,9 +1095,9 @@ def expand_search_year_node(
 
     try:
         from app.core.config import get_settings
-        from app.tools.rank_papers import deduplicate_and_rank, evaluate_scope_filter
-        from app.tools.paper_matching import compile_scope
         from app.core.source_capabilities import compatible_sources
+        from app.tools.paper_matching import compile_scope
+        from app.tools.rank_papers import deduplicate_and_rank
         from app.tools.search_papers import search_papers
 
         settings = get_settings()
@@ -1324,16 +1318,14 @@ def fetch_detail_node(
         raise AgentCancelledError("详情获取已取消")
 
     try:
+        from app.agent.orchestration import normalize_retrieval_profile
+        from app.core.config import get_settings
         from app.tools.fetch_metadata import fetch_batch_details
-
+        from app.tools.language_router import detect_paper_language
+        from app.tools.paper_matching import compile_scope
         from app.tools.rank_papers import (
             evaluate_paper_hard_filters,
         )
-        from app.tools.paper_matching import compile_scope
-        from app.tools.language_router import detect_paper_language
-        from app.core.config import get_settings
-
-        from app.agent.orchestration import normalize_retrieval_profile
         normalize_retrieval_profile(state)
         compiled_scope = compile_scope(
             selected_scope=state.get("selected_scope") or {},
@@ -1348,7 +1340,8 @@ def fetch_detail_node(
         )
         state["compiled_scope"] = compiled_scope
         from app.services.retrieval_ranking_service import (
-            admission_scope_fingerprint, is_semantically_admitted,
+            admission_scope_fingerprint,
+            is_semantically_admitted,
         )
         admission_fingerprint = admission_scope_fingerprint(state)
         legacy_fingerprint = compiled_scope.get("fingerprint")

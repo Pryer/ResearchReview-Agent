@@ -1,7 +1,8 @@
 """同步持久化接口：共享执行锁，Session 始终在线程内创建与关闭。"""
+import time
 from contextlib import contextmanager
 from types import SimpleNamespace
-import time
+
 from sqlalchemy.orm import Session
 
 

@@ -14,49 +14,48 @@ from __future__ import annotations
 
 import re
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from app.agent.action_handlers import ActionHandlerContext, build_action_handlers
 from app.agent.action_handlers.finish import evaluate_finish_condition
-from app.agent.orchestration import normalize_orchestration_mode, normalize_retrieval_profile
 from app.agent.execution import AgentCancelledError
-from app.agent.execution_budget import research_budget
 from app.agent.execution import checkpoint as _checkpoint
 from app.agent.execution import get_llm as _get_llm
+from app.agent.execution_budget import research_budget
+
 # WHY: 动作处理器在调用时从 graph 读取节点，保留现有运行时替换入口。
 from app.agent.nodes import (
     append_step,
     citation_check_node,
-    claim_evidence_gate_node,
-    claim_plan_node as claim_plan_node,
-    cluster_node as cluster_node,
-    download_pdf_node as download_pdf_node,
-    fetch_detail_node as fetch_detail_node,
     final_answer_node,
-    extract_card_node as extract_card_node,
     generate_deliverables_node,
-    global_evidence_gate_node as global_evidence_gate_node,
-    parse_pdf_node as parse_pdf_node,
-    search_node as search_node,
-    rank_node as rank_node,
     plan_node,
-    validate_routes_node as validate_routes_node,
     verify_claims_node,
 )
-from app.agent.recovery.recovery_loop import run_route_evidence_recovery as _run_route_evidence_recovery
-from app.agent.retrieval_loop import (
-    search_rank_with_refinement as _search_rank_with_refinement,
-)
+from app.agent.nodes import claim_evidence_gate_node as claim_evidence_gate_node
+from app.agent.nodes import claim_plan_node as claim_plan_node
+from app.agent.nodes import cluster_node as cluster_node
+from app.agent.nodes import download_pdf_node as download_pdf_node
+from app.agent.nodes import extract_card_node as extract_card_node
+from app.agent.nodes import fetch_detail_node as fetch_detail_node
+from app.agent.nodes import global_evidence_gate_node as global_evidence_gate_node
+from app.agent.nodes import parse_pdf_node as parse_pdf_node
+from app.agent.nodes import rank_node as rank_node
+from app.agent.nodes import search_node as search_node
+from app.agent.nodes import validate_routes_node as validate_routes_node
+from app.agent.orchestration import normalize_orchestration_mode, normalize_retrieval_profile
+from app.agent.recovery.recovery_loop import run_route_evidence_recovery
+from app.agent.retrieval_loop import search_rank_with_refinement
 from app.agent.router import should_parse_pdf as should_parse_pdf
 from app.agent.state import ResearchAgentState
 from app.core.config import get_settings
 from app.core.logger import get_logger
+from app.services.execution_report_capture import with_execution_report
 from app.services.rag_runtime import require_rag_runtime
 
+_run_route_evidence_recovery = run_route_evidence_recovery
+_search_rank_with_refinement = search_rank_with_refinement
 logger = get_logger(__name__)
-
-
-from app.services.execution_report_capture import with_execution_report
 
 
 def _role_llm(llm, role: str):
@@ -66,11 +65,11 @@ def _role_llm(llm, role: str):
 
 
 def _draft_fingerprint(state):
-    from app.agent.context_builder import _stable_hash
     from app.agent.claim_plan import CLAIM_SUPPORT_POLICY_VERSION
+    from app.agent.context_builder import _stable_hash
     from app.services.evidence_support import EVIDENCE_POLICY_VERSION
-    from app.tools.verify_claims import _ENTAILMENT_VERIFIER_VERSION
     from app.services.rag_runtime import RAG_PIPELINE_VERSION
+    from app.tools.verify_claims import _ENTAILMENT_VERIFIER_VERSION
     # WHY: 调度状态在任务提交时改变，不属于正文验证输入；证据和授权改变则必须重验。
     return _stable_hash({"evidence_policy": EVIDENCE_POLICY_VERSION,
                          "claim_support_policy": CLAIM_SUPPORT_POLICY_VERSION,
@@ -343,17 +342,6 @@ def run_research_agent(
     )
 
 
-
-def _run_claim_evidence_gate(state: ResearchAgentState) -> None:
-    """执行写作前主张门禁，并兼容旧版单参数节点替身。"""
-    import inspect
-
-    if "llm" in inspect.signature(claim_evidence_gate_node).parameters:
-        claim_evidence_gate_node(state, llm=_get_llm())
-    else:
-        claim_evidence_gate_node(state)
-
-
 def _claim_alignment_check(state: ResearchAgentState) -> None:
     """Post-writing：检查生成文本中的事实主张是否在 Claim Plan 授权范围内。"""
     # 生成门禁阻断时，review 中保存的是阻断说明而不是学术正文，不能对它
@@ -362,9 +350,7 @@ def _claim_alignment_check(state: ResearchAgentState) -> None:
         return
 
     from app.agent.claim_plan import validate_claim_support
-    from app.core.logger import get_logger
 
-    logger = get_logger(__name__)
     review_text = str(state.get("review") or "")
     claim_plans = state.get("claim_plans") or []
 
@@ -372,6 +358,10 @@ def _claim_alignment_check(state: ResearchAgentState) -> None:
         return
 
     result = validate_claim_support(review_text, claim_plans)
+    _record_claim_alignment(state, result)
+
+
+def _record_claim_alignment(state: ResearchAgentState, result: dict[str, Any]) -> None:
     state["claim_alignment"] = result
 
     unsupported_count = int(result.get("unsupported_sentences") or 0)
@@ -624,7 +614,7 @@ def _prepare_autonomous_regeneration(
     return recovery_plan
 
 
-def _snapshot_generation_products(state: ResearchAgentState) -> Dict[str, Any]:
+def _snapshot_generation_products(state: Mapping[str, Any]) -> Dict[str, Any]:
     """保存当前写作产物快照（仅非 None 键），供修复退化时回滚。"""
     return {
         key: state.get(key)
@@ -867,7 +857,11 @@ def _build_output(state: ResearchAgentState) -> Dict[str, Any]:
         if state.get("result_status") == "waiting_user":
             public_answer = (state.get("clarification") or {}).get("question") or "请补充研究要求。"
         else:
-            from app.agent.public_errors import public_hard_stop_reason, public_quality_reason, public_stop_reason
+            from app.agent.public_errors import (
+                public_hard_stop_reason,
+                public_quality_reason,
+                public_stop_reason,
+            )
             base = {
                 "blocked": "当前研究未满足交付要求。",
                 "failed": "研究执行失败，未交付正文。",
@@ -1185,7 +1179,6 @@ def continue_research_agent(
     )
 
 
-
 def _build_literature_matrix(state: ResearchAgentState) -> List[Dict[str, Any]]:
     """构造前端可直接展示和导出的文献矩阵。"""
     citation_map = state.get("citation_map") or {}
@@ -1255,7 +1248,9 @@ def regenerate_research_agent(
         # 缺片段的结构性主张重验永远 submitted=0，必须在直接执行入口过滤，不能
         # 只靠调度层与提示词；状态未知的目标保留，由验证器按当前证据自行判定。
         from app.agent.recovery.generation_recovery import (
-            complete_recovery_action, reverify_eligible_claim_ids, reverify_ineligible_claim_ids,
+            complete_recovery_action,
+            reverify_eligible_claim_ids,
+            reverify_ineligible_claim_ids,
         )
 
         ineligible_ids = reverify_ineligible_claim_ids(state)

@@ -12,7 +12,6 @@ from app.core.chunk_tokenizer import (
     token_windows,
 )
 
-
 _HEADING = re.compile(
     r"(?im)^\s*(?:\d+(?:\.\d+)*\.?\s*)?"
     r"(abstract|introduction|(?:materials?\s+and\s+)?methods?|methodology|approach|model|proposed|"

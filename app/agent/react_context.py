@@ -366,8 +366,8 @@ def observe_terminal(state: dict, payload: dict, *, namespace: str | None = None
 
 
 def execute_context_recall(trajectory: ReActContext, arguments: dict) -> dict:
-    from app.services.context_history_service import recall_history
     from app.agent.execution_budget import is_control_exception
+    from app.services.context_history_service import recall_history
     from app.services.durable_execution_service import active_runtime
     try:
         payload = recall_history(trajectory.state, trajectory, **arguments)

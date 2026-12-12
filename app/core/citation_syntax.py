@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-
 _ASCII_GROUP_RE = re.compile(r"\[([^\]\r\n]+)\]")
 _FULLWIDTH_GROUP_RE = re.compile(r"〔([^〕\r\n]+)〕")
 _GROUP_SPLIT_RE = re.compile(r"[;；,，、\s]+")

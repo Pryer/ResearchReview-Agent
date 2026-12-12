@@ -6,12 +6,12 @@ import json
 import re
 from typing import Any
 
-from app.core.json_utils import parse_json_object as _parse_json_object_robust
-
 from app.agent.intent import recognize_intent
 from app.agent.slot_extractor import extract_slots
-from app.core.logger import get_logger
 from app.core.config import get_settings
+from app.core.json_utils import parse_json_object as _parse_json_object_robust
+from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 from app.schemas.agent_schema import IntentType, TopicAmbiguityResult, TopicScope
 from app.utils.date_utils import current_year as get_current_year
 
@@ -103,6 +103,8 @@ def analyze_topic_ambiguity(
         data = _parse_json_object(raw)
         ambiguity = TopicAmbiguityResult(**data)
     except Exception as exc:
+        if is_control_exception(exc):
+            raise
         logger.warning("Topic ambiguity analysis failed, using semantic fallback: %s", exc)
         ambiguity = fallback
 
@@ -306,6 +308,8 @@ def resolve_scope_conversational(
                     "question": _single_question(question),
                 }
         except Exception as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning("Free-text scope resolution failed: %s", exc)
 
     overlap_match = _resolve_scope_by_answer_signals(scopes, answer)

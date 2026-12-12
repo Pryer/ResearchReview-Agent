@@ -18,6 +18,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from app.runtime_kernel import is_control_exception
+
 logger = logging.getLogger(__name__)
 
 
@@ -368,6 +370,8 @@ def generate_search_keywords(
         }
 
     except Exception as exc:
+        if is_control_exception(exc):
+            raise
         logger.warning(
             "Search keyword generation failed for %r: %s",
             topic,

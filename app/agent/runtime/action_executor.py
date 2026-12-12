@@ -4,8 +4,8 @@ from app.agent.policy.authorization import AuthorizationPolicy, DelegationAuthor
 from app.database.delegation_repository import DelegationRepository
 from app.database.runtime_repository import RuntimeConflict
 from app.schemas.agent_task_schema import AgentTaskResult
-from app.services.invocation_scope import invocation_scope
 from app.services.durable_execution_service import active_runtime, active_task_id
+from app.services.invocation_scope import invocation_scope
 
 
 class ActionExecutor:
@@ -16,6 +16,7 @@ class ActionExecutor:
 
     def execute(self, invocation, state, handlers, *, should_cancel=None):
         from contextlib import nullcontext
+
         from app.agent.execution_budget import action_time_budget
         from app.core.config import get_settings
         timing = action_time_budget(get_settings().agent_section_revision_timeout_seconds) if invocation.action == 'rewrite_sections' else nullcontext()

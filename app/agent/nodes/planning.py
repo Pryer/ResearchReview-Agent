@@ -2,29 +2,16 @@
 
 from __future__ import annotations
 
-import json
-import math
 import re
 import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any
 
 from app.agent.decorators import node, optional, provides, requires
 from app.agent.nodes.base import (
-    _compact_debug_value,
-    _latest_step,
     _needs_current_time_tool,
-    _paper_debug_item,
-    _paper_identity_key,
-    _preview_text,
-    _select_branch_diverse_keywords,
-    _select_search_keywords,
-    _summarize_papers,
     append_step,
 )
-from app.core.config import get_settings
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState
@@ -62,7 +49,7 @@ def _synchronize_semantic_frame_time_window(
 @node(name="plan", category="planning", description="解析用户需求，生成检索计划")
 @requires("user_query")
 @provides(
-    "intent", "confidence", "topic", "canonical_topic", "keywords", 
+    "intent", "confidence", "topic", "canonical_topic", "keywords",
     "core_keywords", "expanded_keywords",
     "search_branches", "scope_search_queries", "required_concepts", "topic_anchors",
     "excluded_title_terms", "start_year", "end_year", "max_papers",
@@ -81,13 +68,13 @@ def plan_node(state: "ResearchAgentState", llm=None, current_year: int | None = 
     """解析用户需求，生成检索计划。"""
     t0 = time.time()
     try:
-        from app.agent.intent import recognize_intent
-        from app.agent.slot_extractor import extract_slots
         from app.agent.planner import (
-            build_screening_protocol, build_search_plan, has_english_search_keyword, search_name_source,
+            build_screening_protocol,
+            build_search_plan,
+            has_english_search_keyword,
+            search_name_source,
         )
         from app.agent.research_plan import build_research_request_plan
-        from app.agent.research_semantic_parser import parse_research_semantics
         from app.core.config import get_settings
         from app.tools.get_current_time import get_current_time
 
@@ -114,117 +101,12 @@ def plan_node(state: "ResearchAgentState", llm=None, current_year: int | None = 
             m = re.search(r"(?:19|20)\d{2}\s*(?:[-~—到至])\s*((?:19|20)\d{2})", user_query)
             current_year = int(m.group(1)) if m else 1900
 
-        # 多轮会话恢复时，user_query 可能是原请求附加的澄清答案或范围说明。
-        # 优先使用持久化的顶层任务意图，避免附加文本中偶然出现的词触发另一意图。
-        persisted_request = state.get("research_request") or {}
-        persisted_intent = persisted_request.get("task_type") or state.get("intent")
-        # 会话服务在澄清恢复路径显式写入 ``intent_context_role``。不要仅凭
-        # ``research_request`` 是否存在判断恢复：同一 session 开启新研究时
-        # 也会携带旧状态，此时必须重新识别顶层意图。
-        context_role = str(state.get("intent_context_role") or "").strip().lower()
-        if context_role not in {"request", "clarification_answer", "working_query"}:
-            history = state.get("conversation_history") or []
-            latest_user_type = next(
-                (
-                    str(item.get("type") or "").strip().lower()
-                    for item in reversed(history)
-                    if isinstance(item, dict) and str(item.get("role") or "").lower() == "user"
-                ),
-                "",
-            )
-            context_role = (
-                "working_query"
-                if latest_user_type == "clarification_answer"
-                else "request"
-            )
-        is_resumed_query = context_role in {"clarification_answer", "working_query"}
-        preflight = state.pop("preflight_intent_result", None)
-        reuse_preflight = bool(
-            context_role == "request"
-            and isinstance(preflight, dict)
-            and persisted_request.get("original_query") == user_query
-            and state.get("semantic_frame_source_query") == user_query
-            and state.get("research_semantic_frame")
+        intent_result, slots, semantic_frame, is_resumed_query = _resolve_planning_request(
+            state=state,
+            user_query=user_query,
+            llm=llm,
+            current_year=current_year,
         )
-        if reuse_preflight:
-            from app.schemas.agent_schema import IntentResult, SlotResult
-            from app.schemas.research_plan_schema import ResearchSemanticFrame
-
-            # WHY: 会话预检已用同一原文确认意图、槽位和语义；规划层只生成
-            # 检索策略。工作查询或澄清文本变化时不能复用旧语义。
-            intent_result = IntentResult.model_validate(preflight)
-            slots = SlotResult.model_validate(persisted_request)
-            semantic_frame = ResearchSemanticFrame.model_validate(
-                state["research_semantic_frame"]
-            )
-        else:
-            intent_result = recognize_intent(
-                user_query,
-                llm,
-                conversation_role=context_role,
-                previous_intent=persisted_intent if is_resumed_query else None,
-                original_query=persisted_request.get("original_query") if is_resumed_query else None,
-            )
-        state["intent"] = intent_result.intent
-        state["confidence"] = intent_result.confidence
-
-        # 槽位抽取
-        if not reuse_preflight:
-            slots = extract_slots(
-                user_query,
-                intent_result.intent,
-                llm=llm,
-                current_year=current_year,
-            )
-        # 澄清回答不能替换已确认的主题。范围缩小保存在 semantic_frame / selected_scope 中，
-        # 不用将内部工作查询的整段文字再次作为主题抽取。
-        persisted_topic = str(persisted_request.get("topic") or "").strip()
-        if is_resumed_query and persisted_topic:
-            slots = slots.model_copy(update={"topic": persisted_topic})
-
-        semantic_frame_data = state.get("research_semantic_frame")
-        if not reuse_preflight and semantic_frame_data:
-            from app.schemas.research_plan_schema import ResearchSemanticFrame
-
-            # 澄清问答发生在两次规划之间时，缓存的语义帧是在范围收窄前解析的：
-            # 其中 language_affinity 等判断看不到用户后来确认的研究范围。
-            # 工作查询一旦变化（通常是追加了澄清原文与范围确认），必须重解析。
-            frame_source = str(state.get("semantic_frame_source_query") or "")
-            if not frame_source or frame_source != str(user_query):
-                logger.info(
-                    "Semantic frame stale (working query changed after earlier "
-                    "parse); reparsing with clarified request"
-                )
-                semantic_frame = parse_research_semantics(
-                    user_query=user_query,
-                    topic=slots.topic or user_query,
-                    deliverables=slots.requested_sections,
-                    llm=llm,
-                )
-            else:
-                semantic_frame = ResearchSemanticFrame.model_validate(
-                    semantic_frame_data
-                )
-        elif not reuse_preflight:
-            semantic_frame = parse_research_semantics(
-                user_query=user_query,
-                topic=slots.topic or user_query,
-                deliverables=slots.requested_sections,
-                llm=llm,
-            )
-        if is_resumed_query and persisted_topic and semantic_frame.canonical_topic != persisted_topic:
-            semantic_frame = semantic_frame.model_copy(update={
-                "canonical_topic": persisted_topic,
-                "validation_warnings": list(dict.fromkeys([
-                    *semantic_frame.validation_warnings,
-                    "canonical_topic_preserved_from_original_request",
-                ])),
-            })
-        state["research_semantic_frame"] = semantic_frame.model_dump(mode="json")
-        state["semantic_frame_source_query"] = str(user_query)
-        state["canonical_topic"] = str(
-            semantic_frame.canonical_topic or slots.topic or user_query
-        ).strip()
 
         # 生成计划；语义分支优先于通用关键词，旧字段继续兼容下游节点。
         name_source = search_name_source(state, resumed=is_resumed_query)
@@ -232,103 +114,14 @@ def plan_node(state: "ResearchAgentState", llm=None, current_year: int | None = 
             user_query, intent_result.intent, slots, llm,
             semantic_frame=semantic_frame, name_source=name_source,
         )
-        state["workflow"] = plan["workflow"]
-        state["topic"] = plan["topic"]
-        state["keywords"] = plan["keywords"]
-        state["core_keywords"] = plan.get("core_keywords") or [state["topic"]]
-        state["expanded_keywords"] = plan.get("expanded_keywords") or []
-        state["keyword_batches"] = plan.get("keyword_batches") or []
-        state["search_branches"] = plan.get("search_branches") or []
-        selected_scope = state.get("selected_scope") or {}
-        scope_branches = selected_scope.get("branches") or []
-        scope_queries = [
-            str(query).strip()
-            for branch in scope_branches
-            for query in (branch.get("seed_queries") or [])[:1]
-            if str(query).strip()
-        ]
-        if not scope_queries:
-            scope_queries = [
-                str(query).strip()
-                for query in (selected_scope.get("seed_queries") or [])[:3]
-                if str(query).strip()
-            ]
-        state["scope_search_queries"] = list(dict.fromkeys(scope_queries))
-        state["scope_query_roles"] = {
-            query.casefold(): "scope_precision" for query in state["scope_search_queries"]
-        }
-        if state["scope_search_queries"]:
-            state["keywords"] = list(dict.fromkeys([
-                *state["scope_search_queries"],
-                *state["keywords"],
-            ]))
-        state["required_concepts"] = plan.get("topic_anchors") or plan.get("required_concepts") or []
-        state["topic_anchors"] = (
-            plan.get("semantic_topic_anchors")
-            or plan.get("topic_anchors")
-            or state.get("topic_anchors")
-            or []
+        original_request, semantic_frame = _apply_search_constraints(
+            state=state,
+            plan=plan,
+            slots=slots,
+            semantic_frame=semantic_frame,
+            settings=settings,
+            current_year=current_year,
         )
-        state["excluded_title_terms"] = []  # 不再自动生成排除词，避免误杀
-        state["start_year"] = plan.get("start_year") or current_year - settings.default_year_lookback + 1
-        state["end_year"] = plan.get("end_year") or current_year
-        state["max_papers"] = plan.get("max_papers") or settings.default_max_papers
-        state["required_reference_count"] = plan.get("required_reference_count") or state["max_papers"]
-        state["retrieval_target"] = plan.get("retrieval_target") or state["required_reference_count"]
-        state["generation_limit"] = plan.get("generation_limit") or state["required_reference_count"]
-        state["year_range_explicit"] = bool(plan.get("year_range_explicit"))
-        state["strict_year_range"] = bool(plan.get("strict_year_range"))
-        state["max_papers_explicit"] = bool(plan.get("max_papers_explicit"))
-        # 消歧续跑会给原请求附加英文种子检索式；输出约束必须以消歧前抽取的
-        # research_request 为准，不能被这些内部检索文本二次污染。
-        original_request = state.get("research_request") or {}
-        # 多轮质量决策可能修改年份、篇数和检索目标。恢复执行时，这些持久化
-        # 约束优先于重新解析原始自然语言得到的旧值。
-        for key in (
-            "start_year",
-            "end_year",
-            "max_papers",
-            "required_reference_count",
-            "retrieval_target",
-            "generation_limit",
-        ):
-            if original_request.get(key) is not None:
-                state[key] = int(original_request[key])
-        for key in ("year_range_explicit", "strict_year_range", "max_papers_explicit"):
-            if original_request.get(key) is not None:
-                state[key] = bool(original_request[key])
-        # WHY: semantic parser 可能把“近三年”解释成旧的绝对年份文本；真正的
-        # 权威窗口要等槽位解析和多轮约束覆盖后才确定。此处统一刷新，避免后续
-        # route/writer 同时看到 2022-2024 与 2024-2026 两套口径。
-        semantic_frame = _synchronize_semantic_frame_time_window(
-            semantic_frame,
-            int(state["start_year"]),
-            int(state["end_year"]),
-        )
-        state["research_semantic_frame"] = semantic_frame.model_dump(mode="json")
-        state["requested_sections"] = (
-            original_request.get("requested_sections")
-            or plan.get("requested_sections")
-            or ["related_work"]
-        )
-        if slots.target_length:
-            state['target_length'] = slots.target_length
-        elif 'target_length' in original_request:
-            # WHY: 新研究显式缺省字数时清除上次任务遗留；直接API目标仍由未携带该键的路径兼容。
-            if original_request['target_length']:
-                state['target_length'] = int(original_request['target_length'])
-            else:
-                state.pop('target_length', None)
-        state["language"] = original_request.get("language") or plan["language"]
-        state["citation_style"] = (
-            original_request.get("citation_style") or plan["citation_style"]
-        )
-        # 主题语言倾向决定的中文分支配额；缺省时 rank 节点回落到全局配置。
-        if plan.get("language_branch_zh_ratio") is not None:
-            state["language_branch_zh_ratio"] = float(plan["language_branch_zh_ratio"])
-            state["language_branch_zh_ratio_reason"] = str(
-                plan.get("language_branch_zh_ratio_reason") or ""
-            )
 
         # 兼容迁移：旧字段继续供现有节点使用，同时生成新的统一研究计划。
         # 消歧恢复时以持久化的原始约束覆盖附加检索词后可能被污染的槽位。
@@ -620,7 +413,7 @@ def diagnose_evidence_gaps_node(
             raise
         logger.warning("diagnose_evidence_gaps_node failed: %s", exc)
         state["evidence_gap_report"] = {
-            "needs_recovery": False,
+            "needs_recovery": True,
             "gaps": [],
             "affected_route_ids": [],
             "coverage_score": 0.0,
@@ -647,7 +440,7 @@ def recovery_controller_node(state: "ResearchAgentState") -> "ResearchAgentState
 
         settings = get_settings()
         report = EvidenceGapReport.model_validate(state.get("evidence_gap_report") or {})
-        if not settings.enable_evidence_recovery:
+        if not settings.enable_evidence_recovery and report.diagnosis_source != "failed":
             from app.schemas.recovery_schema import (
                 RecoveryAction,
                 RecoveryDecision,
@@ -744,3 +537,226 @@ def scope_revision_node(state: "ResearchAgentState", llm=None) -> "ResearchAgent
         append_step(state, "scope_revision", "failed", error=str(exc))
     return state
 
+
+def _resolve_planning_request(
+    *, state, user_query, llm, current_year
+):
+    from app.agent.intent import recognize_intent
+    from app.agent.research_semantic_parser import parse_research_semantics
+    from app.agent.slot_extractor import extract_slots
+
+    # 多轮会话恢复时，user_query 可能是原请求附加的澄清答案或范围说明。
+    # 优先使用持久化的顶层任务意图，避免附加文本中偶然出现的词触发另一意图。
+    persisted_request = state.get("research_request") or {}
+    persisted_intent = persisted_request.get("task_type") or state.get("intent")
+    # 会话服务在澄清恢复路径显式写入 ``intent_context_role``。不要仅凭
+    # ``research_request`` 是否存在判断恢复：同一 session 开启新研究时
+    # 也会携带旧状态，此时必须重新识别顶层意图。
+    context_role = str(state.get("intent_context_role") or "").strip().lower()
+    if context_role not in {"request", "clarification_answer", "working_query"}:
+        history = state.get("conversation_history") or []
+        latest_user_type = next(
+            (
+                str(item.get("type") or "").strip().lower()
+                for item in reversed(history)
+                if isinstance(item, dict) and str(item.get("role") or "").lower() == "user"
+            ),
+            "",
+        )
+        context_role = (
+            "working_query"
+            if latest_user_type == "clarification_answer"
+            else "request"
+        )
+    is_resumed_query = context_role in {"clarification_answer", "working_query"}
+    preflight = state.pop("preflight_intent_result", None)
+    reuse_preflight = bool(
+        context_role == "request"
+        and isinstance(preflight, dict)
+        and persisted_request.get("original_query") == user_query
+        and state.get("semantic_frame_source_query") == user_query
+        and state.get("research_semantic_frame")
+    )
+    if reuse_preflight:
+        from app.schemas.agent_schema import IntentResult, SlotResult
+        from app.schemas.research_plan_schema import ResearchSemanticFrame
+
+        # WHY: 会话预检已用同一原文确认意图、槽位和语义；规划层只生成
+        # 检索策略。工作查询或澄清文本变化时不能复用旧语义。
+        intent_result = IntentResult.model_validate(preflight)
+        slots = SlotResult.model_validate(persisted_request)
+        semantic_frame = ResearchSemanticFrame.model_validate(
+            state["research_semantic_frame"]
+        )
+    else:
+        intent_result = recognize_intent(
+            user_query,
+            llm,
+            conversation_role=context_role,
+            previous_intent=persisted_intent if is_resumed_query else None,
+            original_query=persisted_request.get("original_query") if is_resumed_query else None,
+        )
+    state["intent"] = intent_result.intent
+    state["confidence"] = intent_result.confidence
+
+    # 槽位抽取
+    if not reuse_preflight:
+        slots = extract_slots(
+            user_query,
+            intent_result.intent,
+            llm=llm,
+            current_year=current_year,
+        )
+    # 澄清回答不能替换已确认的主题。范围缩小保存在 semantic_frame / selected_scope 中，
+    # 不用将内部工作查询的整段文字再次作为主题抽取。
+    persisted_topic = str(persisted_request.get("topic") or "").strip()
+    if is_resumed_query and persisted_topic:
+        slots = slots.model_copy(update={"topic": persisted_topic})
+
+    semantic_frame_data = state.get("research_semantic_frame")
+    if not reuse_preflight and semantic_frame_data:
+        from app.schemas.research_plan_schema import ResearchSemanticFrame
+
+        # 澄清问答发生在两次规划之间时，缓存的语义帧是在范围收窄前解析的：
+        # 其中 language_affinity 等判断看不到用户后来确认的研究范围。
+        # 工作查询一旦变化（通常是追加了澄清原文与范围确认），必须重解析。
+        frame_source = str(state.get("semantic_frame_source_query") or "")
+        if not frame_source or frame_source != str(user_query):
+            logger.info(
+                "Semantic frame stale (working query changed after earlier "
+                "parse); reparsing with clarified request"
+            )
+            semantic_frame = parse_research_semantics(
+                user_query=user_query,
+                topic=slots.topic or user_query,
+                deliverables=slots.requested_sections,
+                llm=llm,
+            )
+        else:
+            semantic_frame = ResearchSemanticFrame.model_validate(
+                semantic_frame_data
+            )
+    elif not reuse_preflight:
+        semantic_frame = parse_research_semantics(
+            user_query=user_query,
+            topic=slots.topic or user_query,
+            deliverables=slots.requested_sections,
+            llm=llm,
+        )
+    if is_resumed_query and persisted_topic and semantic_frame.canonical_topic != persisted_topic:
+        semantic_frame = semantic_frame.model_copy(update={
+            "canonical_topic": persisted_topic,
+            "validation_warnings": list(dict.fromkeys([
+                *semantic_frame.validation_warnings,
+                "canonical_topic_preserved_from_original_request",
+            ])),
+        })
+    state["research_semantic_frame"] = semantic_frame.model_dump(mode="json")
+    state["semantic_frame_source_query"] = str(user_query)
+    state["canonical_topic"] = str(
+        semantic_frame.canonical_topic or slots.topic or user_query
+    ).strip()
+    return intent_result, slots, semantic_frame, is_resumed_query
+
+
+def _apply_search_constraints(
+    *, state, plan, slots, semantic_frame, settings, current_year
+):
+    state["workflow"] = plan["workflow"]
+    state["topic"] = plan["topic"]
+    state["keywords"] = plan["keywords"]
+    state["core_keywords"] = plan.get("core_keywords") or [state["topic"]]
+    state["expanded_keywords"] = plan.get("expanded_keywords") or []
+    state["keyword_batches"] = plan.get("keyword_batches") or []
+    state["search_branches"] = plan.get("search_branches") or []
+    selected_scope = state.get("selected_scope") or {}
+    scope_branches = selected_scope.get("branches") or []
+    scope_queries = [
+        str(query).strip()
+        for branch in scope_branches
+        for query in (branch.get("seed_queries") or [])[:1]
+        if str(query).strip()
+    ]
+    if not scope_queries:
+        scope_queries = [
+            str(query).strip()
+            for query in (selected_scope.get("seed_queries") or [])[:3]
+            if str(query).strip()
+        ]
+    state["scope_search_queries"] = list(dict.fromkeys(scope_queries))
+    state["scope_query_roles"] = {
+        query.casefold(): "scope_precision" for query in state["scope_search_queries"]
+    }
+    if state["scope_search_queries"]:
+        state["keywords"] = list(dict.fromkeys([
+            *state["scope_search_queries"],
+            *state["keywords"],
+        ]))
+    state["required_concepts"] = plan.get("topic_anchors") or plan.get("required_concepts") or []
+    state["topic_anchors"] = (
+        plan.get("semantic_topic_anchors")
+        or plan.get("topic_anchors")
+        or state.get("topic_anchors")
+        or []
+    )
+    state["excluded_title_terms"] = []  # 不再自动生成排除词，避免误杀
+    state["start_year"] = plan.get("start_year") or current_year - settings.default_year_lookback + 1
+    state["end_year"] = plan.get("end_year") or current_year
+    state["max_papers"] = plan.get("max_papers") or settings.default_max_papers
+    state["required_reference_count"] = plan.get("required_reference_count") or state["max_papers"]
+    state["retrieval_target"] = plan.get("retrieval_target") or state["required_reference_count"]
+    state["generation_limit"] = plan.get("generation_limit") or state["required_reference_count"]
+    state["year_range_explicit"] = bool(plan.get("year_range_explicit"))
+    state["strict_year_range"] = bool(plan.get("strict_year_range"))
+    state["max_papers_explicit"] = bool(plan.get("max_papers_explicit"))
+    # 消歧续跑会给原请求附加英文种子检索式；输出约束必须以消歧前抽取的
+    # research_request 为准，不能被这些内部检索文本二次污染。
+    original_request = state.get("research_request") or {}
+    # 多轮质量决策可能修改年份、篇数和检索目标。恢复执行时，这些持久化
+    # 约束优先于重新解析原始自然语言得到的旧值。
+    for key in (
+        "start_year",
+        "end_year",
+        "max_papers",
+        "required_reference_count",
+        "retrieval_target",
+        "generation_limit",
+    ):
+        if original_request.get(key) is not None:
+            state[key] = int(original_request[key])
+    for key in ("year_range_explicit", "strict_year_range", "max_papers_explicit"):
+        if original_request.get(key) is not None:
+            state[key] = bool(original_request[key])
+    # WHY: semantic parser 可能把“近三年”解释成旧的绝对年份文本；真正的
+    # 权威窗口要等槽位解析和多轮约束覆盖后才确定。此处统一刷新，避免后续
+    # route/writer 同时看到 2022-2024 与 2024-2026 两套口径。
+    semantic_frame = _synchronize_semantic_frame_time_window(
+        semantic_frame,
+        int(state["start_year"]),
+        int(state["end_year"]),
+    )
+    state["research_semantic_frame"] = semantic_frame.model_dump(mode="json")
+    state["requested_sections"] = (
+        original_request.get("requested_sections")
+        or plan.get("requested_sections")
+        or ["related_work"]
+    )
+    if slots.target_length:
+        state['target_length'] = slots.target_length
+    elif 'target_length' in original_request:
+        # WHY: 新研究显式缺省字数时清除上次任务遗留；直接API目标仍由未携带该键的路径兼容。
+        if original_request['target_length']:
+            state['target_length'] = int(original_request['target_length'])
+        else:
+            state.pop('target_length', None)
+    state["language"] = original_request.get("language") or plan["language"]
+    state["citation_style"] = (
+        original_request.get("citation_style") or plan["citation_style"]
+    )
+    # 主题语言倾向决定的中文分支配额；缺省时 rank 节点回落到全局配置。
+    if plan.get("language_branch_zh_ratio") is not None:
+        state["language_branch_zh_ratio"] = float(plan["language_branch_zh_ratio"])
+        state["language_branch_zh_ratio_reason"] = str(
+            plan.get("language_branch_zh_ratio_reason") or ""
+        )
+    return original_request, semantic_frame

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Mapping
 
 
-def forbidden_quality_actions(state: dict[str, Any], original_query: str = "") -> dict[str, str]:
+def forbidden_quality_actions(state: Mapping[str, Any], original_query: str = "") -> dict[str, str]:
     request = state.get("research_request") or {}
     query = original_query or str(state.get("quality_original_query") or request.get("original_query") or state.get("user_query") or "")
     denied: dict[str, str] = {}

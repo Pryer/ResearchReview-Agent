@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlparse
 
 import requests
+
 from app.runtime_kernel import (
     active_budget,
     check_execution,

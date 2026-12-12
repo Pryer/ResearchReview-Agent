@@ -254,21 +254,27 @@ def record_failure(state, trajectory, feedback):
     service = memory_service(state)
     if service is None:
         return
-    try:
-        # WHY: 停止后的辅助记忆不能再次写库或覆盖原取消/预算异常；研究提交边界仍会传播停止信号。
-        check_execution()
-        service.memory.append_event(session_id=str(state["session_id"]), event_type="agent_failure",
-            payload={"operation": feedback["action"],
-                     "event_category": "execution_failed" if feedback.get("error") or feedback.get("status") == "failed"
-                         else "quality_rejected" if feedback.get("outcome") in {"blocked", "degraded"}
-                         else "no_progress" if feedback.get("status") == "no_progress" else "action_rejected",
-                     "error": feedback.get("error") or
-                         "; ".join(feedback.get("findings") or []) or str(feedback.get("outcome") or feedback.get("status")),
-                     "status": feedback.get("status"), "outcome": feedback.get("outcome"),
-                     "task": str(state.get("canonical_topic") or state.get("topic") or state.get("user_query") or "")[:240],
-                     "source_refs": feedback.get("artifact_refs") or []},
-            event_key=f"agent-failure:{trajectory.data['scope_id']}:{feedback['sequence']}")
-    except Exception as exc:
-        from app.agent.execution_budget import is_control_exception
-        if not is_control_exception(exc):
-            state.setdefault("errors", []).append({"code": "research_memory_write_failed", "message": type(exc).__name__})
+    if feedback.get("error") or feedback.get("status") == "failed":
+        category = "execution_failed"
+    elif feedback.get("outcome") in {"blocked", "degraded"}:
+        category = "quality_rejected"
+    elif feedback.get("status") == "no_progress":
+        category = "no_progress"
+    else:
+        category = "action_rejected"
+    _append_audit(
+        state,
+        service,
+        event_type="agent_failure",
+        event_key=f"agent-failure:{trajectory.data['scope_id']}:{feedback['sequence']}",
+        payload={
+            "operation": feedback["action"],
+            "event_category": category,
+            "error": feedback.get("error") or "; ".join(feedback.get("findings") or [])
+            or str(feedback.get("outcome") or feedback.get("status")),
+            "status": feedback.get("status"),
+            "outcome": feedback.get("outcome"),
+            "task": str(state.get("canonical_topic") or state.get("topic") or state.get("user_query") or "")[:240],
+            "source_refs": feedback.get("artifact_refs") or [],
+        },
+    )

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import copy
-from contextlib import nullcontext
+import hashlib
 import json
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import Any
 
 from app.agent.context_builder import (
@@ -19,16 +19,15 @@ from app.agent.execution_budget import (
     AgentBudgetExceeded,
     AgentExecutionCancelled,
     AgentExecutionStale,
+    check_execution,
     commit_action,
     reserve_action,
-    check_execution,
     single_action_charge,
 )
 from app.agent.result_merger import StaleAgentResult, merge_task_result
-from app.agent.subagents import AnalysisAgent, SearchAgent, WritingAgent, CheckAgent
-from app.schemas.agent_task_schema import AgentRole, AgentTask, AgentTaskResult
+from app.agent.subagents import AnalysisAgent, CheckAgent, SearchAgent, WritingAgent
 from app.core.config import get_settings
-
+from app.schemas.agent_task_schema import AgentRole, AgentTask, AgentTaskResult
 
 _AGENTS = {
     AgentRole.SEARCH: SearchAgent,
@@ -132,7 +131,11 @@ class AgentController:
         idempotency_key = self._compute_idempotency_key(
             state, role, operation, objective, constraints, source_fingerprint, invocation
         )
-        from app.services.durable_execution_service import active_runtime, active_task_id, task_scope
+        from app.services.durable_execution_service import (
+            active_runtime,
+            active_task_id,
+            task_scope,
+        )
         # WHY: 有界复合动作的内层 Controller 不另起数据库提交；由外层一次提交。
         runtime = active_runtime() if not active_task_id() else None
         cached = self._check_cached_result(
@@ -286,8 +289,8 @@ class AgentController:
     ) -> list[str] | None:
         from app.services.research_execution_service import artifact_store
         store = artifact_store()
-        from app.schemas.artifact_schema import ARTIFACT_TYPES, STATE_ARTIFACT_FIELDS
         from app.agent.action_contracts import CONTRACTS
+        from app.schemas.artifact_schema import ARTIFACT_TYPES, STATE_ARTIFACT_FIELDS
         allowed_fields = CONTRACTS[operation].inputs
         allowed_types = {kind for field, kind in STATE_ARTIFACT_FIELDS.items() if field in allowed_fields}
         if "parsed_papers" in allowed_fields:

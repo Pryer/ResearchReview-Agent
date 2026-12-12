@@ -2,14 +2,14 @@
 
 使用方式：
     from app.agent.decorators import node, requires, provides
-    
+
     @node(name="plan")
     @requires("user_query")
     @provides("intent", "topic", "keywords", "start_year", "end_year")
     def plan_node(state):
         # 节点逻辑
         pass
-    
+
     @node(name="search")
     @requires("topic", "keywords", "start_year", "end_year")
     @provides("candidate_papers")
@@ -41,7 +41,7 @@ logger = get_logger(__name__)
 
 class NodeMetadata:
     """节点元数据"""
-    
+
     def __init__(self, name: str):
         self.name = name
         self.required_fields: Set[str] = set()
@@ -49,7 +49,7 @@ class NodeMetadata:
         self.optional_fields: Set[str] = set()
         self.description: str = ""
         self.category: str = "general"
-    
+
     def __repr__(self) -> str:
         return (
             f"NodeMetadata(name={self.name}, "
@@ -82,7 +82,7 @@ def node(
     category: str = "general",
 ):
     """节点装饰器
-    
+
     Args:
         name: 节点名称
         description: 节点描述
@@ -102,11 +102,11 @@ def node(
         metadata.description = description or func.__doc__ or ""
         metadata.category = category
         register_node(metadata)
-        
+
         @functools.wraps(func)
         def wrapper(state, *args, **kwargs):
             metadata = func._node_metadata
-            
+
             # 执行前验证
             missing = validate_requirements(state, metadata)
             if missing:
@@ -129,13 +129,13 @@ def node(
                     metadata.name,
                     missing,
                 )
-            
+
             # 执行节点
             t0 = time.time()
             try:
                 result = func(state, *args, **kwargs)
                 duration_ms = int((time.time() - t0) * 1000)
-                
+
                 # 验证输出
                 provided = verify_provides(state, metadata)
                 if provided < len(metadata.provided_fields):
@@ -145,13 +145,13 @@ def node(
                         provided,
                         len(metadata.provided_fields)
                     )
-                
+
                 logger.debug(
                     "Node %s completed in %dms",
                     metadata.name,
                     duration_ms
                 )
-                
+
                 return result
             except Exception as e:
                 logger.error(
@@ -160,14 +160,14 @@ def node(
                     str(e)
                 )
                 raise
-        
+
         return wrapper
     return decorator
 
 
 def requires(*fields: str):
     """声明节点需要的字段
-    
+
     Args:
         *fields: 必需的状态字段名
     """
@@ -181,7 +181,7 @@ def requires(*fields: str):
 
 def provides(*fields: str):
     """声明节点产生的字段
-    
+
     Args:
         *fields: 节点会设置的状态字段名
     """
@@ -195,7 +195,7 @@ def provides(*fields: str):
 
 def optional(*fields: str):
     """声明节点可选的字段
-    
+
     Args:
         *fields: 可选的状态字段名（有更好，没有也行）
     """
@@ -216,7 +216,7 @@ def validate_requirements(
     metadata: NodeMetadata
 ) -> List[str]:
     """验证节点依赖是否满足
-    
+
     Returns:
         缺失的字段列表
     """
@@ -235,7 +235,7 @@ def validate_requirements(
         else:
             if field not in state or state.get(field) is None:
                 missing.append(field)
-    
+
     return missing
 
 
@@ -244,7 +244,7 @@ def verify_provides(
     metadata: NodeMetadata
 ) -> int:
     """验证节点是否产生了声明的输出
-    
+
     Returns:
         实际产生的字段数量
     """
@@ -263,5 +263,5 @@ def verify_provides(
         else:
             if field in state and state.get(field) is not None:
                 count += 1
-    
+
     return count

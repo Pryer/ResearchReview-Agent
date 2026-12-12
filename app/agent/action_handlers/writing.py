@@ -11,7 +11,6 @@ from app.agent.state import ResearchAgentState
 
 def handle_generate_deliverables(ctx: ActionHandlerContext, current: ResearchAgentState, arguments: dict[str, Any]) -> None:
     from app.agent import graph
-
     from app.agent.recovery.generation_recovery import input_fingerprint
     if arguments.get("section_ids"):
         from app.agent.recovery.generation_recovery import resolve_rewrite_sections

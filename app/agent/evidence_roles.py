@@ -11,7 +11,6 @@ from typing import Any, Iterable
 
 from app.utils.date_utils import current_year as get_current_year
 
-
 # 时间限定词（近N年 / 近年来 / recent N years）只描述检索窗口，不是
 # 研究对象或研究重点；把它们当实体会让覆盖检查去论文正文里词面匹配
 # “近五年”，必然误报直接证据缺失（2026-08 少样本动作识别案例）。
@@ -455,9 +454,6 @@ def citation_eligible_paper_ids(
         text = paper_text(paper)
         token_overlap = len(topic_tokens & _tokens(text))
         object_hit = any(_contains_concept(text, alias) for alias in object_aliases)
-        method_or_target_hit = any(
-            _contains_concept(text, alias) for alias in [*method_aliases, *target_aliases]
-        )
         # 用户明确研究对象本身就是直接主题锚点；并非每篇背景或教育分析
         # 论文都必须再次出现技术方法名。方法阶段是否充足由独立覆盖门禁负责。
         if object_hit:

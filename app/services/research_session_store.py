@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+
 from sqlalchemy.orm import Session
 
 from app.database.models import ResearchSessionModel

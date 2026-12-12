@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.deliverables.renderers.background_renderer import BackgroundRenderer
 from app.deliverables.renderers.base_renderer import (
     BaseRenderer,
     _allocated_paper_ids,
@@ -31,9 +32,7 @@ from app.deliverables.renderers.base_renderer import (
     _style_guidance,
     _survey_papers,
     _validate_rewritten_section,
-    _write_sections_in_chinese,
 )
-from app.deliverables.renderers.background_renderer import BackgroundRenderer
 from app.deliverables.renderers.narrative_review_renderer import NarrativeReviewRenderer
 from app.deliverables.renderers.related_work_renderer import RelatedWorkRenderer
 from app.deliverables.renderers.status_renderer import StatusRenderer
@@ -87,5 +86,4 @@ __all__ = [
     "_style_guidance",
     "_survey_papers",
     "_validate_rewritten_section",
-    "_write_sections_in_chinese",
 ]

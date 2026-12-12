@@ -179,9 +179,9 @@ def check_quality_recovery_budget_exhausted(ctx: "QualityDecisionContext") -> di
 
     必须在 ``ctx.editable`` 赋值之后、``check_quality_action_denied`` 之前调用。
     """
+    from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
     from app.agent.recovery.generation_recovery import recovery_action_count
     from app.core.config import get_settings
-    from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
 
     stop_reason = (
         "任务级恢复预算已耗尽"

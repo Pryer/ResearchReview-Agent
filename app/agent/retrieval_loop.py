@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Optional
+from typing import Any, Callable
 
 from app.agent.execution import AgentCancelledError
 from app.agent.execution import checkpoint as _checkpoint
@@ -423,12 +423,11 @@ def search_rank_with_refinement(
 
     # 精化轮只估计候选覆盖；正式返回前统一做专用精排和 LLM 逐篇准入。
     if state.get("ranked_papers"):
-        from app.services.retrieval_ranking_service import rank_candidates, screen_candidates
-
         # WHY: 提前跳出精化循环后，统一精排仍要对融合窗口（事故中上千篇）
         # 批量请求 embedding/rerank。失权执行必须在这里被终止，不能在远程
         # 批次里逐批报错再降级，继续烧掉数分钟模型预算。
         from app.agent.execution_budget import check_execution
+        from app.services.retrieval_ranking_service import rank_candidates, screen_candidates
 
         check_execution()
         candidates, hybrid_report = rank_candidates(

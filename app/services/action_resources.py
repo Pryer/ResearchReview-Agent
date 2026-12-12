@@ -3,6 +3,7 @@ import hashlib
 import json
 
 from sqlalchemy import select
+
 from app.agent.action_contracts import CONTRACTS
 from app.database.models import ResearchEventModel as Event
 from app.database.runtime_repository import RuntimeConflict

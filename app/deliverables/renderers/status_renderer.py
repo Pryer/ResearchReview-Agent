@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
-from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
+
 from app.deliverables.renderers.base_renderer import (
     BaseRenderer,
     _allocated_paper_ids_for_section,
@@ -15,6 +15,8 @@ from app.deliverables.renderers.base_renderer import (
     _section_heading,
     _status_overview_lead,
 )
+from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
+
 
 class StatusRenderer(BaseRenderer):
     def __init__(self):

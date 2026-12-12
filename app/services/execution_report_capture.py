@@ -1,11 +1,11 @@
 """执行局部的可观察上下文；不进入模型状态，不增加模型调用。"""
-from contextvars import ContextVar
-from contextlib import contextmanager
-from functools import wraps
 import copy
 import hashlib
 import json
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
 from uuid import uuid4
 
 _CAPTURE=ContextVar('execution_report_capture',default=None)
@@ -15,14 +15,16 @@ def preview(value,limit=3000):
     from app.services.execution_report_collector import safe
     value=safe(value)
     text=json.dumps(value,ensure_ascii=False,default=str)
-    if len(text)<=limit:return copy.deepcopy(value)
+    if len(text)<=limit:
+        return copy.deepcopy(value)
     return {'preview_only':True,'json_characters':len(text),
         'sha256':hashlib.sha256(text.encode('utf-8')).hexdigest(),'preview':text[:limit],
         'full_value':'大字段原值由源检查点和持久化资料引用定位'}
 
 
 def state_stats(state):
-    b=state.get('agent_execution_budget') or {};check=state.get('check_report') or {}
+    b=state.get('agent_execution_budget') or {}
+    check=state.get('check_report') or {}
     return {'候选论文':len(state.get('candidate_papers') or []),'排序保留':len(state.get('ranked_papers') or []),
         '详情论文':len(state.get('paper_details') or []),'PaperCard':len(state.get('paper_cards') or []),
         '候选稿字符':len(state.get('review') or ''),'发布版本':state.get('published_draft_version') or 0,
@@ -33,29 +35,42 @@ def state_stats(state):
 
 class Capture:
     def __init__(self,session_id,request,report_id=None):
-        self.session_id=session_id;self.request=request;self.report_id=report_id or uuid4().hex
-        self.started=time.monotonic();self.rounds=[];self.calls=[];self.latest_state={}
-        self.source=None;self.error_type=None;self.start_version=None;self.end_version=None
+        self.session_id=session_id
+        self.request=request
+        self.report_id=report_id or uuid4().hex
+        self.started=time.monotonic()
+        self.rounds=[]
+        self.calls=[]
+        self.latest_state={}
+        self.source=None
+        self.error_type=None
+        self.start_version=None
+        self.end_version=None
 
     def data(self):
-        if self.rounds:self.rounds[-1]['after']=state_stats(self.latest_state)
+        if self.rounds:
+            self.rounds[-1]['after']=state_stats(self.latest_state)
         return {'rounds':self.rounds,'calls':self.calls,'decisions':[x['decision'] for x in self.rounds]}
 
 
 @contextmanager
 def capture_scope(capture):
     token=_CAPTURE.set(capture)
-    try:yield capture
-    finally:_CAPTURE.reset(token)
+    try:
+        yield capture
+    finally:
+        _CAPTURE.reset(token)
 
 
 def _observer(fn):
     @wraps(fn)
     def wrapped(*args,**kwargs):
-        try:return fn(*args,**kwargs)
+        try:
+            return fn(*args,**kwargs)
         except Exception as exc:
             cap=_CAPTURE.get()
-            if cap is not None:cap.capture_error_type=type(exc).__name__
+            if cap is not None:
+                cap.capture_error_type=type(exc).__name__
             import logging
             logging.getLogger(__name__).warning('Report observation failed (%s)',type(exc).__name__)
     return wrapped
@@ -64,8 +79,10 @@ def _observer(fn):
 @_observer
 def record_main_context(state,context,decision,*,model_input):
     cap=_CAPTURE.get()
-    if cap is None:return
-    if cap.rounds:cap.rounds[-1]['after']=state_stats(state)
+    if cap is None:
+        return
+    if cap.rounds:
+        cap.rounds[-1]['after']=state_stats(state)
     cap.latest_state=state
     cap.rounds.append({'decision':decision.model_dump(mode='json'),'context':context.model_dump(mode='json'),
         'model_input':model_input,'origin':'模型决策' if model_input else '策略交接（无新模型请求）',
@@ -75,11 +92,13 @@ def record_main_context(state,context,decision,*,model_input):
 @_observer
 def record_delegation(state,role,active):
     cap=_CAPTURE.get()
-    if cap is None or any(x['delegation_id']==active['id'] for x in cap.calls):return
+    if cap is None or any(x['delegation_id']==active['id'] for x in cap.calls):
+        return
     from app.agent.action_contracts import CONTRACTS
     from app.services.durable_execution_service import active_runtime
     from app.services.execution_report_collector import changes
-    runtime=active_runtime();fields=CONTRACTS[active['operation']].inputs
+    runtime=active_runtime()
+    fields=CONTRACTS[active['operation']].inputs
     inputs={k:preview(state[k]) for k in sorted(fields) if k in state}
     prior=next((x for x in reversed(cap.calls) if x['role']==role),None)
     cap.latest_state=state
@@ -98,11 +117,14 @@ def record_delegation(state,role,active):
 @_observer
 def record_delegation_result(state,role,active,result):
     cap=_CAPTURE.get()
-    if cap is None:return
+    if cap is None:
+        return
     call=next((x for x in cap.calls if x['delegation_id']==active['id']),None)
-    if call is None:return
+    if call is None:
+        return
     from app.services.durable_execution_service import active_runtime
-    runtime=active_runtime();session=state['subagent_sessions'][role]
+    runtime=active_runtime()
+    session=state['subagent_sessions'][role]
     call.update(after=state_stats(state),result=copy.deepcopy(active.get('last_result') or {}),
         returned_to_main=result.model_dump(mode='json'),work_summary_after=copy.deepcopy(session.get('work_summary')),
         task_id=(active.get('last_result') or {}).get('task_id'),
@@ -117,19 +139,23 @@ def with_execution_report(fn):
     @wraps(fn)
     def wrapped(*args,**kwargs):
         from app.core.config import get_settings
-        if _CAPTURE.get() is not None or not get_settings().execution_report_enabled:return fn(*args,**kwargs)
+        if _CAPTURE.get() is not None or not get_settings().execution_report_enabled:
+            return fn(*args,**kwargs)
         state=kwargs.get('initial_state') or kwargs.get('state') or (args[0] if args and isinstance(args[0],dict) else {})
         query=kwargs.get('user_query') or (args[0] if args and isinstance(args[0],str) else state.get('user_query',''))
-        cap=Capture(str(state.get('session_id') or 'standalone'),str(query));result=None
+        cap=Capture(str(state.get('session_id') or 'standalone'),str(query))
+        result=None
         try:
             with capture_scope(cap):
                 result=fn(*args,**kwargs)
                 cap.latest_state=result.get('research_state') or cap.latest_state
                 return result
         except BaseException as exc:
-            cap.error_type=type(exc).__name__;raise
+            cap.error_type=type(exc).__name__
+            raise
         finally:
             from app.services.execution_report_service import finalize_capture
             descriptor=finalize_capture(None,cap,result)
-            if isinstance(result,dict):result['execution_report']=descriptor
+            if isinstance(result,dict):
+                result['execution_report']=descriptor
     return wrapped

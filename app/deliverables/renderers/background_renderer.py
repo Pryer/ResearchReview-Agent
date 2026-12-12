@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
+
 from app.deliverables.renderers.base_renderer import (
     BaseRenderer,
     _allocated_paper_ids_for_section,
@@ -14,6 +14,7 @@ from app.deliverables.renderers.base_renderer import (
     _safe_title_for_body,
     _section_heading,
 )
+from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
 
 # 单处引用点最多携带的文献数；兜底文本同样遵守引用密度约束，
 # 不允许把整组论文成排钉在通用句上（那只是把数量要求伪装成证据覆盖）。

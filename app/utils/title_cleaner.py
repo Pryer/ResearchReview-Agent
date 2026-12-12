@@ -12,7 +12,6 @@ import html
 import re
 from typing import Optional
 
-
 # LaTeX 字体/样式命令名：命令本身不携带信息，只包裹内容。此处必须用一条通配
 # 规则而不是逐条列举——真实抓取样本 "…(CLIP-CP$\mathbf{M^2C}$)" 就因为词表里
 # 只有 \text / \textbf / \textit / \mathrm，\mathbf 整条漏过，反斜杠命令直接

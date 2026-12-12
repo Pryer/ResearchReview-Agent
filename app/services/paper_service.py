@@ -18,7 +18,7 @@ from app.tools.fetch_metadata import fetch_batch_details
 from app.tools.parse_pdf import batch_parse_pdfs
 from app.tools.rank_papers import deduplicate_and_rank
 from app.tools.search_papers import search_papers
-from app.utils.date_utils import default_year_range, current_year
+from app.utils.date_utils import current_year, default_year_range
 
 logger = get_logger(__name__)
 

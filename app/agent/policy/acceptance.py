@@ -1,5 +1,6 @@
 """阶段验收读取当前产物；工具成功不能代替业务满足。"""
 from dataclasses import dataclass
+
 from app.agent.action_registry import admitted_ranked_papers
 from app.agent.recovery.metadata_recovery import metadata_is_verified
 
@@ -38,7 +39,10 @@ def accept_delegation(grant, state, results):
     if grant.profile == 'evidence_build':
         if grant.scope.get('paper_ids'):
             return Acceptance(False, ('global_claim_planning_required_after_scoped_extraction',))
-        from app.agent.claim_plan import claim_has_authorized_support, claim_source_strength_violations
+        from app.agent.claim_plan import (
+            claim_has_authorized_support,
+            claim_source_strength_violations,
+        )
         cards = {str(card.get('paper_id')): card for card in state.get('paper_cards') or []}
         claims = [claim for plan in state.get('claim_plans') or [] for claim in plan.get('claims') or []]
         if 'plan_claims' not in completed or not claims:

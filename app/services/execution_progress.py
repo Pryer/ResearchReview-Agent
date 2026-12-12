@@ -1,7 +1,11 @@
 """按实际execution owner读取进度，避免同会话后续任务串入旧Job/报告。"""
 import json
+
 from sqlalchemy import select
-from app.database.models import ResearchEventModel as Event, ResearchJobModel as Job, ResearchTaskModel as Task
+
+from app.database.models import ResearchEventModel as Event
+from app.database.models import ResearchJobModel as Job
+from app.database.models import ResearchTaskModel as Task
 from app.database.runtime_repository import RuntimeConflict
 
 

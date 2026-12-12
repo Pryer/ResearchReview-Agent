@@ -11,7 +11,6 @@ from app.agent.slot_extractor import extract_requested_sections
 from app.schemas.agent_schema import IntentType
 from app.schemas.deliverable_schema import UnsupportedTaskGuardResult
 
-
 _UNSUPPORTED_PATTERNS: tuple[tuple[str, str], ...] = (
     (r"系统综述|systematic\s+review|PRISMA", "系统综述或PRISMA流程"),
     (r"元分析|meta[-\s]?analysis", "元分析"),

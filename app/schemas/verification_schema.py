@@ -6,7 +6,6 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-
 SupportStatus = Literal["supported", "partially_supported", "unsupported", "not_applicable"]
 VerificationStatus = Literal["verified", "not_required", "not_completed"]
 VerificationMethod = Literal["deterministic", "semantic", "none"]

@@ -1,7 +1,7 @@
 """可选 PDF 版面检测，保留可由原页面读取的坐标。"""
 
-from collections import Counter
 import re
+from collections import Counter
 from threading import Lock
 
 from app.utils.text_cleaner import clean_parsed_text

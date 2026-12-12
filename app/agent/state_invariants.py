@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 _HARD_GAP_CODES = {
     "claim_evidence_quality_not_met",
     "route_validation_failed",

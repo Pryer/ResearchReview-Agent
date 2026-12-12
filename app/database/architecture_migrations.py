@@ -1,8 +1,14 @@
 """Agent v2加法迁移：版本登记、结构校验；回退使用停写后的数据库备份。"""
 import hashlib
 import json
+
 from sqlalchemy import Column, Integer, MetaData, String, Table, inspect, select
-from app.database.models import ResearchDelegationModel, ResearchInvocationModel, ResearchWorkVersionModel
+
+from app.database.models import (
+    ResearchDelegationModel,
+    ResearchInvocationModel,
+    ResearchWorkVersionModel,
+)
 
 metadata = MetaData()
 versions = Table('research_schema_versions', metadata,

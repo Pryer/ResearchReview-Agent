@@ -2,6 +2,12 @@
 
 from __future__ import annotations
 
+import json
+import time
+from contextlib import contextmanager
+from functools import wraps
+from typing import Any, Callable
+
 from app.core.logger import get_logger
 from app.core.metrics import prompt_cache_usage
 from app.runtime_kernel.context import (
@@ -12,40 +18,33 @@ from app.runtime_kernel.context import (
     _RESEARCH_STAGE,
     _check_model_request_budget,
     _guard_finalization,
-    _runtime_check,
     _runtime_persist_budget,
     active_budget,
     check_execution,
-    finalization_reserve,
-    record_retrieval_request,
-    record_retrieval_usage,
-    reset_research_counters,
-    submit_with_context,
-    update_finalization,
 )
+from app.runtime_kernel.context import _runtime_check as _runtime_check
+from app.runtime_kernel.context import finalization_reserve as finalization_reserve
+from app.runtime_kernel.context import record_retrieval_request as record_retrieval_request
+from app.runtime_kernel.context import record_retrieval_usage as record_retrieval_usage
+from app.runtime_kernel.context import reset_research_counters as reset_research_counters
+from app.runtime_kernel.context import submit_with_context as submit_with_context
+from app.runtime_kernel.context import update_finalization as update_finalization
+from app.runtime_kernel.exceptions import AgentActionTimeout as AgentActionTimeout
 from app.runtime_kernel.exceptions import (
-    AgentActionTimeout,
     AgentBudgetExceeded,
-    AgentCancelledError,
     AgentExecutionCancelled,
     AgentExecutionStale,
-    AgentFinalizationRequired,
-    is_control_exception,
 )
+from app.runtime_kernel.exceptions import AgentCancelledError as AgentCancelledError
+from app.runtime_kernel.exceptions import AgentFinalizationRequired as AgentFinalizationRequired
+from app.runtime_kernel.exceptions import is_control_exception as is_control_exception
 from app.runtime_kernel.tool_boundary import research_tool
-
-import time
-import json
-from contextlib import contextmanager
-from functools import wraps
-from typing import Any, Callable
 
 logger = get_logger(__name__)
 
 
 @contextmanager
 def budget_scope(state, should_cancel=None):
-    from app.core.config import get_settings
     existing = _ACTIVE.get()
     if existing is not None:
         import copy
@@ -88,10 +87,13 @@ def _budget_scope_impl(state, should_cancel):
     execution = {"ledger": ledger, "state": state, "cancel": should_cancel,
                  "deadline": time.monotonic() + max(0, settings.agent_execution_deadline_seconds - float(ledger.get("elapsed_seconds") or 0)),
                  "started": time.monotonic(), "elapsed_base": float(ledger.get("elapsed_seconds") or 0)}
+    from app.core.retry_policy import retrieval_execution_scope
+
     token = _ACTIVE.set(execution)
     try:
-        check_execution()
-        yield execution
+        with retrieval_execution_scope(check_execution, active_budget):
+            check_execution()
+            yield execution
     finally:
         _ACTIVE.reset(token)
 
@@ -318,5 +320,7 @@ def commit_action(state: dict[str, Any]) -> None:
 @contextmanager
 def research_stage(state, operation):
     token = _RESEARCH_STAGE.set(operation)
-    try: yield
-    finally: _RESEARCH_STAGE.reset(token)
+    try:
+        yield
+    finally:
+        _RESEARCH_STAGE.reset(token)

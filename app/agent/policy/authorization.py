@@ -1,9 +1,15 @@
 """委派授权的唯一入口，复用现有领域准入与字段契约。"""
 import copy
-from app.agent.action_registry import ACTION_REGISTRY, allowed_actions, validate_arguments, recovery_handoff_action
+
+from app.agent.action_registry import (
+    ACTION_REGISTRY,
+    allowed_actions,
+    recovery_handoff_action,
+    validate_arguments,
+)
 from app.agent.context_builder import _goal, _stable_hash
 from app.agent.policy.capability_profiles import PROFILES
-from app.schemas.delegation_schema import DelegationGrant, SCOPE_FIELDS
+from app.schemas.delegation_schema import SCOPE_FIELDS, DelegationGrant
 
 
 def goal_fingerprint(state):

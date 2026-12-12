@@ -172,7 +172,9 @@ def run_route_evidence_recovery(
     should_cancel: Callable[[], bool] | None = None,
 ) -> None:
     """在路线验证和 Claim Planning 之间执行有界、增量的证据恢复闭环。"""
-    from app.agent.recovery.evidence_recovery import count_new_relevant_evidence, route_recovery_stop_reason
+    from app.agent.recovery.evidence_recovery import (
+        route_recovery_stop_reason,
+    )
     from app.schemas.recovery_schema import RecoveryAction, RecoveryStatus
 
     settings = get_settings()
@@ -328,45 +330,16 @@ def run_route_evidence_recovery(
             }
             core_before = _route_core_counts(state)
 
-            state["keywords"] = list(dict.fromkeys([
-                *(state.get("keywords") or []),
-                *queries,
-            ]))
-            state.setdefault("search_branches", []).append({
-                "branch_type": f"evidence_recovery_{round_number}",
-                "queries": queries,
-                "required_concepts": decision.get("missing_constraints") or [],
-                "rationale": str(decision.get("reason") or "route evidence recovery"),
-                "constraint_level": "targeted_recovery",
-                "affected_route_ids": affected_routes,
-            })
-            state["incremental_retrieval"] = True
-            state["incremental_search_window"] = {
-                "start_year": state.get("start_year"),
-                "end_year": state.get("end_year"),
-            }
-            state["incremental_required_new_evidence"] = (
-                settings.evidence_recovery_min_new_evidence
+            _search_recovery_round(
+                state=state,
+                decision=decision,
+                queries=queries,
+                round_number=round_number,
+                affected_routes=affected_routes,
+                settings=settings,
+                llm=llm,
+                should_cancel=should_cancel,
             )
-            state["last_search_new_results"] = 0
-            search_node(state, should_cancel=should_cancel)
-
-            if int(state.get("last_search_new_results") or 0) > 0:
-                # Recovery is incremental. Keep the existing deterministic
-                # screening/ranking rules instead of re-running batched LLM
-                # reranking over the full accumulated pool on every round.
-                # The LLM remains responsible for semantic gap diagnosis and
-                # novel recovery-query planning upstream.
-                rank_node(state, llm=llm if (state.get("retrieval_profile") or {}).get("mode") == "hybrid" else None)
-                fetch_detail_node(state, should_cancel=should_cancel, **(
-                    {"llm": llm} if (state.get("retrieval_profile") or {}).get("mode") == "hybrid" else {}
-                ))
-                if settings.enable_pdf_pipeline:
-                    download_pdf_node(state)
-                    if should_parse_pdf(state):
-                        parse_pdf_node(state)
-                card_llm = llm
-                extract_card_node(state, llm=card_llm)
 
             state["recovery_round"] = round_number
             attempts = dict(state.get("route_recovery_attempts") or {})
@@ -376,79 +349,19 @@ def run_route_evidence_recovery(
 
             validate_routes_node(state, llm=llm)
             _refresh_evidence_snapshot(state)
-            validation = state.get("route_validation_report") or {}
-            after_coverage = float(
-                (validation.get("coverage") or {}).get("evidence_understood_rate")
-                or 0.0
-            )
-            after_card_ids = {
-                str(card.get("paper_id") or "")
-                for card in (state.get("paper_cards") or [])
-                if card.get("paper_id")
-            }
-            new_card_ids = sorted(after_card_ids - before_card_ids)
-            new_relevant = count_new_relevant_evidence(validation, new_card_ids)
-            coverage_gain = after_coverage - before_coverage
-            core_after = _route_core_counts(state)
-            # per-route 进度：目标、补前、补后篇数，以及真正落到该路线的新证据。
-            route_progress = {
-                route_id: {
-                    "target": int(route_targets.get(route_id) or 0),
-                    "core_before": int(core_before.get(route_id) or 0),
-                    "core_after": int(core_after.get(route_id) or 0),
-                    "new_relevant": count_new_relevant_evidence(
-                        validation, new_card_ids, route_id=route_id,
-                    ),
-                    "attempts": int(attempts.get(route_id) or 0),
-                }
-                for route_id in affected_routes
-            }
-            state["route_recovery_progress"] = {
-                **(state.get("route_recovery_progress") or {}),
-                **route_progress,
-            }
-            unmet_routes = [
-                route_id for route_id, progress in route_progress.items()
-                if progress["target"] and progress["core_after"] < progress["target"]
-            ]
-            targeted_new_relevant = sum(
-                progress["new_relevant"] for progress in route_progress.values()
-            )
-            remaining_search_gap = any(
-                str(item.get("action") or "").upper() in {"DROP", "TARGETED_SEARCH"}
-                or str(item.get("status") or "").upper() == "WEAK"
-                or str(item.get("diagnosis") or "").upper() == "INSUFFICIENT_EVIDENCE"
-                for item in (state.get("route_decisions") or [])
-            )
-
-            stop_reason = ""
-            history_status = RecoveryStatus.RECOVERABLE
-            if not remaining_search_gap and not unmet_routes:
-                stop_reason = "route evidence gaps resolved"
-                history_status = RecoveryStatus.NOT_REQUIRED
-            elif targeted_new_relevant < settings.evidence_recovery_min_new_evidence:
-                # 只有真正落到缺证路线的新证据才算进展；补到已达标路线不算。
-                stop_reason = "new route-bound evidence below marginal-gain minimum"
-                history_status = RecoveryStatus.EXHAUSTED
-            elif coverage_gain < settings.evidence_recovery_min_coverage_gain:
-                stop_reason = "coverage gain below marginal-gain minimum"
-                history_status = RecoveryStatus.EXHAUSTED
-
-            _append_recovery_history(
-                state,
-                round=round_number,
-                action=RecoveryAction(action),
-                status=history_status,
-                affected_route_ids=affected_routes,
+            stop_reason, history_status = _record_route_progress(
+                state=state,
+                decision=decision,
+                action=action,
+                round_number=round_number,
+                affected_routes=affected_routes,
                 queries=queries,
-                new_evidence=len(new_card_ids),
-                new_relevant_evidence=new_relevant,
-                coverage_before=before_coverage,
-                coverage_after=after_coverage,
-                coverage_gain=coverage_gain,
-                query_novelty=float(decision.get("query_novelty") or 0.0),
-                stop_reason=stop_reason,
-                route_progress=route_progress,
+                attempts=attempts,
+                settings=settings,
+                before_coverage=before_coverage,
+                before_card_ids=before_card_ids,
+                core_before=core_before,
+                route_targets=route_targets,
             )
             if stop_reason:
                 state["evidence_recovery_status"] = history_status.value
@@ -464,6 +377,9 @@ def run_route_evidence_recovery(
         # 必须针对新快照重算 gap，不能把补检索前的 0/N 报告留给后续门禁。
         if state.get("route_validation_report") is not None:
             diagnose_evidence_gaps_node(state, llm=None)
+            if (state.get("evidence_gap_report") or {}).get("diagnosis_source") == "failed":
+                recovery_controller_node(state)
+                state["evidence_recovery_status"] = RecoveryStatus.DEGRADED.value
             # WHY: 恢复轮内的 validate_routes_node 可能 SPLIT 路线并改写
             # validated_routes。全局门禁的 route_stats 若不同步重算，就会继续描述
             # 拆分前的路线论域，而 derive_result_status 仍按它判定 success/partial。
@@ -506,3 +422,130 @@ def _record_route_evidence_deficits(state: ResearchAgentState) -> None:
         and route_id in core_counts
     ]
     state["route_evidence_deficits"] = deficits
+
+
+def _search_recovery_round(
+    *, state, decision, queries, round_number, affected_routes, settings, llm, should_cancel
+):
+    state["keywords"] = list(dict.fromkeys([
+        *(state.get("keywords") or []),
+        *queries,
+    ]))
+    state.setdefault("search_branches", []).append({
+        "branch_type": f"evidence_recovery_{round_number}",
+        "queries": queries,
+        "required_concepts": decision.get("missing_constraints") or [],
+        "rationale": str(decision.get("reason") or "route evidence recovery"),
+        "constraint_level": "targeted_recovery",
+        "affected_route_ids": affected_routes,
+    })
+    state["incremental_retrieval"] = True
+    state["incremental_search_window"] = {
+        "start_year": state.get("start_year"),
+        "end_year": state.get("end_year"),
+    }
+    state["incremental_required_new_evidence"] = (
+        settings.evidence_recovery_min_new_evidence
+    )
+    state["last_search_new_results"] = 0
+    search_node(state, should_cancel=should_cancel)
+
+    if int(state.get("last_search_new_results") or 0) > 0:
+        # Recovery is incremental. Keep the existing deterministic
+        # screening/ranking rules instead of re-running batched LLM
+        # reranking over the full accumulated pool on every round.
+        # The LLM remains responsible for semantic gap diagnosis and
+        # novel recovery-query planning upstream.
+        rank_node(state, llm=llm if (state.get("retrieval_profile") or {}).get("mode") == "hybrid" else None)
+        fetch_detail_node(state, should_cancel=should_cancel, **(
+            {"llm": llm} if (state.get("retrieval_profile") or {}).get("mode") == "hybrid" else {}
+        ))
+        if settings.enable_pdf_pipeline:
+            download_pdf_node(state)
+            if should_parse_pdf(state):
+                parse_pdf_node(state)
+        card_llm = llm
+        extract_card_node(state, llm=card_llm)
+
+
+def _record_route_progress(
+    *, state, decision, action, round_number, affected_routes, queries, attempts, settings, before_coverage, before_card_ids, core_before, route_targets
+):
+    from app.agent.recovery.evidence_recovery import count_new_relevant_evidence
+    from app.schemas.recovery_schema import RecoveryAction, RecoveryStatus
+
+    validation = state.get("route_validation_report") or {}
+    after_coverage = float(
+        (validation.get("coverage") or {}).get("evidence_understood_rate")
+        or 0.0
+    )
+    after_card_ids = {
+        str(card.get("paper_id") or "")
+        for card in (state.get("paper_cards") or [])
+        if card.get("paper_id")
+    }
+    new_card_ids = sorted(after_card_ids - before_card_ids)
+    new_relevant = count_new_relevant_evidence(validation, new_card_ids)
+    coverage_gain = after_coverage - before_coverage
+    core_after = _route_core_counts(state)
+    # per-route 进度：目标、补前、补后篇数，以及真正落到该路线的新证据。
+    route_progress = {
+        route_id: {
+            "target": int(route_targets.get(route_id) or 0),
+            "core_before": int(core_before.get(route_id) or 0),
+            "core_after": int(core_after.get(route_id) or 0),
+            "new_relevant": count_new_relevant_evidence(
+                validation, new_card_ids, route_id=route_id,
+            ),
+            "attempts": int(attempts.get(route_id) or 0),
+        }
+        for route_id in affected_routes
+    }
+    state["route_recovery_progress"] = {
+        **(state.get("route_recovery_progress") or {}),
+        **route_progress,
+    }
+    unmet_routes = [
+        route_id for route_id, progress in route_progress.items()
+        if progress["target"] and progress["core_after"] < progress["target"]
+    ]
+    targeted_new_relevant = sum(
+        progress["new_relevant"] for progress in route_progress.values()
+    )
+    remaining_search_gap = any(
+        str(item.get("action") or "").upper() in {"DROP", "TARGETED_SEARCH"}
+        or str(item.get("status") or "").upper() == "WEAK"
+        or str(item.get("diagnosis") or "").upper() == "INSUFFICIENT_EVIDENCE"
+        for item in (state.get("route_decisions") or [])
+    )
+
+    stop_reason = ""
+    history_status = RecoveryStatus.RECOVERABLE
+    if not remaining_search_gap and not unmet_routes:
+        stop_reason = "route evidence gaps resolved"
+        history_status = RecoveryStatus.NOT_REQUIRED
+    elif targeted_new_relevant < settings.evidence_recovery_min_new_evidence:
+        # 只有真正落到缺证路线的新证据才算进展；补到已达标路线不算。
+        stop_reason = "new route-bound evidence below marginal-gain minimum"
+        history_status = RecoveryStatus.EXHAUSTED
+    elif coverage_gain < settings.evidence_recovery_min_coverage_gain:
+        stop_reason = "coverage gain below marginal-gain minimum"
+        history_status = RecoveryStatus.EXHAUSTED
+
+    _append_recovery_history(
+        state,
+        round=round_number,
+        action=RecoveryAction(action),
+        status=history_status,
+        affected_route_ids=affected_routes,
+        queries=queries,
+        new_evidence=len(new_card_ids),
+        new_relevant_evidence=new_relevant,
+        coverage_before=before_coverage,
+        coverage_after=after_coverage,
+        coverage_gain=coverage_gain,
+        query_novelty=float(decision.get("query_novelty") or 0.0),
+        stop_reason=stop_reason,
+        route_progress=route_progress,
+    )
+    return stop_reason, history_status

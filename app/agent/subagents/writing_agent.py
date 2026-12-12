@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.agent.subagents.base import BaseSubAgent, _GOAL_FIELDS
+from app.agent.subagents.base import _GOAL_FIELDS, BaseSubAgent
 from app.schemas.agent_task_schema import AgentRole
 
 

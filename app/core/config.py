@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+from contextvars import ContextVar
+from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
-from dataclasses import asdict, dataclass
 from typing import Any, List, Literal
 
 from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.chunk_tokenizer import DEFAULT_CHUNK_TOKENS, MAX_CHUNK_TOKENS, MIN_CHUNK_TOKENS
 
@@ -317,7 +319,6 @@ class GlobalEvidenceGateConfigView:
     min_results_per_keyword: int
 
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class CNKISettings(BaseSettings):
@@ -636,7 +637,7 @@ class Settings(BaseSettings):
     evidence_recovery_max_scope_revisions: int = 1
     evidence_recovery_min_new_evidence: int = 2
     evidence_recovery_min_coverage_gain: float = 0.05
-    evidence_recovery_min_query_novelty: float = 0.35
+    evidence_recovery_min_query_novelty: float = Field(default=0.35, ge=0, allow_inf_nan=False)
     evidence_recovery_scope_gap_ratio: float = 0.75
     # 路线补证与写作恢复共同消耗此预算，避免两层循环分别重置次数。
     recovery_total_action_budget: int = 10
@@ -924,11 +925,15 @@ def _process_settings() -> Settings:
     return settings
 
 
-from contextvars import ContextVar
-_TASK_SETTINGS = ContextVar("review_task_settings", default=None)
+_TASK_SETTINGS: ContextVar[Settings | None] = ContextVar("review_task_settings", default=None)
 
-def get_settings() -> Settings:
-    return _TASK_SETTINGS.get() or _process_settings()
 
-get_settings.cache_clear = _process_settings.cache_clear
-get_settings.cache_info = _process_settings.cache_info
+class _SettingsAccessor:
+    cache_clear = staticmethod(_process_settings.cache_clear)
+    cache_info = staticmethod(_process_settings.cache_info)
+
+    def __call__(self) -> Settings:
+        return _TASK_SETTINGS.get() or _process_settings()
+
+
+get_settings = _SettingsAccessor()

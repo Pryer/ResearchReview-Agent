@@ -6,15 +6,14 @@
 
 from __future__ import annotations
 
-from app.runtime_kernel import research_tool
-
-import re
 import hashlib
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from app.core.exceptions import PDFParseError
 from app.core.logger import get_logger
+from app.runtime_kernel import research_tool
 from app.schemas.document_schema import SectionSpan
 from app.utils.text_cleaner import clean_parsed_text
 

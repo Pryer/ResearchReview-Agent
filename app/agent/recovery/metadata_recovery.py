@@ -86,7 +86,10 @@ def record_metadata_fetch(state):
 def search_metadata_round(state, *, search):
     from app.agent.action_registry import admitted_ranked_papers
     from app.agent.recovery.generation_recovery import recovery_action_count
-    from app.services.retrieval_ranking_service import admission_scope_fingerprint, is_semantically_admitted
+    from app.services.retrieval_ranking_service import (
+        admission_scope_fingerprint,
+        is_semantically_admitted,
+    )
 
     if not metadata_search_needed(state):
         raise ValueError("metadata replenishment is not authorized")

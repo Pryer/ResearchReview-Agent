@@ -1,11 +1,12 @@
 """任务级研究入口：复用graph组合根，恢复以数据库委派为准。"""
 import copy
+
 from app.agent.controller import AgentController
+from app.agent.execution_budget import AgentFinalizationRequired
 from app.agent.policy.authorization import AuthorizationPolicy
 from app.agent.runtime.action_executor import ActionExecutor
 from app.agent.runtime.delegation_runner import DelegationRunner
-from app.agent.runtime.search_strategy import RoleReActStrategy, RolePlanAndActStrategy
-from app.agent.execution_budget import AgentFinalizationRequired
+from app.agent.runtime.search_strategy import RolePlanAndActStrategy, RoleReActStrategy
 from app.agent.sidecar import ActionSidecar
 from app.database.delegation_repository import DelegationRepository
 from app.database.runtime_repository import RuntimeConflict

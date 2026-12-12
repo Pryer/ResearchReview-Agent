@@ -12,7 +12,6 @@ from app.schemas.deliverable_schema import (
     ValidationConstraints,
 )
 
-
 _ABSTRACT_OR_BETTER = ["abstract", "partial_full_text", "full_text"]
 
 

@@ -1,6 +1,7 @@
 """版本绑定的核验报告与统一问题协议。"""
 from typing import Literal
 from uuid import uuid4
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -32,7 +33,7 @@ class SuggestedAction(BaseModel):
     @field_validator("action")
     @classmethod
     def registered_action(cls, value):
-        from app.agent.action_registry import ACTION_REGISTRY
+        from app.schemas.action_spec import ACTION_REGISTRY
         if value not in ACTION_REGISTRY:
             raise ValueError("suggested action must be registered")
         return value

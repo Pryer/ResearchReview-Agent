@@ -1110,7 +1110,7 @@ def taxonomy_to_clusters(taxonomy: DynamicTaxonomy, flatten: bool = True) -> Lis
     for assignment in taxonomy.assignments:
         if assignment.primary_theme_id in assignments:
             assignments[assignment.primary_theme_id].append(assignment.paper_id)
-            
+
     if flatten:
         # 扁平模式：只保留实际分配了论文的主题（过滤掉作为抽象类的父主题）
         return [
@@ -1229,7 +1229,7 @@ def taxonomy_fingerprint(taxonomy: DynamicTaxonomy) -> str:
             [a.paper_id for a in taxonomy.assignments if a.primary_theme_id == theme.theme_id]
         )
         theme_signatures.append(f"{theme.theme_id}:{','.join(paper_ids)}")
-    
+
     combined = "|".join(theme_signatures)
     return hashlib.md5(combined.encode("utf-8")).hexdigest()
 

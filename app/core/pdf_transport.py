@@ -1,12 +1,14 @@
 """Public PDF transport: validated DNS answers are pinned through connection setup."""
 import ipaddress
 import socket
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urljoin, urlsplit
+
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3 import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.util.connection import create_connection
+
 from app.core.exceptions import PDFDownloadError
 from app.core.retry_policy import check_retrieval_execution
 

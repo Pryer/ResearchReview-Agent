@@ -1,18 +1,19 @@
 """执行作用域通过 ContextVar 传播，不把数据库句柄放进模型/任务输入。"""
 from contextlib import contextmanager
-from app.services.durable_runtime import ResearchRuntimeRepository
+
 from app.runtime_kernel.context import (
     _RUNTIME,
-    _TASK,
     active_runtime,
-    active_task_id,
-    task_scope,
 )
-from app.runtime_kernel.exceptions import RuntimeConflict
+from app.runtime_kernel.context import _TASK as _TASK
+from app.runtime_kernel.context import active_task_id as active_task_id
+from app.runtime_kernel.context import task_scope as task_scope
+from app.runtime_kernel.exceptions import RuntimeConflict as RuntimeConflict
+from app.services.durable_runtime import ResearchRuntimeRepository
 
 
 def standalone_session():
-    from app.database.db import init_db, SessionLocal
+    from app.database.db import SessionLocal, init_db
     init_db()
     return SessionLocal()
 
@@ -24,10 +25,11 @@ def standalone_execution_scope(state):
         yield None
         return
     from uuid import uuid4
-    from app.services.research_artifact_service import ResearchArtifactService
-    from app.services.research_execution_service import _STORE
+
     from app.services.execution_report_capture import _CAPTURE
     from app.services.execution_report_service import freeze_source
+    from app.services.research_artifact_service import ResearchArtifactService
+    from app.services.research_execution_service import _STORE
     if state.get('session_id') is None:
         state['session_id'] = 'standalone-' + uuid4().hex
     if not isinstance(state['session_id'], str) or not state['session_id'] or len(state['session_id']) > 128:
@@ -59,9 +61,14 @@ def durable_scope(db, session_id, state, ledger, *, new_research=False):
     from app.core.config import get_settings
     runtime = ResearchRuntimeRepository(db, session_id, ttl=get_settings().agent_execution_deadline_seconds)
     runtime.acquire(state, ledger, new_research=new_research)
+    from app.core.retry_policy import retrieval_execution_scope
+    from app.runtime_kernel.context import active_budget as current_budget
+    from app.runtime_kernel.context import check_execution as check_runtime
+
     token = _RUNTIME.set(runtime)
     try:
-        yield runtime
+        with retrieval_execution_scope(check_runtime, current_budget):
+            yield runtime
     finally:
         _RUNTIME.reset(token)
         runtime.release(ledger)

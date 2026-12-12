@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 
 logger = get_logger(__name__)
 
@@ -28,7 +29,7 @@ _MIN_CONCEPTS_PER_ROUTE = 3
 
 
 def generate_provisional_routes(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     llm,
 ) -> dict[str, Any]:
     """根据用户意图和语义框架生成候选研究路线（搜索前执行）。
@@ -66,7 +67,7 @@ def generate_provisional_routes(
         if len(validated_routes) < _MIN_ROUTES:
             return {}
 
-        result = {
+        result: dict[str, Any] = {
             "research_scope": data.get("research_scope") or {},
             "background_outline": data.get("background_outline") or {},
             "provisional_routes": validated_routes,
@@ -79,6 +80,8 @@ def generate_provisional_routes(
         return result
 
     except Exception as exc:
+        if is_control_exception(exc):
+            raise
         logger.warning("Provisional route generation failed: %s", exc)
         return {}
 
@@ -204,7 +207,9 @@ def _name_cluster(
     try:
         response = llm.complete(prompt, temperature=0.0, max_tokens=30)
         return str(response or "").strip()[:30]
-    except Exception:
+    except Exception as exc:
+        if is_control_exception(exc):
+            raise
         return ""
 
 

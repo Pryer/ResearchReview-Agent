@@ -6,22 +6,26 @@ Semantic Scholar 提供免费的学术搜索 API，无需 key（有速率限制�
 
 from __future__ import annotations
 
-from app.runtime_kernel import research_tool
-
 import threading
 import time
 from typing import List, Optional
 
 import requests
 
-from app.core.config import get_settings
-from app.core.logger import get_logger
-from app.core.retry_policy import bounded_request_timeout, interruptible_sleep, retry_after_seconds, check_retrieval_execution
-from app.schemas.paper_schema import PaperMetadata
 # WHY: 五个检索客户端（arxiv/crossref/openalex/semantic_scholar/cnki）此前
 # 各自逐字重复定义了这个诊断记录函数；下沉到 app.clients.diagnostics 后用
 # 别名导入保持调用点不变。
 from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
+from app.core.config import get_settings
+from app.core.logger import get_logger
+from app.core.retry_policy import (
+    bounded_request_timeout,
+    check_retrieval_execution,
+    interruptible_sleep,
+    retry_after_seconds,
+)
+from app.runtime_kernel import research_tool
+from app.schemas.paper_schema import PaperMetadata
 
 logger = get_logger(__name__)
 settings = get_settings()

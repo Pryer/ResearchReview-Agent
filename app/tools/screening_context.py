@@ -1,7 +1,6 @@
 """有界摘要上下文；只选择原文，不推断未读内容。"""
 from __future__ import annotations
 
-
 SCREENING_CONTEXT_VERSION = "abstract-head-tail.v1"
 
 

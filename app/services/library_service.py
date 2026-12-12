@@ -10,8 +10,9 @@ from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
-from app.core.logger import get_logger
 from app.core.config import get_settings
+from app.core.exceptions import PDFParseError
+from app.core.logger import get_logger
 from app.database.repositories import PaperCardRepository, PaperRepository
 from app.schemas.paper_schema import PaperCard, PaperMetadata
 
@@ -73,13 +74,13 @@ class LibraryService:
         """列出本地论文卡片。"""
         return self.card_repo.list_all(limit=limit)
 
-    def import_pdf(self, file_path: str) -> Optional[dict]:
+    def import_pdf(self, file_path: str, *, llm) -> Optional[dict]:
         """导入本地 PDF。
 
         解析 PDF 生成 PaperCard 并入库。
         """
-        from app.tools.parse_pdf import parse_pdf
         from app.tools.extract_paper_card import extract_paper_card
+        from app.tools.parse_pdf import parse_pdf
 
         import_root = Path(get_settings().library_import_dir).resolve()
         candidate = Path(file_path)
@@ -106,18 +107,22 @@ class LibraryService:
 
         try:
             parsed = parse_pdf(str(path))
-            paper_dict = {
-                "paper_id": path.stem,
-                "title": path.stem,
-                "source": "local_import",
-            }
-            card = extract_paper_card(paper_dict, parsed, None)
+        except PDFParseError:
+            logger.warning("Unable to parse imported PDF: %s", path.name)
+            return None
+        if not parsed.get("full_text"):
+            return None
+        paper = {"paper_id": path.stem, "title": path.stem, "source": "local_import"}
+        card = extract_paper_card(paper, parsed, llm)
+        if card.quality_status == "invalid" or not card.evidence_spans:
+            return None
+        try:
             self.card_repo.save(card)
             self.db.commit()
-            return card.model_dump()
-        except Exception as e:
-            logger.error("Import PDF failed: %s", e)
-            return None
+        except Exception:
+            self.db.rollback()
+            raise
+        return card.model_dump(mode="json")
 
     def rebuild_index(self) -> int:
         """重建向量索引。

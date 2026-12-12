@@ -4,9 +4,9 @@
 """
 
 from __future__ import annotations
+
 import hashlib
 import json
-
 from contextlib import contextmanager
 from typing import Generator
 
@@ -21,7 +21,7 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 _EVIDENCE_CARD_MIGRATION_COMPONENT = "evidence_card_columns"
-_EVIDENCE_CARD_MIGRATION_VERSION = 1
+_EVIDENCE_CARD_MIGRATION_VERSION = 2
 
 # SQLite 需要 check_same_thread=False 以支持多线程（如 Streamlit）
 _is_sqlite = settings.database_url.startswith("sqlite")
@@ -56,9 +56,8 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def init_db() -> None:
     """建表（如果不存在）。"""
-    from app.database.models import Base
-
     from app.database.architecture_migrations import migrate_architecture
+    from app.database.models import Base
     migrate_architecture(engine)
     Base.metadata.create_all(bind=engine)
     _migrate_sqlite_evidence_card_columns()
@@ -77,6 +76,7 @@ def _migrate_sqlite_evidence_card_columns() -> None:
         return
     existing = {column["name"] for column in inspector.get_columns("paper_cards")}
     additions = {
+        "source": "VARCHAR(64) NOT NULL DEFAULT 'unknown'",
         "extraction_coverage": "TEXT DEFAULT ''",
         "evidence_spans": "TEXT DEFAULT ''",
         "field_evidence": "TEXT DEFAULT ''",
@@ -113,12 +113,7 @@ def _migrate_sqlite_evidence_card_columns() -> None:
             )
         logger.info("Migrated reviews column: claim_verification_json")
 
-    # WHY: 以上两段 ALTER TABLE 只按列是否存在做幂等判断，没有留下可审计的版本
-    # 记录；复用 architecture_migrations.py 里已经建立的 research_schema_versions
-    # 表登记一条 component='evidence_card_columns' 的版本号，便于后续有人改动
-    # additions/字段集合时能显式发现"内容变了但版本号没跟着变"，而不是只能
-    # 靠运行时报错或人工比对列清单。这里只做"读 + insert 一行版本记录"，
-    # 不改变上面任何一条 ALTER TABLE 的行为，是纯增量的可追溯性补丁。
+    # WHY: 记录字段签名，便于发现修改迁移内容后遗漏的版本变更。
     from app.database.architecture_migrations import versions as _schema_versions
     signature = {"paper_cards_columns": sorted(additions), "reviews_columns": ["claim_verification_json"]}
     checksum = hashlib.sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
@@ -133,6 +128,13 @@ def _migrate_sqlite_evidence_card_columns() -> None:
                 version=_EVIDENCE_CARD_MIGRATION_VERSION,
                 checksum=checksum,
             ))
+        elif current["version"] < _EVIDENCE_CARD_MIGRATION_VERSION:
+            connection.execute(
+                _schema_versions.update()
+                .where(_schema_versions.c.component == _EVIDENCE_CARD_MIGRATION_COMPONENT,
+                       _schema_versions.c.version == current["version"])
+                .values(version=_EVIDENCE_CARD_MIGRATION_VERSION, checksum=checksum)
+            )
         elif current["checksum"] != checksum:
             # WHY: additions 字典的字段集合变了但版本号没有同步提升；只记日志，
             # 不阻断启动——这组列本身允许持续追加，阻断会违反"向后兼容追加"

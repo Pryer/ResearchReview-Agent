@@ -7,9 +7,8 @@ import json
 import re
 from typing import Any
 
-from app.core.config import get_settings
 from app.agent.recovery.quality_feedback import quality_feedback
-from app.utils.search_constraints import search_count_bounds, exact_search_title
+from app.core.config import get_settings
 from app.schemas.context_schema import (
     AgentStateContext,
     ContextSnapshot,
@@ -19,6 +18,7 @@ from app.schemas.context_schema import (
     MainAgentContext,
     OpenQuestion,
 )
+from app.utils.search_constraints import exact_search_title, search_count_bounds
 
 
 def _stable_hash(value: Any) -> str:

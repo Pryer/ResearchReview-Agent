@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, Mapping
 
 from app.schemas.recovery_schema import (
     GenerationRecoveryDecision,
@@ -14,7 +14,6 @@ from app.schemas.recovery_schema import (
     RecoveryProgressVector,
     RecoveryStatus,
 )
-
 
 _INTERNAL_STATE_CODES = {
     "recovery_readiness_conflict", "stale_evidence_snapshot",
@@ -46,7 +45,7 @@ _USER_INPUT_CODES = {
 }
 
 
-def active_focus_recovery_targets(state: dict[str, Any]) -> list[str]:
+def active_focus_recovery_targets(state: Mapping[str, Any]) -> list[str]:
     """返回当前已选定补检索动作需要覆盖的研究重点。"""
     recovery = state.get("active_quality_recovery") or {}
     if recovery.get("action") != RecoveryAction.TARGETED_SEARCH.value:
@@ -73,7 +72,7 @@ def _ints(value: Any) -> int:
         return 0
 
 
-def recovery_action_count(state: dict[str, Any]) -> int:
+def recovery_action_count(state: Mapping[str, Any]) -> int:
     """兼容旧会话计数，并返回路线与写作恢复共用的已消耗动作数。"""
     return max(
         _ints(state.get("recovery_action_count")),
@@ -98,7 +97,7 @@ def _collect_ids(value: Any, *keys: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def quality_progress_vector(state: dict[str, Any]) -> RecoveryProgressVector:
+def quality_progress_vector(state: Mapping[str, Any]) -> RecoveryProgressVector:
     gate = state.get("quality_gate") or {}
     issues = [item for item in gate.get("blocking_issues") or [] if isinstance(item, dict)]
     codes = sorted({str(item.get("code") or "") for item in issues if item.get("code")})
@@ -152,7 +151,7 @@ def progress_fingerprint(vector: RecoveryProgressVector) -> str:
     ).hexdigest()[:20]
 
 
-def input_fingerprint(state: dict[str, Any]) -> str:
+def input_fingerprint(state: Mapping[str, Any]) -> str:
     """覆盖影响恢复复用边界的证据、结构、策略和用户约束。"""
     payload = {
         "papers": sorted(
@@ -224,7 +223,7 @@ def _issue_category(code: str) -> str:
     return "quality"
 
 
-def diagnose_generation_issues(state: dict[str, Any]) -> list[GenerationRecoveryIssue]:
+def diagnose_generation_issues(state: Mapping[str, Any]) -> list[GenerationRecoveryIssue]:
     gate = state.get("quality_gate") or {}
     phase = str(gate.get("phase") or "post_generation")
     issues: list[GenerationRecoveryIssue] = []
@@ -292,7 +291,7 @@ class RewriteTargetError(ValueError):
     """可由Main纠正的目标拒绝，不代表模型或研究执行故障。"""
 
 
-def resolve_rewrite_sections(state: dict[str, Any], targets: list[str]) -> list[str]:
+def resolve_rewrite_sections(state: Mapping[str, Any], targets: list[str]) -> list[str]:
     """只按当前计划解析章节与交付物类型，不以未知目标触发整篇重写。"""
     plans = state.get("writing_plans") or []
     sections = {str(s.get("id") or s.get("section_id")) for p in plans
@@ -311,7 +310,7 @@ def resolve_rewrite_sections(state: dict[str, Any], targets: list[str]) -> list[
     return list(dict.fromkeys(result))
 
 
-def _missing_allocation_sections(state: dict[str, Any]) -> list[str]:
+def _missing_allocation_sections(state: Mapping[str, Any]) -> list[str]:
     from app.core.citation_syntax import extract_citation_ids
 
     text = str(state.get("review") or "")
@@ -327,7 +326,7 @@ def _missing_allocation_sections(state: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(section_ids))
 
 
-def _used_actions_for_same_input(state: dict[str, Any], fingerprint: str) -> list[str]:
+def _used_actions_for_same_input(state: Mapping[str, Any], fingerprint: str) -> list[str]:
     used = [
         str(item.get("action") or "")
         for item in state.get("quality_recovery_history") or []
@@ -343,7 +342,7 @@ def _used_actions_for_same_input(state: dict[str, Any], fingerprint: str) -> lis
     return used
 
 
-def draft_has_unsafe_quality(state: dict[str, Any], issues=None) -> bool:
+def draft_has_unsafe_quality(state: Mapping[str, Any], issues=None) -> bool:
     """降级授权不能放行未经核验、无支持或引用不一致的事实正文。"""
     codes = {str(item.get("code") or "") for item in (
         issues if issues is not None else (state.get("quality_gate") or {}).get("blocking_issues") or []
@@ -361,7 +360,7 @@ def draft_has_unsafe_quality(state: dict[str, Any], issues=None) -> bool:
     )))
 
 
-def repair_basis_fingerprint(state: dict[str, Any]) -> str:
+def repair_basis_fingerprint(state: Mapping[str, Any]) -> str:
     # WHY: 改写文本不等于补充证据；相同授权与问题上的失败不能靠新正文重置额度。
     basis = {**state, "review": "", "related_work": "", "introduction": "",
              "citation_source_text": "", "citation_map": {}}
@@ -370,7 +369,7 @@ def repair_basis_fingerprint(state: dict[str, Any]) -> str:
         sort_keys=True).encode()).hexdigest()[:20]
 
 
-def rewrite_attempt_exhausted(state: dict[str, Any]) -> bool:
+def rewrite_attempt_exhausted(state: Mapping[str, Any]) -> bool:
     """生成与章节改写共用持久化的同输入无效写作限制。"""
     # WHY: task 幂等键含决策措辞，不能替代恢复资格；改变 objective 或重启
     # 不会让相同正文/证据/授权重新获得已拒绝的重写机会。
@@ -378,14 +377,14 @@ def rewrite_attempt_exhausted(state: dict[str, Any]) -> bool:
         or _same_basis_rewrite_exhausted(state))
 
 
-def _same_basis_rewrite_exhausted(state: dict[str, Any]) -> bool:
+def _same_basis_rewrite_exhausted(state: Mapping[str, Any]) -> bool:
     failed = {item.get("repair_basis_fingerprint") for item in state.get("quality_recovery_history") or []
               if item.get("action") == RecoveryAction.REWRITE_SECTIONS.value
               and item.get("outcome") == "no_progress"}
     return bool(failed and repair_basis_fingerprint(state) in failed)
 
 
-def reverify_eligible_claim_ids(state: dict[str, Any]) -> list[str]:
+def reverify_eligible_claim_ids(state: Mapping[str, Any]) -> list[str]:
     """返回真正可能靠重验补齐语义判定的主张 ID。
 
     WHY: 只有"满足验证前提（有引用且有证据片段）但 provider 未返回有效判定"
@@ -410,7 +409,7 @@ def reverify_eligible_claim_ids(state: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(eligible))
 
 
-def has_reverify_eligible_claims(state: dict[str, Any]) -> bool:
+def has_reverify_eligible_claims(state: Mapping[str, Any]) -> bool:
     """判断是否存在可靠重验补齐的主张，用于避免调度空重验。
 
     WHY: 有逐句报告时按 not_completed 且有引用且有证据片段精确判定（旧会话里
@@ -424,7 +423,7 @@ def has_reverify_eligible_claims(state: dict[str, Any]) -> bool:
     return bool(reverify_eligible_claim_ids(state))
 
 
-def reverify_ineligible_claim_ids(state: dict[str, Any]) -> set[str]:
+def reverify_ineligible_claim_ids(state: Mapping[str, Any]) -> set[str]:
     """返回报告中明确不可重验的主张 ID：已核验完成，或缺引用/缺片段的结构性失败。
 
     WHY: 直接执行入口据此过滤重验目标，避免把永远 submitted=0 的结构性主张
@@ -450,7 +449,7 @@ def reverify_ineligible_claim_ids(state: dict[str, Any]) -> set[str]:
 
 
 def decide_generation_recovery(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     *,
     max_actions: int,
 ) -> GenerationRecoveryDecision:

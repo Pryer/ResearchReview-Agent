@@ -5,17 +5,21 @@ from collections import OrderedDict
 
 import numpy as np
 
-from app.runtime_kernel import check_execution
 from app.clients.embedding_client import EmbeddingClient
 from app.clients.reranker_client import RerankerClient
 from app.clients.retrieval_http import RetrievalProviderError
 from app.prompt.paper_card import FIELD_RETRIEVAL_QUERIES
+from app.runtime_kernel import check_execution
 from app.schemas.chunk_schema import ChunkHit, ChunkRetrievalReport
 from app.schemas.retrieval_schema import RetrievalQuery, fingerprint
+from app.schemas.vector_schema import (
+    ChunkVectorIndex,
+    IndexCoverage,
+    VectorIntegrityError,
+)
 from app.services.retrieval_ranking_service import VectorCache, _rerank_cached
-from app.tools.hybrid_retrieval import fuse_rankings, LexicalIndex
 from app.tools.chunk_pdf import chunk_text_with_continuation, section_family
-from app.schemas.vector_schema import ChunkVectorIndex, IndexCoverage, VectorIntegrityError, VectorStoreUnavailable
+from app.tools.hybrid_retrieval import LexicalIndex, fuse_rankings
 
 
 def _check(should_cancel):
@@ -127,8 +131,8 @@ def retrieve_chunks(paper_id, chunks, *, settings, topic="", should_cancel=None,
         if persistent:
             if parsed_text is None:
                 raise VectorIntegrityError("持久化检索必须提供当前原文以验证位置")
+            from app.services.chunk_indexer import PersistentChunkIndex, ensure_chunk_index
             from app.storage.pgvector_store import PgVectorStore
-            from app.services.chunk_indexer import ensure_chunk_index, PersistentChunkIndex
             store = vector_store or PgVectorStore(settings)
             spec, snapshot, revision, report.index_coverage = ensure_chunk_index(
                 paper_id, parsed_text, chunks, [by_id[i] for i in ids], store=store, settings=settings,

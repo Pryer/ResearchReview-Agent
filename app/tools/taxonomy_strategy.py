@@ -4,7 +4,7 @@
 由 LLM 根据本次论文证据动态归纳，不能在代码里维护领域词表或模型清单。
 """
 
-from typing import Dict, Any
+from typing import Any, Dict
 
 
 class TaxonomyStrategyResolver:

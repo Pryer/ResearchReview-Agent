@@ -17,18 +17,16 @@ from pathlib import Path
 import requests
 import streamlit as st
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.core.config import get_settings
+from app.frontend.job_presentation import draft_markdown, draft_notice, terminal_job_message
 from app.frontend.progress_labels import (
     can_offer_best_effort_draft,
     describe_job_step,
     recovery_progress_view,
 )
 from app.frontend.query_utils import build_agent_request_payload
-from app.frontend.job_presentation import draft_markdown, draft_notice, terminal_job_message
 
 st.set_page_config(
     page_title="ResearchReview-Agent Chat",
@@ -282,7 +280,8 @@ def render_message_metadata(metadata: dict, *, allow_actions: bool = False) -> N
     if report.get('state') in {'ready','pending'}:
         with st.expander('运行报告 · Main决策与子Agent上下文',expanded=False):
             st.caption(f"{report.get('main_rounds','—')}轮Main动作 · {report.get('delegations','—')}次专业委派")
-            if report.get('state')=='pending':st.caption('报告正在整理；若尚未就绪，稍后可再次下载。')
+            if report.get('state')=='pending':
+                st.caption('报告正在整理；若尚未就绪，稍后可再次下载。')
             if st.button('准备下载运行报告',key='prepare_report_'+report['report_id']):
                 try:
                     # WHY: 服务端携带API密钥读取；不把凭证放进浏览器URL或报告。

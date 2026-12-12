@@ -2,7 +2,9 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import get_type_hints
+
 from pydantic import ConfigDict, Field, create_model
+
 from app.agent.state import ResearchAgentState
 
 

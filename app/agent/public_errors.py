@@ -2,7 +2,6 @@
 
 import re
 
-
 FINAL_ANSWER_FAILURE_MESSAGE = "生成结果时发生内部错误，请重试或联系管理员。"
 
 _LABELS = {

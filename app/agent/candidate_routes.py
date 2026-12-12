@@ -2,12 +2,12 @@
 
 import hashlib
 import re
-from typing import Any
+from typing import Any, Mapping
 
 from app.agent.route_targets import ROUTE_BASED_DELIVERABLES, derive_route_core_targets
 
 
-def uses_candidate_routes(state: dict[str, Any]) -> bool:
+def uses_candidate_routes(state: Mapping[str, Any]) -> bool:
     """Enable the workflow for new route-based reviews and their subsequent recovery."""
     return "candidate_routes" in state or (
         (state.get("agent_operation_mode") == "initial" or state.get("force_taxonomy_remediation") is True)
@@ -15,7 +15,7 @@ def uses_candidate_routes(state: dict[str, Any]) -> bool:
     )
 
 
-def route_definitions(state: dict[str, Any]) -> list[dict[str, Any]]:
+def route_definitions(state: Mapping[str, Any]) -> list[dict[str, Any]]:
     if "candidate_routes" in state:
         return state["candidate_routes"]
     return (state.get("provisional_framework") or {}).get("provisional_routes") or []
@@ -42,13 +42,13 @@ def _concepts(route):
     return {_label_key(term) for term in route.get("core_concepts") or []} - {""}
 
 
-def build_candidate_routes(state: dict[str, Any]) -> list[dict[str, Any]]:
+def build_candidate_routes(state: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Membership seeds the route definition and remains independent of evidence validation."""
     taxonomy = state.get("dynamic_taxonomy") or {}
     available = {str(card["paper_id"]) for card in state.get("paper_cards") or []
                  if card.get("paper_id") and card.get("quality_status") != "invalid"}
-    members = {}
-    secondary_members = {}
+    members: dict[str, list[str]] = {}
+    secondary_members: dict[str, list[str]] = {}
     for item in taxonomy.get("assignments") or []:
         paper_id = str(item.get("paper_id") or "")
         if paper_id in available:

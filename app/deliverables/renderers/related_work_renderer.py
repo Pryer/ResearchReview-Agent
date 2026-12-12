@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Any
-from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
 from app.deliverables.renderers.base_renderer import BaseRenderer
+from app.schemas.deliverable_schema import CoreDeliverableType
+
 
 class RelatedWorkRenderer(BaseRenderer):
     def __init__(self):

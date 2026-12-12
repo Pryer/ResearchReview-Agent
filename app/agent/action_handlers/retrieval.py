@@ -22,7 +22,6 @@ def handle_search_and_rank(ctx: ActionHandlerContext, current: ResearchAgentStat
 
 def handle_targeted_search(ctx: ActionHandlerContext, current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
     from app.agent import graph
-
     from app.agent.recovery.delegation_recovery import search_once
     from app.agent.recovery.evidence_recovery import targeted_search_kind
     from app.agent.recovery.metadata_recovery import search_metadata_round

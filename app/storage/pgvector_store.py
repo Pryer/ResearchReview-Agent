@@ -7,9 +7,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import numpy as np
+
 from app.runtime_kernel import check_execution, research_tool
 from app.schemas.retrieval_schema import fingerprint
-from app.schemas.vector_schema import BuildTicket, IndexSpec, VectorIntegrityError, VectorStoreUnavailable
+from app.schemas.vector_schema import (
+    BuildTicket,
+    IndexSpec,
+    VectorIntegrityError,
+    VectorStoreUnavailable,
+)
 
 
 @lru_cache(maxsize=8)
@@ -48,8 +54,8 @@ class PgVectorStore:
         check_execution()
         try:
             import psycopg
-            from psycopg.rows import dict_row
             from pgvector.psycopg import register_vector
+            from psycopg.rows import dict_row
             from sqlalchemy.exc import SQLAlchemyError
         except ImportError as exc:
             raise VectorStoreUnavailable("请安装 requirements-vectorstore.txt") from exc

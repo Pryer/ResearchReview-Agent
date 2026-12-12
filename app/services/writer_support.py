@@ -7,7 +7,7 @@ import re
 from uuid import uuid4
 
 from app.services.evidence_support import independent_spans
-from app.services.tool_execution import research_tool, current_tool_context
+from app.services.tool_execution import current_tool_context, research_tool
 
 
 def substantive(text):
@@ -20,9 +20,9 @@ def substantive(text):
 
 @research_tool('candidate_write')
 def record_candidate(state, plan, stage, raw, normalized, validation, *, issues=()):
+    from app.agent.execution_budget import check_execution
     from app.agent.task_context import current_task_brief
     from app.services.research_execution_service import artifact_store
-    from app.agent.execution_budget import check_execution
     check_execution()
     brief = current_task_brief("writing") or {}
     candidate_id = uuid4().hex
@@ -123,14 +123,18 @@ def strip_writer_report(text):
         suffix=value[match.start():]
         # WHY: 仅处理正文后的控制面报告；后面还有学术章节时不擅自裁剪内容。
         later_headings=re.findall(r"(?m)^#{1,6}\s+([^\n]+)",suffix.split("\n",1)[-1])
-        if len(re.sub(r"\s", "",body))<100 or any(not re.match(r"生成诊断|执行诊断|生成自检|写作自检|结果状态|建议动作",h) for h in later_headings):continue
+        if len(re.sub(r"\s", "",body))<100 or any(not re.match(r"生成诊断|执行诊断|生成自检|写作自检|结果状态|建议动作",h) for h in later_headings):
+            continue
         if re.search(r"target_char_range|WritingPlan|required_reference_count|\bMain\b|已生成候选|字数约|结果状态[：:]\s*(?:partial|blocked|completed|failed|needs_help)",suffix):
             return body
     return value
 
 
 def normalize_writer_citations(text, cards, *, trusted_numbers=None):
-    from app.deliverables.renderers.base_renderer import _normalize_evidence_citations, _strip_evidence_meta_language
+    from app.deliverables.renderers.base_renderer import (
+        _normalize_evidence_citations,
+        _strip_evidence_meta_language,
+    )
     normalized = _strip_evidence_meta_language(_normalize_evidence_citations(strip_writer_report(text).strip(), cards))
     from app.core.citation_syntax import split_citation_group
     aliases = citation_aliases(cards)

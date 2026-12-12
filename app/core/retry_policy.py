@@ -6,23 +6,44 @@ task deadline. Rate-limit (HTTP 429) is distinct from a provider outage.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 import math
-import time
 import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Mapping
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Callable, Iterator, Mapping, NamedTuple
+
+_RETRIEVAL_CANCEL: ContextVar[Callable[[], None] | None] = ContextVar("retrieval_cancel", default=None)
 
 
-_RETRIEVAL_CANCEL = ContextVar("retrieval_cancel", default=None)
+class _ExecutionHooks(NamedTuple):
+    check: Callable[[], None]
+    budget: Callable[[], Mapping[str, float] | None]
+
+
+_EXECUTION_CHECK: ContextVar[_ExecutionHooks | None] = ContextVar(
+    "retrieval_execution_check", default=None
+)
+
+
+@contextmanager
+def retrieval_execution_scope(
+    check: Callable[[], None],
+    budget: Callable[[], Mapping[str, float] | None],
+) -> Iterator[None]:
+    token = _EXECUTION_CHECK.set(_ExecutionHooks(check, budget))
+    try:
+        yield
+    finally:
+        _EXECUTION_CHECK.reset(token)
 
 
 def check_retrieval_execution() -> None:
-    from app.runtime_kernel import check_execution
-
-    check_execution()
+    execution = _EXECUTION_CHECK.get()
+    if execution is not None:
+        execution.check()
     callback = _RETRIEVAL_CANCEL.get()
     if callback is not None:
         callback()
@@ -32,7 +53,7 @@ def check_retrieval_execution() -> None:
 def retrieval_cancellation(should_cancel=None):
     """Stop sibling retry/wait work without cancelling the parent research task."""
     stopped = threading.Event()
-    failure = []
+    failure: list[BaseException] = []
     lock = threading.Lock()
     parent = _RETRIEVAL_CANCEL.get()
 
@@ -80,10 +101,9 @@ def retry_after_seconds(headers: Mapping[str, str]) -> float:
 
 def bounded_request_timeout(configured_seconds: float) -> float:
     """Bound each HTTP attempt by the active execution's remaining deadline."""
-    from app.runtime_kernel import active_budget
-
     check_retrieval_execution()
-    active = active_budget()
+    execution = _EXECUTION_CHECK.get()
+    active = execution.budget() if execution is not None else None
     remaining = (
         active["deadline"] - time.monotonic() if active is not None else float(configured_seconds)
     )

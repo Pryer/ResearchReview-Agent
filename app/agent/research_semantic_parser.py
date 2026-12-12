@@ -15,13 +15,13 @@ from app.agent.evidence_roles import is_scope_only_text, is_temporal_qualifier_t
 from app.core.config import get_settings
 from app.core.json_utils import parse_json_object
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 from app.schemas.research_plan_schema import (
     EvidenceRequirement,
     MethodRole,
     ResearchMethod,
     ResearchMode,
     ResearchSemanticFrame,
-    TerminalGoal,
 )
 
 logger = get_logger(__name__)
@@ -67,6 +67,8 @@ def parse_research_semantics(
                 ]
             })
         except Exception as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning("Research semantic parsing failed; using empty semantic frame: %s", exc)
 
     from app.agent.semantic_consistency import ground_semantic_frame, validate_semantic_relations
@@ -461,7 +463,9 @@ def _normalize_evidence_requirements(value: Any, frame_data: dict[str, Any]) -> 
         candidate["source_ids"] = source_ids
         try:
             result.append(EvidenceRequirement.model_validate(candidate).model_dump(mode="json"))
-        except Exception:
+        except Exception as exc:
+            if is_control_exception(exc):
+                raise
             continue
     return result
 

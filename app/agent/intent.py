@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 
 from app.core.exceptions import IntentRecognitionError
-from app.core.json_utils import parse_json_object as _parse_json_object_robust
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 from app.schemas.agent_schema import IntentResult, IntentType
 
 logger = get_logger(__name__)
@@ -95,6 +95,8 @@ def recognize_intent(
             logger.info("LLM-based intent: %s (%.2f)", result.intent, result.confidence)
             return result
         except Exception as e:
+            if is_control_exception(e):
+                raise
             logger.warning("LLM intent recognition failed: %s, fallback to rule", e)
 
     logger.info("Fallback to rule intent: %s (%.2f)", result.intent, result.confidence)
@@ -242,6 +244,8 @@ def llm_based_intent_recognition(
             reason=data.get("reason", ""),
         )
     except Exception as e:
+        if is_control_exception(e):
+            raise
         raise IntentRecognitionError(f"LLM 意图识别失败: {e}")
 
 

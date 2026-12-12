@@ -8,7 +8,7 @@ LLM 不参与任何决策；``evaluate_global_sufficiency`` 只读 state，绝�
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Mapping
 
 from app.agent.slot_extractor import extract_peer_review_requirement
 from app.schemas.global_evidence_schema import (
@@ -37,7 +37,7 @@ _ACTION_PRIORITY = (
 
 
 def evaluate_global_sufficiency(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     *,
     min_recency_ratio: float = 0.9,
     route_balance_min_ratio: float = 0.25,
@@ -137,7 +137,7 @@ def evaluate_global_sufficiency(
 
 
 def _evaluate_citation_count(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
 ) -> tuple[list[EvidenceDeficit], dict[str, Any], bool]:
     """引用数量维度：证据池规模 vs 用户要求。显式要求（max_papers_explicit）
     未满足 → blocking；隐式默认目标未达到只作 non_blocking 提示。"""
@@ -174,7 +174,7 @@ def _evaluate_citation_count(
 
 
 def _evaluate_recency(
-    state: dict[str, Any], min_recency_ratio: float
+    state: Mapping[str, Any], min_recency_ratio: float
 ) -> tuple[list[EvidenceDeficit], dict[str, Any], bool]:
     """年份窗口维度：窗口内论文占比。缺失年份视为窗口外（无法证明满足）。
     显式年份范围（year_range_explicit）未满足 → blocking。"""
@@ -215,7 +215,7 @@ def _evaluate_recency(
 
 
 def _evaluate_route_coverage(
-    state: dict[str, Any], route_balance_min_ratio: float
+    state: Mapping[str, Any], route_balance_min_ratio: float
 ) -> tuple[list[EvidenceDeficit], dict[str, Any], bool]:
     """路线覆盖维度：KEEP 路线证据数量均衡（最少/平均）。
 
@@ -287,7 +287,7 @@ def _evaluate_route_coverage(
 
 
 def _evaluate_quality(
-    state: dict[str, Any], peer_review_ratio_threshold: float
+    state: Mapping[str, Any], peer_review_ratio_threshold: float
 ) -> tuple[list[EvidenceDeficit], dict[str, Any], bool]:
     """质量维度：同行评审占比（peer_reviewed/likely_peer_reviewed / 已知状态）。
 
@@ -330,7 +330,7 @@ def _evaluate_quality(
     return [deficit], metrics, True
 
 
-def _route_evidence_volume_proxy(state: dict[str, Any]) -> float:
+def _route_evidence_volume_proxy(state: Mapping[str, Any]) -> float:
     """回退指标：KEEP 路线 evidence_sufficiency 均值（证据体量，非主张强度）。
 
     route_validator 的 evidence_sufficiency 有 dict（``{"score": x}``）和
@@ -358,7 +358,7 @@ def _route_evidence_volume_proxy(state: dict[str, Any]) -> float:
     return sum(scores) / len(scores)
 
 
-def _claim_support_metrics(state: dict[str, Any]) -> dict[str, Any]:
+def _claim_support_metrics(state: Mapping[str, Any]) -> dict[str, Any]:
     """主张级证据强度：strong/established 主张占比。
 
     直接复用 ``claim_plans`` 已算出的分级计数，使本门禁与 claim_plan /

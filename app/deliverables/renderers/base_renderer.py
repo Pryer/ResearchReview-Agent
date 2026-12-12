@@ -9,119 +9,138 @@ from __future__ import annotations
 
 import json
 import logging
-import re
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable
 
-from app.core.citation_syntax import (
-    extract_citation_ids as extract_normalized_citation_ids,
-    normalize_citation_syntax,
-)
-from app.core.text_quality import (
-    AGENT_PROCESS_LANGUAGE_RE,
-    EDITORIAL_LEAKAGE_RE,
-    detect_english_sentences,
-    detect_incomplete_fragments,
-    detect_token_only_fragments,
-    strip_evidence_meta_language,
-)
-from app.deliverables.few_shot_blueprints import (
-    get_plan_blueprints,
-    get_section_blueprint,
-)
+from app.core.citation_syntax import normalize_citation_syntax as normalize_citation_syntax
+from app.core.text_quality import AGENT_PROCESS_LANGUAGE_RE as AGENT_PROCESS_LANGUAGE_RE
+from app.core.text_quality import EDITORIAL_LEAKAGE_RE as EDITORIAL_LEAKAGE_RE
+from app.core.text_quality import detect_english_sentences as detect_english_sentences
+from app.core.text_quality import detect_incomplete_fragments as detect_incomplete_fragments
+from app.core.text_quality import detect_token_only_fragments as detect_token_only_fragments
+from app.core.text_quality import strip_evidence_meta_language as strip_evidence_meta_language
+from app.deliverables.few_shot_blueprints import get_plan_blueprints
+from app.deliverables.few_shot_blueprints import get_section_blueprint as get_section_blueprint
 from app.deliverables.registry import get_deliverable_spec
-from app.deliverables.renderers.section_rewriter import (
-    write_sections_in_chinese as _write_sections_in_chinese_impl,
+from app.deliverables.renderers.section_text import (
+    _AGENT_PROCESS_LANGUAGE_RE as _AGENT_PROCESS_LANGUAGE_RE,
 )
 from app.deliverables.renderers.section_text import (
-    _AGENT_PROCESS_LANGUAGE_RE,
-    _BOILERPLATE_CLAUSE_PATTERNS,
-    _EDITORIAL_LEAKAGE_RE,
-    _allocated_paper_ids,
+    _BOILERPLATE_CLAUSE_PATTERNS as _BOILERPLATE_CLAUSE_PATTERNS,
+)
+from app.deliverables.renderers.section_text import _EDITORIAL_LEAKAGE_RE as _EDITORIAL_LEAKAGE_RE
+from app.deliverables.renderers.section_text import _allocated_paper_ids as _allocated_paper_ids
+from app.deliverables.renderers.section_text import (
     _allocated_paper_ids_for_section,
-    _allocation_by_section,
-    _citation_ids,
-    _citation_recovery_paragraph,
     _citation_target_met,
-    _claim_constraints_for_title,
     _claim_plan_claims_by_paper,
-    _clean_route_title,
-    _clean_section_response,
-    _conservative_evidence_section,
     _cross_route_summary,
-    _deduplicate_boilerplate_clauses,
     _deduplicate_fallback_claims,
-    _english_residue_repair_prompt,
-    _english_sentences,
-    _ensure_citation_coverage,
-    _evidence_limited_section,
-    _first_sentence,
-    _has_body_text,
-    _heading,
-    _incomplete_section_fragments,
-    _is_safe_partial_section,
-    _merge_failed_or_missing_sections,
     _neutralize_evidence_self_reference,
-    _normalize_evidence_citations,
-    _normalize_fallback_claim,
-    _only_english_residue,
     _record_writer_diagnostic,
-    _render_claim_constraints,
-    _requires_cross_route_synthesis,
     _route_titles,
-    _safe_claim_for_body,
-    _safe_title_for_body,
-    _section_authorized_paper_ids,
-    _section_candidate_score,
     _section_heading,
-    _section_merge_score,
-    _section_rewrite_prompt,
     _split_fallback_sections,
-    _split_planned_sections,
     _status_overview_lead,
-    _strip_agent_process_clauses,
     _strip_evidence_meta_language,
-    _strip_stray_numeric_citations,
     _style_guidance,
     _survey_papers,
-    _synthesis_aspects,
-    _tidy_after_clause_removal,
-    _validate_rewritten_section,
 )
-from app.runtime_kernel import is_control_exception, submit_with_context
+from app.deliverables.renderers.section_text import _allocation_by_section as _allocation_by_section
+from app.deliverables.renderers.section_text import _citation_ids as _citation_ids
+from app.deliverables.renderers.section_text import (
+    _citation_recovery_paragraph as _citation_recovery_paragraph,
+)
+from app.deliverables.renderers.section_text import (
+    _claim_constraints_for_title as _claim_constraints_for_title,
+)
+from app.deliverables.renderers.section_text import _clean_route_title as _clean_route_title
+from app.deliverables.renderers.section_text import (
+    _clean_section_response as _clean_section_response,
+)
+from app.deliverables.renderers.section_text import (
+    _conservative_evidence_section as _conservative_evidence_section,
+)
+from app.deliverables.renderers.section_text import (
+    _deduplicate_boilerplate_clauses as _deduplicate_boilerplate_clauses,
+)
+from app.deliverables.renderers.section_text import (
+    _english_residue_repair_prompt as _english_residue_repair_prompt,
+)
+from app.deliverables.renderers.section_text import _english_sentences as _english_sentences
+from app.deliverables.renderers.section_text import (
+    _ensure_citation_coverage as _ensure_citation_coverage,
+)
+from app.deliverables.renderers.section_text import (
+    _evidence_limited_section as _evidence_limited_section,
+)
+from app.deliverables.renderers.section_text import _first_sentence as _first_sentence
+from app.deliverables.renderers.section_text import _has_body_text as _has_body_text
+from app.deliverables.renderers.section_text import _heading as _heading
+from app.deliverables.renderers.section_text import (
+    _incomplete_section_fragments as _incomplete_section_fragments,
+)
+from app.deliverables.renderers.section_text import (
+    _is_safe_partial_section as _is_safe_partial_section,
+)
+from app.deliverables.renderers.section_text import (
+    _merge_failed_or_missing_sections as _merge_failed_or_missing_sections,
+)
+from app.deliverables.renderers.section_text import (
+    _normalize_evidence_citations as _normalize_evidence_citations,
+)
+from app.deliverables.renderers.section_text import (
+    _normalize_fallback_claim as _normalize_fallback_claim,
+)
+from app.deliverables.renderers.section_text import _only_english_residue as _only_english_residue
+from app.deliverables.renderers.section_text import (
+    _render_claim_constraints as _render_claim_constraints,
+)
+from app.deliverables.renderers.section_text import (
+    _requires_cross_route_synthesis as _requires_cross_route_synthesis,
+)
+from app.deliverables.renderers.section_text import _safe_claim_for_body as _safe_claim_for_body
+from app.deliverables.renderers.section_text import _safe_title_for_body as _safe_title_for_body
+from app.deliverables.renderers.section_text import (
+    _section_authorized_paper_ids as _section_authorized_paper_ids,
+)
+from app.deliverables.renderers.section_text import (
+    _section_candidate_score as _section_candidate_score,
+)
+from app.deliverables.renderers.section_text import _section_merge_score as _section_merge_score
+from app.deliverables.renderers.section_text import (
+    _section_rewrite_prompt as _section_rewrite_prompt,
+)
+from app.deliverables.renderers.section_text import (
+    _split_planned_sections as _split_planned_sections,
+)
+from app.deliverables.renderers.section_text import (
+    _strip_agent_process_clauses as _strip_agent_process_clauses,
+)
+from app.deliverables.renderers.section_text import (
+    _strip_stray_numeric_citations as _strip_stray_numeric_citations,
+)
+from app.deliverables.renderers.section_text import _synthesis_aspects as _synthesis_aspects
+from app.deliverables.renderers.section_text import (
+    _tidy_after_clause_removal as _tidy_after_clause_removal,
+)
+from app.deliverables.renderers.section_text import (
+    _validate_rewritten_section as _validate_rewritten_section,
+)
+from app.runtime_kernel import is_control_exception
+from app.runtime_kernel import submit_with_context as submit_with_context
 from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
 
 logger = logging.getLogger(__name__)
 
 
-def _write_sections_in_chinese(
-    draft: str,
-    plan: WritingPlan,
-    state: dict[str, Any],
-    cards: list[dict[str, Any]],
-    llm,
-) -> str:
-    """逐节把证据草稿改写为中文综合文本，并保持引用集合不变。"""
-    from app.services.section_recovery_cache import cached_section, descriptor, enabled
-    from app.services.writer_support import (
-        normalize_writer_citations,
-        record_candidate,
-        substantive,
-    )
-
-    # WHY: 从当前模块命名空间动态读取 _validate_rewritten_section，保留测试
-    # 通过 monkeypatch.setattr(base_renderer, "_validate_rewritten_section", ...) 的替换接缝。
-    return _write_sections_in_chinese_impl(
-        draft,
-        plan,
-        state,
-        cards,
-        llm,
-        validate_fn=_validate_rewritten_section,
-        substantive_fn=substantive,
-        normalize_citations_fn=normalize_writer_citations,
-        record_candidate_fn=record_candidate,
-        cache_ops=(descriptor, cached_section, enabled),
-    )
+@dataclass(frozen=True)
+class RendererDependencies:
+    write_sections: Callable
+    normalize_writer_citations: Callable
+    record_candidate: Callable
+    substantive: Callable
+    validate_deliverable: Callable
 
 
 class BaseRenderer:
@@ -405,9 +424,15 @@ class BaseRenderer:
         state: dict[str, Any],
         cards: list[dict[str, Any]],
         safe_synthesis: list[dict[str, Any]],
-        llm=None,
+        llm,
+        *,
+        dependencies: RendererDependencies,
     ) -> str:
         """执行统一交付物生成策略：尝试模型逐节/整篇生成，未通过时回退到确定性渲染器。"""
+        normalize_writer_citations = dependencies.normalize_writer_citations
+        record_candidate = dependencies.record_candidate
+        validate_deliverable = dependencies.validate_deliverable
+        substantive = dependencies.substantive
         spec = get_deliverable_spec(plan.deliverable_type)
         display_names = {
             CoreDeliverableType.RESEARCH_BACKGROUND: "研究背景",
@@ -439,14 +464,12 @@ class BaseRenderer:
             or global_reference_target >= 20
         ):
             fallback = self.render_fallback(plan, safe_state, cards)
-            sectionwise = _write_sections_in_chinese(
+            sectionwise = dependencies.write_sections(
                 fallback, plan, state, cards, llm
             )
             sectionwise = _strip_evidence_meta_language(sectionwise)
-            from app.services.writer_support import normalize_writer_citations, record_candidate
             sectionwise, citation_issues = normalize_writer_citations(sectionwise, cards)
             state.setdefault('writer_attempt_issues', []).extend(citation_issues)
-            from app.tools.validate_deliverable import validate_deliverable
 
             sectionwise_validation = validate_deliverable(sectionwise, plan, state)
             state['selected_candidate_id'] = record_candidate(state, plan, 'sectionwise_assembled',
@@ -462,8 +485,6 @@ class BaseRenderer:
             # 最终质量门禁如实报告。此前这里有一个两分支都 return 的死条件。
             return sectionwise
 
-        from app.services.writer_support import record_candidate, normalize_writer_citations, substantive
-        from app.tools.validate_deliverable import validate_deliverable
         candidates = []
         trusted_numbers = {str(i): c["paper_id"] for i, c in enumerate(cards, 1)}
         def evaluate(raw, stage):

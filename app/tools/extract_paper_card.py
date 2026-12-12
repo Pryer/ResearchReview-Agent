@@ -6,15 +6,11 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
 import re
 from typing import Any, Callable, Dict, List, Optional
 
 from app.core.exceptions import PaperCardExtractionError
-from app.schemas.vector_schema import VectorIntegrityError, VectorStoreUnavailable
-from app.services.evidence_support import authorized_field_claim, literal_support
-from app.services.source_alignment import locate_quote
 from app.core.logger import get_logger
 from app.schemas.paper_schema import (
     AccessLevel,
@@ -25,6 +21,9 @@ from app.schemas.paper_schema import (
     PublicationStatus,
     VerificationStatus,
 )
+from app.schemas.vector_schema import VectorIntegrityError, VectorStoreUnavailable
+from app.services.evidence_support import authorized_field_claim, literal_support
+from app.services.source_alignment import locate_quote
 
 logger = get_logger(__name__)
 
@@ -116,9 +115,9 @@ def extract_from_full_text(
 ) -> PaperCard:
     """逐块摘录后确定性聚合；保留原文与处理覆盖，不追加聚合模型调用。"""
     from app.core.config import get_settings
-    from app.runtime_kernel import check_execution, is_control_exception
     from app.prompt.paper_card import CHUNK_FIELD_EXTRACTION_PROMPT
-    from app.schemas.paper_schema import ExtractionCoverage, ExtractionChunkRecord
+    from app.runtime_kernel import check_execution, is_control_exception
+    from app.schemas.paper_schema import ExtractionChunkRecord, ExtractionCoverage
     from app.tools.chunk_pdf import chunk_pdf, chunk_text_with_continuation
     from app.tools.chunk_retriever import retrieve_chunks
 
@@ -714,8 +713,9 @@ def batch_extract_paper_cards(
         return []
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    from app.runtime_kernel import submit_with_context
+
     from app.core.config import get_settings
+    from app.runtime_kernel import submit_with_context
 
     settings = get_settings()
     workers = max_workers or getattr(settings, "card_extraction_max_workers", 5)

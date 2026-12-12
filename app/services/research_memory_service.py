@@ -1,7 +1,9 @@
 """追加式历史归档及按游标增量构建的研究记忆。"""
 import json
 from uuid import uuid4
+
 from sqlalchemy import select
+
 from app.database.models import ResearchEventModel, ResearchMemoryModel
 from app.services.research_artifact_service import ResearchArtifactService
 

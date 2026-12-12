@@ -9,8 +9,7 @@ from __future__ import annotations
 import statistics
 import threading
 from collections import defaultdict, deque
-from typing import Any, Deque, Dict, List, Optional
-
+from typing import Any, Deque, Dict, List
 
 _MAX_SAMPLES_PER_NODE = 200
 

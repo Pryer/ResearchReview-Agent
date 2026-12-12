@@ -5,14 +5,13 @@
 
 from __future__ import annotations
 
-from app.runtime_kernel import is_control_exception, research_tool, submit_with_context
-
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from typing import Any, Dict, List
 
 from app.core.config import get_settings
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception, research_tool, submit_with_context
 from app.utils.date_utils import current_year
 
 logger = get_logger(__name__)

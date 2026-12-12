@@ -8,13 +8,14 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
+from app.core.citation_syntax import extract_citation_ids as extract_normalized_citation_ids
 from app.core.citation_syntax import (
-    extract_citation_ids as extract_normalized_citation_ids,
     normalize_citation_syntax,
     split_citation_group,
 )
-from app.core.exceptions import CitationGenerationError, CitationValidationError
+from app.core.exceptions import CitationGenerationError
 from app.core.logger import get_logger
+from app.runtime_kernel import is_control_exception
 from app.tools.venue_tiers import is_platform_placeholder_venue
 from app.utils.title_cleaner import clean_venue
 
@@ -94,7 +95,6 @@ def generate_reference(paper: Dict[str, Any], citation_style: str) -> str:
     year = paper.get("year", "")
     venue = _clean_venue(paper.get("venue", ""))
     doi = paper.get("doi", "")
-    url = paper.get("url", "")
 
     # arXiv 客户端对每条记录硬编码 venue="arXiv"，但同一记录可能已带出版方
     # DOI（正式发表后回填）。此时 "arXiv" 是错误刊名——渲染成 "[J]. arXiv"
@@ -204,6 +204,8 @@ def generate_references(papers: List[Dict[str, Any]], citation_style: str) -> Li
             if ref:
                 refs.append(ref)
         except Exception as e:
+            if is_control_exception(e):
+                raise
             raise CitationGenerationError(
                 f"Failed to generate reference for {paper.get('paper_id') or 'unknown'}: {e}"
             ) from e
@@ -435,7 +437,6 @@ def generate_and_validate_citations(
         review_text = re.sub(r"\[([^\]\r\n]+)\]", _resolve_numeric, review_text)
 
     ordered_ids = extract_citation_ids(review_text)
-    cited_ids = set(ordered_ids)
     # GB/T 7714 顺序编码制：编号必须按正文首现顺序分配，而不是按证据
     # 卡片列表顺序；参考文献表顺序与正文编号一一对应。
     reference_papers = [
@@ -454,8 +455,9 @@ def generate_and_validate_citations(
 
     if llm and not validation["valid"]:
         try:
-            from app.prompt.citation import CITATION_CHECK_PROMPT
             import json
+
+            from app.prompt.citation import CITATION_CHECK_PROMPT
             prompt = CITATION_CHECK_PROMPT.format(
                 review_text=review_text[:3000],
                 references_json=json.dumps(references, ensure_ascii=False),
@@ -465,6 +467,8 @@ def generate_and_validate_citations(
             # 合并结果
             validation["llm_suggestions"] = llm_validation.get("suggestions", [])
         except Exception as e:
+            if is_control_exception(e):
+                raise
             logger.debug("LLM citation check failed: %s", e)
 
     citation_map = {

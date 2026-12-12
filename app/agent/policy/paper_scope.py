@@ -1,5 +1,6 @@
 """论文子集只用于局部抽卡；范围外产物由统一合并器保留。"""
 import copy
+
 from app.database.runtime_repository import RuntimeConflict
 
 LISTS = ('candidate_papers', 'ranked_papers', 'paper_details', 'paper_cards')

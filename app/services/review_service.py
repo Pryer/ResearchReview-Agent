@@ -6,21 +6,17 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from sqlalchemy.orm import Session
 
 from app.core.logger import get_logger
 from app.database.repositories import PaperCardRepository, PaperRepository, ReviewRepository
-from app.schemas.paper_schema import PaperCard
 from app.schemas.review_schema import LiteratureReview, ReviewRequest, ReviewSection
 from app.services.llm_service import LLMService
 from app.services.paper_service import PaperService
 from app.tools.cluster_papers import cluster_papers
-from app.tools.extract_paper_card import extract_paper_card
 from app.tools.generate_citation import generate_and_validate_citations
-from app.tools.rank_papers import deduplicate_and_rank
-from app.tools.search_papers import search_papers
 from app.tools.verify_claims import verify_review_claims
 
 logger = get_logger(__name__)

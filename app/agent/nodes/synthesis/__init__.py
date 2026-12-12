@@ -12,34 +12,33 @@ tests/test_generation_quality_gate.py 和 tests/test_writing_action_boundaries.p
 
 from __future__ import annotations
 
-from app.core.config import get_review_threshold_policy, get_settings
-
-from app.agent.nodes.synthesis.taxonomy import (
-    validate_routes_node,
-    cluster_node,
-    _remediate_invalid_taxonomy,
-)
 from app.agent.nodes.synthesis.citation_allocation import (
-    _global_deliverable_citation_quotas,
-    _citation_allocation_budget,
-    _claim_authorized_paper_ids,
-    _is_two_part_background_status_request,
     _backfill_global_citation_union,
-    _plan_citation_allocation,
+    _citation_allocation_budget,
     _citation_section_fit_score,
+    _claim_authorized_paper_ids,
+    _global_deliverable_citation_quotas,
+    _is_two_part_background_status_request,
+    _plan_citation_allocation,
 )
 from app.agent.nodes.synthesis.deliverable_generation import (
     _with_display_number,
     generate_deliverables_node,
 )
+from app.agent.nodes.synthesis.final_answer import (
+    _assemble_answer,
+    final_answer_node,
+)
 from app.agent.nodes.synthesis.quality_gate import (
     _apply_final_quality_gate,
     _global_gate_warning_banner,
 )
-from app.agent.nodes.synthesis.final_answer import (
-    final_answer_node,
-    _assemble_answer,
+from app.agent.nodes.synthesis.taxonomy import (
+    _remediate_invalid_taxonomy,
+    cluster_node,
+    validate_routes_node,
 )
+from app.core.config import get_review_threshold_policy, get_settings
 
 __all__ = [
     "get_review_threshold_policy",

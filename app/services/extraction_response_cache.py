@@ -1,10 +1,11 @@
 """Atomic source-bound chunk responses; failed attempts are recorded, never treated as evidence."""
-from pathlib import Path
 import hashlib
 import json
 import os
 import tempfile
 import time
+from pathlib import Path
+
 
 class ExtractionResponseCache:
     def __init__(self,settings,paper,parsed_text,prompt):
@@ -22,15 +23,19 @@ class ExtractionResponseCache:
         try:
             value=json.loads((self.root/f"{key}.json").read_text(encoding="utf-8"))
             return value.get("data") if value.get("status")=="success" else None
-        except (OSError,ValueError,TypeError):return None
+        except (OSError,ValueError,TypeError):
+            return None
     def put(self,key,data=None,*,error=""):
         self.root.mkdir(parents=True,exist_ok=True)
         name=None
         try:
             with tempfile.NamedTemporaryFile(dir=self.root,suffix=".tmp",mode="w",encoding="utf-8",delete=False) as f:
-                name=f.name;json.dump({"status":"failed" if error else "success","data":data,
+                name=f.name
+                json.dump({"status":"failed" if error else "success","data":data,
                     "error_type":error,"at":time.time()},f,ensure_ascii=False)
-                f.flush();os.fsync(f.fileno())
+                f.flush()
+                os.fsync(f.fileno())
             os.replace(name,self.root/f"{key}.json")
         finally:
-            if name and os.path.exists(name):os.unlink(name)
+            if name and os.path.exists(name):
+                os.unlink(name)

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.config import get_review_threshold_policy
 
@@ -22,7 +22,7 @@ ROUTE_BASED_DELIVERABLES = ("research_status", "related_work", "narrative_review
 _COMPETING_WORK_MARKERS = ("competing", "competitor", "baseline", "竞争", "对比", "基线")
 
 
-def _route_ids(state: dict[str, Any]) -> list[str]:
+def _route_ids(state: Mapping[str, Any]) -> list[str]:
     """收集所有需要目标的路线，包含 SPLIT 产出的子路线。
 
     WHY: ``validated_routes`` 是验证后的权威路线集合。SPLIT/MERGE 之后父路线已
@@ -55,7 +55,7 @@ def _route_ids(state: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def _route_name(state: dict[str, Any], route_id: str) -> str:
+def _route_name(state: Mapping[str, Any], route_id: str) -> str:
     from app.agent.candidate_routes import route_definitions
 
     for source in (
@@ -71,7 +71,7 @@ def _route_name(state: dict[str, Any], route_id: str) -> str:
     return ""
 
 
-def _is_competing_work_route(state: dict[str, Any], route_id: str) -> bool:
+def _is_competing_work_route(state: Mapping[str, Any], route_id: str) -> bool:
     """判断该路线是否承担竞争工作比较职责。
 
     只读已有标签：路线自身的 evidence_role / route_role，或名称中的显式标记。
@@ -92,7 +92,7 @@ def _is_competing_work_route(state: dict[str, Any], route_id: str) -> bool:
     return any(marker in name for marker in _COMPETING_WORK_MARKERS)
 
 
-def derive_route_core_targets(state: dict[str, Any]) -> dict[str, int]:
+def derive_route_core_targets(state: Mapping[str, Any]) -> dict[str, int]:
     """按交付物类型派生每条路线的核心证据目标篇数。
 
     只有走路线体系的交付物才有独立目标。其他情况返回空字典，表示"不额外设
@@ -144,7 +144,7 @@ def derive_route_core_targets(state: dict[str, Any]) -> dict[str, int]:
 
 
 def route_diversity_deficits(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     route_core_papers: dict[str, list[str]],
 ) -> dict[str, dict[str, Any]]:
     """叙述性综述额外要求年份跨度；缺口单独记录，不并入篇数目标。

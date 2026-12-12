@@ -9,11 +9,16 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from typing import Any
+from typing import Any, Mapping
 
 from app.core.json_utils import parse_json_object
 from app.core.logger import get_logger
-from app.core.source_capabilities import is_chinese_query, is_generic_search_keyword, sanitize_search_keyword
+from app.core.source_capabilities import (
+    is_chinese_query,
+    is_generic_search_keyword,
+    sanitize_search_keyword,
+)
+from app.runtime_kernel import is_control_exception
 from app.schemas.recovery_schema import (
     EvidenceGapReport,
     RecoveryAction,
@@ -37,10 +42,10 @@ _RESOLVED_STRUCTURAL_ACTIONS = {
 }
 
 
-def route_recovery_stop_reason(state: dict[str, Any]) -> str:
+def route_recovery_stop_reason(state: Mapping[str, Any]) -> str:
     """调度与执行共用的恢复边界；耗尽后不再调用模型重复诊断。"""
-    from app.core.config import get_settings
     from app.agent.recovery.generation_recovery import recovery_action_count
+    from app.core.config import get_settings
 
     settings = get_settings()
     if not settings.enable_evidence_recovery or state.get("allow_evidence_expansion") is False:
@@ -54,7 +59,7 @@ def route_recovery_stop_reason(state: dict[str, Any]) -> str:
     return ""
 
 
-def should_repair_citation_gap(state: dict[str, Any]) -> bool:
+def should_repair_citation_gap(state: Mapping[str, Any]) -> bool:
     """引用补检索的真实执行条件；阻断说明不视为可修复正文。"""
     from app.core.citation_syntax import extract_citation_ids
 
@@ -69,7 +74,7 @@ def should_repair_citation_gap(state: dict[str, Any]) -> bool:
     return bool(0 < cited < required and (state.get("candidate_papers") or state.get("paper_details")))
 
 
-def targeted_search_kind(state: dict[str, Any]) -> str:
+def targeted_search_kind(state: Mapping[str, Any]) -> str:
     if state.get("allow_evidence_expansion") is False or state.get("pending_evidence_recovery"):
         return ""
     # WHY: 成文引用修复与路线补搜使用不同边界；路线耗尽不能误禁尚未尝试的引用修复。
@@ -125,7 +130,7 @@ def _token_novelty(tokens, history):
     return 1.0 - similarity
 
 
-def _source_health(state: dict[str, Any]) -> str:
+def _source_health(state: Mapping[str, Any]) -> str:
     diagnostics = state.get("source_diagnostics") or []
     outcomes = [
         str(
@@ -213,7 +218,7 @@ def _regenerated_route_queries(
     return regenerated or base
 
 
-def _route_query_anchors(state: dict[str, Any]) -> dict[bool, str]:
+def _route_query_anchors(state: Mapping[str, Any]) -> dict[bool, str]:
     """Select one known topic anchor per language from the prepared search plan."""
     if "candidate_routes" not in state:
         return {}
@@ -223,11 +228,11 @@ def _route_query_anchors(state: dict[str, Any]) -> dict[bool, str]:
     for query, role in (state.get("scope_query_roles") or {}).items():
         if role == "topic_recall":
             values.append(query)
-    anchors = {}
+    anchors: dict[bool, str] = {}
     for value in values:
         if isinstance(value, dict):
             value = value.get("keyword") or value.get("query")
-        clean = sanitize_search_keyword(value)
+        clean = sanitize_search_keyword(str(value or ""))
         if clean and not is_generic_search_keyword(clean) and _query_tokens(clean):
             anchors.setdefault(is_chinese_query(clean), clean)
     return anchors
@@ -256,7 +261,7 @@ def _scoped_route_candidates(route, anchors):
     terms.extend(concepts)
     terms.extend(route.get("search_queries") or [])
     terms.append(route.get("name") or "")
-    queries = {}
+    queries: dict[frozenset[str], str] = {}
     for term in terms:
         scoped = _scoped_query(term, anchors)
         if scoped:
@@ -266,10 +271,9 @@ def _scoped_route_candidates(route, anchors):
     return sorted(queries.values(), key=is_chinese_query)
 
 
-def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
-    from app.agent.route_targets import derive_route_core_targets, route_diversity_deficits
-
+def _deterministic_route_gaps(state: Mapping[str, Any], *, min_novelty: float) -> list[RouteEvidenceGap]:
     from app.agent.candidate_routes import route_definitions
+    from app.agent.route_targets import derive_route_core_targets, route_diversity_deficits
 
     # WHY: SPLIT 产出的子路线（{parent}_S{i}）和 scope 修订后的路线不在
     # provisional_routes 里，只用它建 route_map 会让这些路线永远诊断不出缺口。
@@ -290,13 +294,6 @@ def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
         if route.get("route_id")
     }
     diversity = route_diversity_deficits(state, core_papers)
-    settings_min_novelty = 0.0
-    try:
-        from app.core.config import get_settings
-
-        settings_min_novelty = float(get_settings().evidence_recovery_min_query_novelty)
-    except Exception:  # pragma: no cover - 配置不可用时退回无门槛
-        settings_min_novelty = 0.0
     historical = list(state.get("searched_keywords") or [])
     anchors = _route_query_anchors(state)
     gaps: list[RouteEvidenceGap] = []
@@ -373,7 +370,7 @@ def _deterministic_route_gaps(state: dict[str, Any]) -> list[RouteEvidenceGap]:
             metrics=scores,
             suggested_queries=(
                 _scoped_route_candidates(route, anchors) if anchors
-                else _regenerated_route_queries(route, historical, settings_min_novelty)
+                else _regenerated_route_queries(route, historical, min_novelty)
             ),
             structurally_resolved=resolved,
             core_evidence_count=core_count,
@@ -430,14 +427,20 @@ def _merge_llm_diagnosis(
 
 
 def diagnose_evidence_gaps(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     llm=None,
 ) -> EvidenceGapReport:
     """用确定性指标建立事实底座，再让 LLM 补充术语和语义原因。"""
     validation = state.get("route_validation_report") or {}
     coverage = validation.get("coverage") or {}
     coverage_score = float(coverage.get("evidence_understood_rate") or 0.0)
-    gaps = _deterministic_route_gaps(state)
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    min_novelty = float(settings.evidence_recovery_min_query_novelty)
+    if not 0 <= min_novelty <= 1:
+        raise ValueError("evidence_recovery_min_query_novelty must be in [0, 1]")
+    gaps = _deterministic_route_gaps(state, min_novelty=min_novelty)
     deterministic_queries = {gap.route_id: gap.suggested_queries for gap in gaps}
     source_health = _source_health(state)
     diagnosis_source = "deterministic"
@@ -495,6 +498,8 @@ def diagnose_evidence_gaps(
                         ]))
                 diagnosis_source = "hybrid"
         except Exception as exc:  # 诊断可降级，检索证据不受影响
+            if is_control_exception(exc):
+                raise
             logger.warning("LLM evidence gap diagnosis failed; using metrics: %s", exc)
             notes.append(f"LLM diagnosis unavailable: {type(exc).__name__}")
 
@@ -506,15 +511,13 @@ def diagnose_evidence_gaps(
             RouteGapType.SEARCH_PRECISION_GAP,
         }
     ]
-    from app.core.config import get_settings
-
     from app.agent.candidate_routes import route_definitions
 
     route_count = len(route_definitions(state))
     systemic_gap = bool(
         route_count
         and len(search_gaps) / route_count
-        >= get_settings().evidence_recovery_scope_gap_ratio
+        >= settings.evidence_recovery_scope_gap_ratio
     )
     scope_revision_recommended = bool(
         source_health != "unavailable"
@@ -542,7 +545,7 @@ def diagnose_evidence_gaps(
 
 
 def decide_recovery(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     report: EvidenceGapReport,
     *,
     max_rounds: int,
@@ -552,6 +555,12 @@ def decide_recovery(
     max_queries: int,
 ) -> RecoveryDecision:
     """根据报告和预算做确定性决策；LLM 无权增加循环预算。"""
+    if report.diagnosis_source == "failed":
+        return RecoveryDecision(
+            action=RecoveryAction.DEGRADE,
+            status=RecoveryStatus.DEGRADED,
+            reason="证据缺口诊断失败，证据覆盖情况待核实。",
+        )
     if not report.needs_recovery:
         return RecoveryDecision(
             action=RecoveryAction.CONTINUE,
@@ -739,7 +748,7 @@ def decide_recovery(
 
 
 def revise_scope_framework(
-    state: dict[str, Any],
+    state: Mapping[str, Any],
     report: EvidenceGapReport,
     llm,
 ) -> dict[str, Any]:
@@ -782,6 +791,8 @@ def revise_scope_framework(
             "provisional_routes": routes,
         }
     except Exception as exc:
+        if is_control_exception(exc):
+            raise
         logger.warning("Scope framework revision failed: %s", exc)
         return {}
 

@@ -12,6 +12,7 @@ from app.core.config import get_settings
 from app.core.json_utils import parse_json_object
 from app.core.logger import get_logger
 from app.prompt.research_query_rewrite import RESEARCH_QUERY_REWRITE_PROMPT
+from app.runtime_kernel import is_control_exception
 from app.schemas.research_plan_schema import ResearchQueryRewrite
 
 logger = get_logger(__name__)
@@ -69,6 +70,8 @@ def rewrite_research_query(
                 # WHY: 校验失败只允许一次带反馈的修正，避免澄清入口形成无界 LLM 重试。
                 prompt += "\n上次改写未保留用户显式约束，或加入了未授权排除项。请重新返回忠实改写。"
         except Exception as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning("Research query rewrite failed; preserving user text: %s", exc)
             validation_issues.append("rewrite_invocation_failed")
     if source == "conservative_merge" and not _preserves_constraints(
@@ -148,7 +151,6 @@ def _preserves_constraints(
         return False
     if years is None and resulting.year_range_explicit:
         return False
-    from app.agent.slot_extractor import extract_requested_sections
 
     requested = set(expected.get("requested_sections") or [])
     if requested and not requested.issubset(resulting.requested_sections or []):

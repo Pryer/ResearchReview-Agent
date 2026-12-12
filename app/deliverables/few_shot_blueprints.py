@@ -11,7 +11,6 @@ from typing import Any
 
 from app.schemas.deliverable_schema import CoreDeliverableType, WritingPlan
 
-
 _BLUEPRINTS: dict[CoreDeliverableType, dict[str, dict[str, Any]]] = {
     CoreDeliverableType.RESEARCH_BACKGROUND: {
         "problem_context": {

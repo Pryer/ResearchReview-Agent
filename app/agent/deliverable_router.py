@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from app.deliverables.registry import get_deliverable_spec
 from app.schemas.agent_schema import IntentType
@@ -50,10 +50,10 @@ def resolve_core_deliverables(
 
 def extract_user_paper_profile(
     text: str,
-    existing: dict[str, Any] | None = None,
+    existing: Mapping[str, Any] | None = None,
 ) -> UserPaperProfile:
     existing = existing or {}
-    legacy = existing.get("our_work") if "our_work" in existing else existing
+    legacy = existing.get("our_work", existing) or {}
     profile = UserPaperProfile(
         research_problem=str(legacy.get("research_problem") or "").strip(),
         proposed_method=str(
@@ -163,13 +163,13 @@ def check_deliverable_readiness(
                 and non_fallback_theme_count < 2
             ):
                 insufficient.append("动态分类包含兜底主题，无法直接用于生成研究现状")
-                
+
         elif requested in {
             CoreDeliverableType.RESEARCH_STATUS,
             CoreDeliverableType.NARRATIVE_REVIEW,
         } and len(themes) < 2:
             insufficient.append("当前证据未形成至少两条可区分的研究路线")
-            
+
         if requested == CoreDeliverableType.NARRATIVE_REVIEW and insufficient:
             downgrade = CoreDeliverableType.RESEARCH_STATUS
         elif requested == CoreDeliverableType.RESEARCH_STATUS and insufficient:
@@ -186,7 +186,7 @@ def check_deliverable_readiness(
     )
 
 
-def unconfirmed_reference_ids(state: dict[str, Any]) -> set[str]:
+def unconfirmed_reference_ids(state: Mapping[str, Any]) -> set[str]:
     """返回仅经规则回填、未经 LLM 语义确认的论文 ID 集合。
 
     WHY: ``rule_screened_reserve`` 是重排阶段为凑够 ``minimum_required`` 而按

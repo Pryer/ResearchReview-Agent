@@ -1,5 +1,6 @@
 """静态能力模板；每次执行仍需动态状态与参数准入。"""
 from dataclasses import dataclass
+
 from app.schemas.agent_task_schema import AgentRole
 
 

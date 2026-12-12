@@ -7,16 +7,14 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
+from app.agent.quality_recovery_policy import concrete_quality_input, forbidden_quality_actions
+from app.agent.query_rewrite import rewrite_research_query
 from app.agent.topic_disambiguation import (
     analyze_topic_ambiguity,
     resolve_scope,
     resolve_scope_conversational,
 )
-from app.agent.query_rewrite import rewrite_research_query
-from app.services.research_session_store import ResearchSessionStore
 from app.schemas.agent_schema import AgentRequest, ResearchRevisionRequest
-from app.services.research_execution_service import with_artifact_store
-from app.agent.quality_recovery_policy import concrete_quality_input, forbidden_quality_actions
 from app.services.quality_decision_handlers import (
     QualityDecisionContext,
     check_quality_action_denied,
@@ -30,17 +28,17 @@ from app.services.quality_decision_handlers import (
     handle_unparseable_quality_decision,
     reconcile_quality_decision_context,
 )
-
 from app.services.quality_decision_parser import (
     QUALITY_DECISION_OPTIONS as _QUALITY_DECISION_OPTIONS,
-    QUALITY_DECISION_ORDER as _QUALITY_DECISION_ORDER,
-    build_quality_clarification as _build_quality_clarification,
-    extract_paper_count as _extract_paper_count,
-    extract_years as _extract_years,
-    parse_quality_decision as _parse_quality_decision_impl,
-    quality_option_label as _quality_option_label,
 )
-
+from app.services.quality_decision_parser import (
+    build_quality_clarification as _build_quality_clarification,
+)
+from app.services.quality_decision_parser import (
+    parse_quality_decision as _parse_quality_decision_impl,
+)
+from app.services.research_execution_service import with_artifact_store
+from app.services.research_session_store import ResearchSessionStore
 
 # WHY: 预算耗尽/截止/租约失权是硬性执行停止，代表系统已无法继续自动工作。
 # 会话结算必须如实呈现该停止原因，不能再转成质量澄清——否则用户被要求重新
@@ -75,8 +73,8 @@ def _terminal_status_for_exception(exc: BaseException) -> str:
     透传边界，但它不是用户取消，必须记 failed；否则前端显示"已取消"会掩盖
     真实失权原因，且与 job 服务的 stale→failed 分类不一致。
     """
-    from app.agent.graph import AgentCancelledError
     from app.agent.execution_budget import AgentExecutionStale
+    from app.agent.graph import AgentCancelledError
 
     if isinstance(exc, AgentExecutionStale):
         return "failed"
@@ -179,8 +177,8 @@ class ResearchConversationService:
         history = list(state.get("conversation_history") or [])
         history.append({"role": "user", "content": request.user_query, "type": "checkpoint_resume"})
         state["conversation_history"] = self._retain_history(history)
-        from app.agent.graph import _run_autonomous_pipeline
         from app.agent.evidence_invalidation import prepare_resumed_card_rebuild
+        from app.agent.graph import _run_autonomous_pipeline
         from app.agent.orchestration import normalize_orchestration_mode
 
         normalize_orchestration_mode(editable)
@@ -573,8 +571,8 @@ class ResearchConversationService:
         editable["user_operation_sequence"] = int(editable.get("user_operation_sequence") or 0) + 1
         editable.pop("result_status", None)
         editable.pop("clarification", None)
-        from app.agent.slot_extractor import extract_slots
         from app.agent.research_semantic_parser import parse_research_semantics
+        from app.agent.slot_extractor import extract_slots
         slots = extract_slots(answer, editable.get("intent") or "generate_review")
         updated_request = dict(editable.get("research_request") or {})
         keys = []
@@ -1612,8 +1610,8 @@ class ResearchConversationService:
                 runner_kwargs["progress_callback"] = self.progress_callback
             result = self.agent_runner(query, **runner_kwargs)
         except Exception as exc:
-            from app.agent.graph import AgentCancelledError
             from app.agent.execution_budget import AgentExecutionStale
+            from app.agent.graph import AgentCancelledError
 
             # WHY: 租约失效（AgentExecutionStale）继承 AgentCancelledError 以
             # 复用透传，但语义是 failed：它不是用户主动取消。

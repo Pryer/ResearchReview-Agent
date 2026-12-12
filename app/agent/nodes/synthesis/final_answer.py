@@ -2,38 +2,25 @@
 
 from __future__ import annotations
 
-import json
-import math
-import re
 import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING
 
-from app.agent.decorators import node, optional, provides, requires
+from app.agent.decorators import node, optional, provides
 from app.agent.execution_budget import is_control_exception
 from app.agent.nodes.base import (
-    _compact_debug_value,
-    _latest_step,
-    _needs_current_time_tool,
-    _paper_debug_item,
-    _paper_identity_key,
     _preview_text,
-    _select_branch_diverse_keywords,
-    _select_search_keywords,
-    _summarize_papers,
     append_step,
 )
+from app.agent.nodes.synthesis.quality_gate import _global_gate_warning_banner
 from app.agent.public_errors import FINAL_ANSWER_FAILURE_MESSAGE
-from app.core.config import get_review_threshold_policy, get_settings
+from app.core.config import get_review_threshold_policy
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState
 
 logger = get_logger(__name__)
 
-from app.agent.nodes.synthesis.quality_gate import _global_gate_warning_banner
 
 
 
@@ -140,7 +127,7 @@ def _assemble_answer(state: "ResearchAgentState") -> str:
                     f"[{index}] {reference}"
                     for index, reference in enumerate(references, 1)
                 )
-            return warning_banner + draft + reference_block
+            return _global_gate_warning_banner(state) + warning_banner + draft + reference_block
 
         # 原有硬拦截逻辑
         if quality_gate.get("phase") == "pre_generation" and state.get("review"):

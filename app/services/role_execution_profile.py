@@ -1,6 +1,7 @@
 """可恢复的角色模型/提示身份；地址仅参与哈希，运行报告不保存连接信息。"""
 import hashlib
 import json
+
 from app.core.config import get_settings
 
 
@@ -11,9 +12,9 @@ def bind_role(llm, role):
 
 def execution_profile(llm, role):
     settings = get_settings()
+    from app.agent.tool_registry import tools_for_role
     from app.core.role_model_profiles import profile_for
     from app.prompt.agent_system import SYSTEM_PROMPTS
-    from app.agent.tool_registry import tools_for_role
     profile = profile_for(role)
     primary = {name: getattr(llm, name, getattr(settings, 'llm_' + name, None)) for name in (
         'provider', 'model', 'base_url', 'temperature', 'max_tokens', 'control_plane_max_tokens',

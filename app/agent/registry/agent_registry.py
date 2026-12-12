@@ -1,5 +1,6 @@
 """专业能力从 Action owner 派生，避免维护第二份权限列表。"""
 from dataclasses import dataclass
+
 from app.agent.action_registry import ACTION_REGISTRY
 from app.schemas.agent_task_schema import AgentRole
 

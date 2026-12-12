@@ -1,15 +1,16 @@
 """核验身份、问题反馈与Controller提交阶段的质量比较。"""
 import copy
+
 from app.schemas.check_schema import CheckReport, ResultIssue, SuggestedAction
 
 
 def check_input_fingerprint(state):
-    from app.agent.context_builder import _stable_hash
     from app.agent.claim_plan import CLAIM_SUPPORT_POLICY_VERSION
-    from app.services.evidence_support import EVIDENCE_POLICY_VERSION
-    from app.tools.verify_claims import _ENTAILMENT_VERIFIER_VERSION
-    from app.services.rag_runtime import RAG_PIPELINE_VERSION
+    from app.agent.context_builder import _stable_hash
     from app.core.config import get_settings
+    from app.services.evidence_support import EVIDENCE_POLICY_VERSION
+    from app.services.rag_runtime import RAG_PIPELINE_VERSION
+    from app.tools.verify_claims import _ENTAILMENT_VERIFIER_VERSION
     # WHY: 报告与调度字段不属于检查输入；所有影响事实、授权及交付的依赖均参与绑定。
     keys = ("review", "related_work", "introduction", "paper_cards", "paper_details", "parsed_papers",
             "claim_plans", "writing_plans", "citation_source_text", "citation_rendered_text",
@@ -36,8 +37,8 @@ def check_is_current(state):
 
 
 def build_check_report(state, fingerprint, *, failure=""):
-    from app.core.config import get_settings
     from app.agent.claim_plan import claim_source_strength_violations
+    from app.core.config import get_settings
     verification = state.get("claim_verification") or {}
     gate = state.get("quality_gate") or {}
     incomplete = bool(failure or not gate or not str(state.get("review") or "").strip()
@@ -149,7 +150,11 @@ def settle_checked_candidate(state):
         return  # 兼容旧操作适配器；生产核验入口始终生成报告。
     if not check_is_current(state):
         raise ValueError("check report does not match current candidate and evidence")
-    from app.agent.graph import _draft_fingerprint, _GENERATION_PRODUCT_KEYS, _snapshot_generation_products
+    from app.agent.graph import (
+        _GENERATION_PRODUCT_KEYS,
+        _draft_fingerprint,
+        _snapshot_generation_products,
+    )
     state["pending_result_validation"] = False
     state["autonomous_verified_fingerprint"] = _draft_fingerprint(state)
     previous = state.pop("pending_generation_previous", None)

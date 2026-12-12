@@ -14,8 +14,8 @@ from app.schemas.deliverable_schema import (
     WritingPlan,
     WritingSection,
 )
-from app.tools.cluster_papers import semantic_route_label
 from app.services.evidence_support import authorized_field_claim, independent_spans
+from app.tools.cluster_papers import semantic_route_label
 
 _FALLBACK_THEME_RE = re.compile(r"其他|其它|未分类|兜底|other|misc", re.I)
 _YEAR_FOCUS_RE = re.compile(r"\d{4}\s*年?(?:\s*[-~—–到至]\s*\d{4}\s*年?)?")
@@ -238,7 +238,7 @@ def _build_background_plan(
         ("limitations", "既有方式及其限制", f"概括与{topic}直接相关的既有方式及证据明确支持的限制"),
         ("development", "研究发展条件", f"说明推动{topic}发展的理论、方法、数据或技术条件"),
         ("importance", "研究对象与价值", f"说明{topic}的研究对象为何重要及其理论或实践价值"),
-        ("challenges", "待解决问题", f"归纳现有证据能够支持的主要挑战，不套用通用研究空白"),
+        ("challenges", "待解决问题", "归纳现有证据能够支持的主要挑战，不套用通用研究空白"),
     ]
     dynamic_goals = [
         (
@@ -551,7 +551,6 @@ def _theme_section(
     minimum_unique_references: int = 0,
 ) -> WritingSection:
     paper_ids = [str(x) for x in synthesis.get("paper_ids") or []]
-    theme_name = str(synthesis.get("theme_name") or "研究路线")
     purpose = "综合该路线的共同问题、主要方法、代表性进展和证据明确支持的不足，不逐篇介绍"
     if dtype == CoreDeliverableType.RESEARCH_STATUS:
         purpose += "；仅在具有可靠地域证据时比较国内外研究，不根据论文语言猜测地域"

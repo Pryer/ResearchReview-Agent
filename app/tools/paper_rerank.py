@@ -11,9 +11,9 @@ from __future__ import annotations
 from typing import Any, Dict, Sequence
 
 from app.core.config import get_settings
+from app.core.logger import get_logger
 from app.prompt.paper_screening import build_paper_screening_prompt
 from app.schemas.retrieval_schema import fingerprint
-from app.core.logger import get_logger
 from app.tools.paper_matching import term_matches_haystack
 from app.tools.screening_context import SCREENING_CONTEXT_VERSION, select_abstract_context
 
@@ -219,229 +219,33 @@ def llm_rerank_papers(
         batch = candidates[i : i + batch_size]
         batch_start = i + len(batch)
         batch_retained_before = len(all_scored)
-        items_payload = []
-        abstract_budget = min(settings.paper_screening_abstract_chars,
-                              settings.paper_screening_batch_abstract_chars // len(batch))
-        for idx, p in enumerate(batch):
-            paper_id = str(p.get("paper_id") or f"p_{i + idx}")
-            p["_rerank_id"] = paper_id
-            abstract, context = select_abstract_context(str(p.get("abstract") or ""), abstract_budget)
-            item = {
-                "paper_id": paper_id,
-                "title": str(p.get("title") or ""),
-                "abstract": abstract,
-                "abstract_context": context,
-            }
-            if p.get("_anchor_low_confidence"):
-                item["relevance_hint"] = (
-                    "该论文仅通过词法宽松匹配或语言护栏放行，未经主题锚点硬确认，"
-                    "可能偏题；请严格核验其核心研究问题与主题的契合度，"
-                    "若只有场景或方法邻接关系，应判为 indirect 或 exclude。"
-                )
-            items_payload.append(item)
+        scores_map, batch_llm_call_count, batch_screening_cache_hits = _screen_batch(
+            batch=batch,
+            batch_start=i,
+            topic=topic,
+            scope=scope,
+            required_conditions=required_conditions,
+            screening_protocol=screening_protocol,
+            settings=settings,
+            llm=llm,
+            screening_cache=screening_cache,
+            cache_namespace=cache_namespace,
+            strict_provider_errors=strict_provider_errors,
+        )
+        llm_call_count += batch_llm_call_count
+        screening_cache_hits += batch_screening_cache_hits
 
-        screening_spec = screening_protocol or {
-            "legacy_selected_scope": scope or {},
-        }
-        cache_keys = {
-            item["paper_id"]: fingerprint((SCREENING_CONTEXT_VERSION,
-                settings.paper_screening_abstract_chars, settings.paper_screening_batch_abstract_chars,
-                cache_namespace, item["paper_id"], item["abstract"], item["abstract_context"],
-                item["title"], str(batch[index].get("abstract") or ""),
-                item.get("relevance_hint")))
-            for index, item in enumerate(items_payload)
-        } if screening_cache is not None and cache_namespace else {}
-        scores_map = {
-            item["paper_id"]: screening_cache[cache_keys[item["paper_id"]]]
-            for item in items_payload
-            if cache_keys and cache_keys[item["paper_id"]] in screening_cache
-        }
-        screening_cache_hits += len(scores_map)
-        if screening_cache is not None:
-            for paper_id in scores_map:
-                key = cache_keys[paper_id]
-                # WHY: 命中刷新访问顺序，热点准入不应被FIFO驱逐后重复付费判定。
-                screening_cache[key] = screening_cache.pop(key)
-        pending_items = [item for item in items_payload if item["paper_id"] not in scores_map]
-        if pending_items:
-            prompt = build_paper_screening_prompt(
-                topic, screening_spec, pending_items, required_conditions
-            )
-            try:
-                response = llm.complete(
-                    prompt,
-                    response_format="json_object",
-                    temperature=0.0,
-                    operation="llm_rerank_papers",
-                )
-                llm_call_count += 1
-                raw = response if isinstance(response, str) else str(response)
-                from app.core.json_utils import parse_json_object
-                data = parse_json_object(raw)
-                fresh = {
-                    item.get("paper_id"): item
-                    for item in data.get("results", [])
-                    if isinstance(item, dict)
-                }
-                scores_map.update(fresh)
-                if cache_keys:
-                    for item in pending_items:
-                        info = fresh.get(item["paper_id"])
-                        condition_results = {
-                            str(result.get("condition_id") or ""): str(result.get("verdict") or "")
-                            for result in (info or {}).get("required_condition_results") or []
-                            if isinstance(result, dict)
-                        } if isinstance(info, dict) else {}
-                        complete_conditions = all(
-                            condition_results.get(str(condition.get("condition_id") or ""))
-                            in {"satisfied", "violated", "uncertain"}
-                            for condition in required_conditions or []
-                        )
-                        if (isinstance(info, dict)
-                                and info.get("decision") in {"include", "exclude", "uncertain"}
-                                and all(key in info for key in (
-                                    "confidence", "topic_relevance", "scope_alignment",
-                                    "method_alignment", "relation_type", "eligible_deliverables",
-                                    "required_condition_results",
-                                ))
-                                and complete_conditions):
-                            screening_cache[cache_keys[item["paper_id"]]] = {
-                                key: value for key, value in info.items()
-                                if key in {"paper_id", "topic_relevance", "scope_alignment",
-                                    "method_alignment", "decision", "confidence", "route_id",
-                                    "relation_type", "eligible_deliverables", "required_condition_results"}
-                            }
-                            if len(screening_cache) > 1024:
-                                screening_cache.pop(next(iter(screening_cache)))
-            except Exception as exc:
-                from app.runtime_kernel import AgentBudgetExceeded, AgentCancelledError
-
-                if isinstance(exc, (AgentCancelledError, AgentBudgetExceeded, InterruptedError)):
-                    raise
-                if strict_provider_errors:
-                    # WHY: 付费评测必须在首次调用/解析失败时停止，不能反复请求后把降级结果计为准确率。
-                    raise
-                logger.warning("LLM rerank batch failed, falling back to rule scores: %s", exc)
-
-        for p in batch:
-            pid = p.get("_rerank_id")
-            llm_info = scores_map.get(pid, {})
-            semantic_contract_complete = all(
-                key in llm_info for key in (
-                    "decision", "confidence", "topic_relevance", "scope_alignment",
-                    "method_alignment", "relation_type", "eligible_deliverables",
-                    "required_condition_results",
-                )
-            ) if required_conditions is not None else True
-            # 模型漏项返回 null 或非数值字符串时按缺省分处理，不允许
-            # 单篇脏数据炸掉整批重排。
-            t_rel = _safe_float(llm_info.get("topic_relevance"), 5.0) / 10.0
-            s_align = _safe_float(llm_info.get("scope_alignment"), 5.0) / 10.0
-            m_align = _safe_float(llm_info.get("method_alignment"), 5.0) / 10.0
-            decision = str(llm_info.get("decision") or "").strip().lower()
-            confidence = max(0.0, min(_safe_float(llm_info.get("confidence"), 0.0), 1.0))
-
-            relation_type = str(llm_info.get("relation_type") or "").strip().lower()
-            relation_type = {
-                "method_related": "near",
-                "topic_related": "near",
-                "background": "indirect",
-                "analogy": "indirect",
-            }.get(relation_type, relation_type)
-            if relation_type not in {"direct", "near", "indirect", "unrelated"}:
-                if decision == "exclude":
-                    relation_type = "unrelated"
-                elif t_rel >= 0.65 and s_align >= 0.50:
-                    relation_type = "direct"
-                elif t_rel >= 0.40:
-                    relation_type = "near"
-                else:
-                    relation_type = "indirect"
-
-            allowed_deliverables = {
-                "research_background", "research_status",
-                "related_work", "narrative_review",
-            }
-            eligible_deliverables = [
-                str(value) for value in llm_info.get("eligible_deliverables") or []
-                if str(value) in allowed_deliverables
-            ]
-            if relation_type in {"indirect", "unrelated"}:
-                eligible_deliverables = []
-            required_verdicts = {
-                str(item.get("condition_id") or ""): str(item.get("verdict") or "").lower()
-                for item in llm_info.get("required_condition_results") or []
-                if isinstance(item, dict)
-            }
-            conditions_confirmed = all(
-                required_verdicts.get(str(item.get("condition_id") or "")) == "satisfied"
-                for item in required_conditions or []
-            )
-            if not conditions_confirmed:
-                eligible_deliverables = []
-
-            # 语义排除对单轮、多轮和旧协议模式统一生效。模型漏项或调用
-            # 失败的论文只保留为检索诊断，不能获得正式写作资格。
-            if llm_info:
-                high_confidence_exclusion = (
-                    decision == "exclude" and confidence >= 0.80
-                )
-                clearly_unrelated = (
-                    confidence >= 0.80
-                    and (
-                        relation_type == "unrelated"
-                        or (t_rel < 0.20 and s_align < 0.20)
-                    )
-                )
-                if high_confidence_exclusion or clearly_unrelated:
-                    p["_filtered_reason"] = (
-                        "LLM高置信语义排除 "
-                        f"(decision={decision or 'unknown'}, confidence={confidence:.2f}, "
-                        f"topic={t_rel:.2f}, scope={s_align:.2f}, relation={relation_type})"
-                    )
-                    hard_excluded_ids.add(str(pid or ""))
-                    excluded_count += 1
-                    continue
-                if decision == "uncertain" or confidence < 0.80:
-                    uncertain_count += 1
-            else:
-                screening_degraded_count += 1
-                relation_type = "indirect"
-                eligible_deliverables = []
-
-            # 低置信放行论文（宽松匹配/语言护栏）若 LLM 也仅判为间接相关，
-            # 则正式取消其写作资格：只保留为检索诊断，不能进入 claim 取证。
-            if p.get("_anchor_low_confidence") and relation_type not in {"direct", "near"}:
-                eligible_deliverables = []
-
-            llm_semantic_score = 0.55 * t_rel + 0.25 * s_align + 0.20 * m_align
-            rule_qual = float(p.get("_quality_score", 0.5))
-
-            final_score = round(0.75 * llm_semantic_score + 0.25 * rule_qual, 3)
-            p["_llm_semantic_score"] = round(llm_semantic_score, 3)
-            p["_rank_score"] = final_score
-            # uncertain 论文参与排序但不参与 quota 竞争：
-            # 排在所有 include 论文之后，但仍保留在候选池中
-            p["_decision_priority"] = 0 if decision == "include" else 1
-            route_id = str(llm_info.get("route_id") or "").strip()
-            valid_route_ids = {
-                str(route.get("route_id") or "")
-                for route in (screening_protocol or {}).get("routes") or []
-            }
-            if route_id and (not valid_route_ids or route_id in valid_route_ids):
-                p["_screening_route"] = route_id
-            elif screening_protocol:
-                fallback_route, _ = best_protocol_route(p, screening_protocol)
-                if fallback_route:
-                    p["_screening_route"] = fallback_route
-            p["_screening_decision"] = decision or "retained_without_decision"
-            p["_screening_confidence"] = confidence
-            p["_topic_relation"] = relation_type
-            p["_eligible_deliverables"] = eligible_deliverables
-            if required_conditions is not None:
-                p["_semantic_conditions_confirmed"] = conditions_confirmed
-                p["_semantic_contract_complete"] = semantic_contract_complete
-            all_scored.append(p)
+        batch_excluded_count, batch_uncertain_count, batch_screening_degraded_count = _score_screened_batch(
+            batch=batch,
+            scores_map=scores_map,
+            required_conditions=required_conditions,
+            screening_protocol=screening_protocol,
+            all_scored=all_scored,
+            hard_excluded_ids=hard_excluded_ids,
+        )
+        excluded_count += batch_excluded_count
+        uncertain_count += batch_uncertain_count
+        screening_degraded_count += batch_screening_degraded_count
 
         # WHY: Small tasks stop once semantically confirmed material reaches the reserve.
         confirmed=sum(1 for p in all_scored if p.get("_screening_decision") == "include"
@@ -648,3 +452,244 @@ def _select_reranked_with_route_quota(
             selected.append(paper)
             selected_ids.add(paper_id)
     return selected
+
+
+def _screen_batch(
+    *, batch, batch_start, topic, scope, required_conditions, screening_protocol, settings, llm, screening_cache, cache_namespace, strict_provider_errors
+):
+    llm_call_count = 0
+    screening_cache_hits = 0
+
+    items_payload = []
+    abstract_budget = min(settings.paper_screening_abstract_chars,
+                          settings.paper_screening_batch_abstract_chars // len(batch))
+    for idx, p in enumerate(batch):
+        paper_id = str(p.get("paper_id") or f"p_{batch_start + idx}")
+        p["_rerank_id"] = paper_id
+        abstract, context = select_abstract_context(str(p.get("abstract") or ""), abstract_budget)
+        item = {
+            "paper_id": paper_id,
+            "title": str(p.get("title") or ""),
+            "abstract": abstract,
+            "abstract_context": context,
+        }
+        if p.get("_anchor_low_confidence"):
+            item["relevance_hint"] = (
+                "该论文仅通过词法宽松匹配或语言护栏放行，未经主题锚点硬确认，"
+                "可能偏题；请严格核验其核心研究问题与主题的契合度，"
+                "若只有场景或方法邻接关系，应判为 indirect 或 exclude。"
+            )
+        items_payload.append(item)
+
+    screening_spec = screening_protocol or {
+        "legacy_selected_scope": scope or {},
+    }
+    cache_keys = {
+        item["paper_id"]: fingerprint((SCREENING_CONTEXT_VERSION,
+            settings.paper_screening_abstract_chars, settings.paper_screening_batch_abstract_chars,
+            cache_namespace, item["paper_id"], item["abstract"], item["abstract_context"],
+            item["title"], str(batch[index].get("abstract") or ""),
+            item.get("relevance_hint")))
+        for index, item in enumerate(items_payload)
+    } if screening_cache is not None and cache_namespace else {}
+    scores_map = {
+        item["paper_id"]: screening_cache[cache_keys[item["paper_id"]]]
+        for item in items_payload
+        if cache_keys and cache_keys[item["paper_id"]] in screening_cache
+    }
+    screening_cache_hits += len(scores_map)
+    if screening_cache is not None:
+        for paper_id in scores_map:
+            key = cache_keys[paper_id]
+            # WHY: 命中刷新访问顺序，热点准入不应被FIFO驱逐后重复付费判定。
+            screening_cache[key] = screening_cache.pop(key)
+    pending_items = [item for item in items_payload if item["paper_id"] not in scores_map]
+    if pending_items:
+        prompt = build_paper_screening_prompt(
+            topic, screening_spec, pending_items, required_conditions
+        )
+        try:
+            response = llm.complete(
+                prompt,
+                response_format="json_object",
+                temperature=0.0,
+                operation="llm_rerank_papers",
+            )
+            llm_call_count += 1
+            raw = response if isinstance(response, str) else str(response)
+            from app.core.json_utils import parse_json_object
+            data = parse_json_object(raw)
+            fresh = {
+                item.get("paper_id"): item
+                for item in data.get("results", [])
+                if isinstance(item, dict)
+            }
+            scores_map.update(fresh)
+            if cache_keys:
+                for item in pending_items:
+                    info = fresh.get(item["paper_id"])
+                    condition_results = {
+                        str(result.get("condition_id") or ""): str(result.get("verdict") or "")
+                        for result in (info or {}).get("required_condition_results") or []
+                        if isinstance(result, dict)
+                    } if isinstance(info, dict) else {}
+                    complete_conditions = all(
+                        condition_results.get(str(condition.get("condition_id") or ""))
+                        in {"satisfied", "violated", "uncertain"}
+                        for condition in required_conditions or []
+                    )
+                    if (isinstance(info, dict)
+                            and info.get("decision") in {"include", "exclude", "uncertain"}
+                            and all(key in info for key in (
+                                "confidence", "topic_relevance", "scope_alignment",
+                                "method_alignment", "relation_type", "eligible_deliverables",
+                                "required_condition_results",
+                            ))
+                            and complete_conditions):
+                        screening_cache[cache_keys[item["paper_id"]]] = {
+                            key: value for key, value in info.items()
+                            if key in {"paper_id", "topic_relevance", "scope_alignment",
+                                "method_alignment", "decision", "confidence", "route_id",
+                                "relation_type", "eligible_deliverables", "required_condition_results"}
+                        }
+                        if len(screening_cache) > 1024:
+                            screening_cache.pop(next(iter(screening_cache)))
+        except Exception as exc:
+            from app.runtime_kernel import is_control_exception
+
+            if is_control_exception(exc) or isinstance(exc, InterruptedError):
+                raise
+            if strict_provider_errors:
+                # WHY: 付费评测必须在首次调用/解析失败时停止，不能反复请求后把降级结果计为准确率。
+                raise
+            logger.warning("LLM rerank batch failed, falling back to rule scores: %s", exc)
+    return scores_map, llm_call_count, screening_cache_hits
+
+
+def _score_screened_batch(
+    *, batch, scores_map, required_conditions, screening_protocol, all_scored, hard_excluded_ids
+):
+    excluded_count = 0
+    uncertain_count = 0
+    screening_degraded_count = 0
+
+    for p in batch:
+        pid = p.get("_rerank_id")
+        llm_info = scores_map.get(pid, {})
+        semantic_contract_complete = all(
+            key in llm_info for key in (
+                "decision", "confidence", "topic_relevance", "scope_alignment",
+                "method_alignment", "relation_type", "eligible_deliverables",
+                "required_condition_results",
+            )
+        ) if required_conditions is not None else True
+        # 模型漏项返回 null 或非数值字符串时按缺省分处理，不允许
+        # 单篇脏数据炸掉整批重排。
+        t_rel = _safe_float(llm_info.get("topic_relevance"), 5.0) / 10.0
+        s_align = _safe_float(llm_info.get("scope_alignment"), 5.0) / 10.0
+        m_align = _safe_float(llm_info.get("method_alignment"), 5.0) / 10.0
+        decision = str(llm_info.get("decision") or "").strip().lower()
+        confidence = max(0.0, min(_safe_float(llm_info.get("confidence"), 0.0), 1.0))
+
+        relation_type = str(llm_info.get("relation_type") or "").strip().lower()
+        relation_type = {
+            "method_related": "near",
+            "topic_related": "near",
+            "background": "indirect",
+            "analogy": "indirect",
+        }.get(relation_type, relation_type)
+        if relation_type not in {"direct", "near", "indirect", "unrelated"}:
+            if decision == "exclude":
+                relation_type = "unrelated"
+            elif t_rel >= 0.65 and s_align >= 0.50:
+                relation_type = "direct"
+            elif t_rel >= 0.40:
+                relation_type = "near"
+            else:
+                relation_type = "indirect"
+
+        allowed_deliverables = {
+            "research_background", "research_status",
+            "related_work", "narrative_review",
+        }
+        eligible_deliverables = [
+            str(value) for value in llm_info.get("eligible_deliverables") or []
+            if str(value) in allowed_deliverables
+        ]
+        if relation_type in {"indirect", "unrelated"}:
+            eligible_deliverables = []
+        required_verdicts = {
+            str(item.get("condition_id") or ""): str(item.get("verdict") or "").lower()
+            for item in llm_info.get("required_condition_results") or []
+            if isinstance(item, dict)
+        }
+        conditions_confirmed = all(
+            required_verdicts.get(str(item.get("condition_id") or "")) == "satisfied"
+            for item in required_conditions or []
+        )
+        if not conditions_confirmed:
+            eligible_deliverables = []
+
+        # 语义排除对单轮、多轮和旧协议模式统一生效。模型漏项或调用
+        # 失败的论文只保留为检索诊断，不能获得正式写作资格。
+        if llm_info:
+            high_confidence_exclusion = (
+                decision == "exclude" and confidence >= 0.80
+            )
+            clearly_unrelated = (
+                confidence >= 0.80
+                and (
+                    relation_type == "unrelated"
+                    or (t_rel < 0.20 and s_align < 0.20)
+                )
+            )
+            if high_confidence_exclusion or clearly_unrelated:
+                p["_filtered_reason"] = (
+                    "LLM高置信语义排除 "
+                    f"(decision={decision or 'unknown'}, confidence={confidence:.2f}, "
+                    f"topic={t_rel:.2f}, scope={s_align:.2f}, relation={relation_type})"
+                )
+                hard_excluded_ids.add(str(pid or ""))
+                excluded_count += 1
+                continue
+            if decision == "uncertain" or confidence < 0.80:
+                uncertain_count += 1
+        else:
+            screening_degraded_count += 1
+            relation_type = "indirect"
+            eligible_deliverables = []
+
+        # 低置信放行论文（宽松匹配/语言护栏）若 LLM 也仅判为间接相关，
+        # 则正式取消其写作资格：只保留为检索诊断，不能进入 claim 取证。
+        if p.get("_anchor_low_confidence") and relation_type not in {"direct", "near"}:
+            eligible_deliverables = []
+
+        llm_semantic_score = 0.55 * t_rel + 0.25 * s_align + 0.20 * m_align
+        rule_qual = float(p.get("_quality_score", 0.5))
+
+        final_score = round(0.75 * llm_semantic_score + 0.25 * rule_qual, 3)
+        p["_llm_semantic_score"] = round(llm_semantic_score, 3)
+        p["_rank_score"] = final_score
+        # uncertain 论文参与排序但不参与 quota 竞争：
+        # 排在所有 include 论文之后，但仍保留在候选池中
+        p["_decision_priority"] = 0 if decision == "include" else 1
+        route_id = str(llm_info.get("route_id") or "").strip()
+        valid_route_ids = {
+            str(route.get("route_id") or "")
+            for route in (screening_protocol or {}).get("routes") or []
+        }
+        if route_id and (not valid_route_ids or route_id in valid_route_ids):
+            p["_screening_route"] = route_id
+        elif screening_protocol:
+            fallback_route, _ = best_protocol_route(p, screening_protocol)
+            if fallback_route:
+                p["_screening_route"] = fallback_route
+        p["_screening_decision"] = decision or "retained_without_decision"
+        p["_screening_confidence"] = confidence
+        p["_topic_relation"] = relation_type
+        p["_eligible_deliverables"] = eligible_deliverables
+        if required_conditions is not None:
+            p["_semantic_conditions_confirmed"] = conditions_confirmed
+            p["_semantic_contract_complete"] = semantic_contract_complete
+        all_scored.append(p)
+    return excluded_count, uncertain_count, screening_degraded_count

@@ -1,5 +1,5 @@
 """只提交核验报告的独立专业 Agent。"""
-from app.agent.subagents.base import BaseSubAgent, _GOAL_FIELDS
+from app.agent.subagents.base import _GOAL_FIELDS, BaseSubAgent
 from app.schemas.agent_task_schema import AgentRole, AgentTaskOutcome, AgentTaskStatus
 
 

@@ -14,6 +14,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from app.core.citation_syntax import paper_id_from_evidence as _paper_id_from_evidence
 from app.core.config import get_review_threshold_policy
 from app.core.logger import get_logger
 from app.services.evidence_support import authorized_field_claim, independent_spans
@@ -121,7 +122,6 @@ _GAP_PHRASING_RULES = {
 _WEAK_ACCESS_LEVELS = {"metadata_only", "title_and_keywords", "abstract"}
 
 
-from app.core.citation_syntax import paper_id_from_evidence as _paper_id_from_evidence
 
 
 def _card_access_level(card: dict[str, Any]) -> str:
@@ -511,10 +511,6 @@ def build_background_claim_plan(
         for card in paper_cards
         if card.get("paper_id")
     }
-    all_paper_ids = [
-        pid for pid, card in card_map.items()
-        if _can_contribute_factual_claims(card)
-    ]
 
     plans: list[dict[str, Any]] = []
     for goal in goals:
@@ -553,7 +549,6 @@ def build_background_claim_plan(
             evidence_ids = evidence_data["evidence_ids"]
             paper_ids_for_claim = list(evidence_data.get("paper_ids", []))
             count = len(evidence_ids)
-            claim_type = evidence_data.get("claim_type", "background_fact")
 
             if count < 1:
                 continue
@@ -779,8 +774,12 @@ def _filter_non_entailed_claims(
     llm,
 ) -> tuple[list[dict[str, Any]], int, int]:
     """写作前按证据片段执行真实蕴含校验，拒绝仅词面相似的主张。"""
-    from app.tools.verify_claims import _card_evidence, _llm_entailment_results, has_semantic_verification_evidence
     from app.schemas.verification_schema import ClaimEvidenceResult
+    from app.tools.verify_claims import (
+        _card_evidence,
+        _llm_entailment_results,
+        has_semantic_verification_evidence,
+    )
 
     candidates: list[ClaimEvidenceResult] = []
     failed_ids: set[str] = set()
@@ -1039,7 +1038,7 @@ def validate_claim_support(
                 reason = f"trend claim without citation or claim match (best={best_claim_id or 'none'} sim={best_similarity:.2f})"
             else:
                 status = "UNSUPPORTED"
-                reason = f"factual content without citation or claim match"
+                reason = "factual content without citation or claim match"
             unsupported_count += 1
 
         per_sentence.append(_make_entry(

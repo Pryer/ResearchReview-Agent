@@ -7,6 +7,7 @@ import math
 import re
 from typing import Any, Iterable
 
+from app.core.config import ReviewThresholdPolicy, get_review_threshold_policy
 from app.core.json_utils import parse_json_object
 from app.core.logger import get_logger
 from app.schemas.route_validation_schema import (
@@ -20,7 +21,6 @@ from app.schemas.route_validation_schema import (
 logger = get_logger(__name__)
 
 # 策略默认值集中于 app.core.config.ReviewThresholdPolicy；保留这些名称兼容旧模块导入。
-from app.core.config import ReviewThresholdPolicy, get_review_threshold_policy
 
 _ANCHOR_TYPES = {"semantic", "method", "task"}
 
@@ -353,13 +353,11 @@ def extract_route_paper_features(
     # ``evidence_role``，因此该集合恒为空、``role_score`` 恒退化为 task_match，
     # 阶段校验从未生效——上游感知论文只靠词面命中就能成为下游路线的核心证据。
     # 现在统一由 pipeline_stages 归一两套词汇后比对。
-    from app.agent.pipeline_stages import (
-        route_stage as _route_stage,
-        stage_compatible as _stage_compatible,
-        stage_gap_reason as _stage_gap_reason,
-        stage_rank as _stage_rank,
-        card_stages as _card_stages,
-    )
+    from app.agent.pipeline_stages import card_stages as _card_stages
+    from app.agent.pipeline_stages import route_stage as _route_stage
+    from app.agent.pipeline_stages import stage_compatible as _stage_compatible
+    from app.agent.pipeline_stages import stage_gap_reason as _stage_gap_reason
+    from app.agent.pipeline_stages import stage_rank as _stage_rank
 
     declared_stage = _route_stage(route)
     paper_stages = _card_stages(card)
@@ -1255,9 +1253,7 @@ def validate_route_evidence(
     preserve_definitions: bool = False,
 ) -> dict[str, Any]:
     """验证路线并保留完整 feature matrix、Validity 与 Sufficiency 两条独立轴。"""
-    from app.core.config import get_settings
 
-    settings = get_settings()
     policy = get_review_threshold_policy()
     # WHY: 候选路线首次由聚类定型，补证时只更新证据匹配与充分性。
     routes, anchor_reports = prepare_route_anchors(

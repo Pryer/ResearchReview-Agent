@@ -10,7 +10,6 @@ from app.agent.state import ResearchAgentState
 
 def handle_diagnose_evidence_gaps(ctx: ActionHandlerContext, current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
     from app.agent import graph
-
     from app.agent.nodes import diagnose_evidence_gaps_node, recovery_controller_node
     from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
 
@@ -20,6 +19,10 @@ def handle_diagnose_evidence_gaps(ctx: ActionHandlerContext, current: ResearchAg
     )
     diagnose_evidence_gaps_node(current, llm=diagnostic_llm)
     recovery_controller_node(current)
+    if (current.get("evidence_gap_report") or {}).get("diagnosis_source") == "failed":
+        current["evidence_recovery_status"] = current["recovery_decision"]["status"]
+        current.pop("quality_recovery_decision", None)
+        return
     if "candidate_routes" in current and current.get("recovery_decision"):
         from app.agent.recovery.recovery_loop import _record_route_evidence_deficits
 
@@ -31,12 +34,11 @@ def handle_diagnose_evidence_gaps(ctx: ActionHandlerContext, current: ResearchAg
 
 def handle_revise_scope(ctx: ActionHandlerContext, current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
     from app.agent import graph
-
+    from app.agent.execution_budget import consume
     from app.agent.nodes import scope_revision_node
-    from app.agent.recovery.recovery_loop import refresh_recovery_queries_from_framework
     from app.agent.recovery.evidence_recovery import route_recovery_stop_reason
     from app.agent.recovery.generation_recovery import recovery_action_count
-    from app.agent.execution_budget import consume
+    from app.agent.recovery.recovery_loop import refresh_recovery_queries_from_framework
     if (route_recovery_stop_reason(current)
             or int(current.get("scope_revision_count") or 0) >= ctx.settings.evidence_recovery_max_scope_revisions
             or (current.get("recovery_decision") or {}).get("action") != "SCOPE_REVISION"):
@@ -74,14 +76,13 @@ def handle_validate_routes(ctx: ActionHandlerContext, current: ResearchAgentStat
     from app.agent.recovery.delegation_recovery import settle_after_analysis
     if (current.get("pending_evidence_recovery") or {}).get("kind") != "prewriting":
         settle_after_analysis(current)
-    if evidence_first:
+    if evidence_first and (current.get("evidence_gap_report") or {}).get("diagnosis_source") != "failed":
         # WHY: 新证据一轮结算后，恢复决策必须基于新报告和已执行查询重算。
         current.pop("recovery_decision", None)
 
 
 def handle_cluster_papers(ctx: ActionHandlerContext, current: ResearchAgentState, _arguments: dict[str, Any]) -> None:
     from app.agent import graph
-
     from app.agent.candidate_routes import build_candidate_routes, uses_candidate_routes
 
     if "candidate_routes" in current:

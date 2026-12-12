@@ -2,6 +2,7 @@
 import json
 from functools import lru_cache
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 

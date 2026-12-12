@@ -3,34 +3,37 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from app.agent.decorators import node, optional, provides, requires
 from app.agent.execution_budget import is_control_exception
 from app.agent.nodes.base import (
-    _compact_debug_value,
-    _latest_step,
-    _needs_current_time_tool,
-    _paper_debug_item,
-    _paper_identity_key,
-    _preview_text,
-    _select_branch_diverse_keywords,
-    _select_search_keywords,
     _summarize_papers,
     append_step,
 )
-from app.core.config import get_settings
 from app.core.logger import get_logger
-from app.schemas.paper_schema import SourceDiagnostic
 
 if TYPE_CHECKING:
     from app.agent.state import ResearchAgentState
 
 logger = get_logger(__name__)
+
+
+class _ReverificationArgs(TypedDict):
+    previous: dict[str, Any]
+    sentence_targets: list[int] | None
+    claim_targets: list[str] | None
+    mode: str | None
+
+
+class _ClaimRewriteInput(TypedDict):
+    claim_id: str | None
+    sentence: str
+    citations: list[str]
+    issues: list[str]
+    evidence_context: list[dict[str, Any]]
 
 
 @node(name="claim_plan", category="generation", description="为每条路线生成论证计划，绑定证据和语言强度")
@@ -84,7 +87,6 @@ def claim_plan_node(state: "ResearchAgentState", llm=None) -> "ResearchAgentStat
             return state
 
         from app.agent.claim_plan import build_claim_plans
-
         from app.core.config import get_review_threshold_policy
         policy = get_review_threshold_policy()
         plans = build_claim_plans(
@@ -173,8 +175,11 @@ def claim_evidence_gate_node(state: "ResearchAgentState", llm=None, *, refill_on
                 state.get("claim_plans") or [], state.get("paper_cards") or [], llm=llm,
             )
         if state.get("max_papers_explicit", False):
+            from app.agent.claim_plan import (
+                build_reference_coverage_plan,
+                claim_authorized_paper_ids,
+            )
             from app.agent.deliverable_router import unconfirmed_reference_ids
-            from app.agent.claim_plan import build_reference_coverage_plan, claim_authorized_paper_ids
 
             # 单篇主张上限可能在门禁中删除旧计划的若干论文；门禁之后再
             # 补一次覆盖计划，确保引用分配不会看到“写作池有、授权池无”的
@@ -326,8 +331,8 @@ def citation_check_node(state: "ResearchAgentState", llm=None, *, render_text: b
     t0 = time.time()
     try:
         from app.agent.deliverable_router import unconfirmed_reference_ids
-        from app.tools.generate_citation import generate_and_validate_citations
         from app.tools.citation_registry import build_citation_registry
+        from app.tools.generate_citation import generate_and_validate_citations
 
         unconfirmed_ids = unconfirmed_reference_ids(state)
         # WHY: 写作前门禁排除 rule_screened_reserve 还不够；尽力生成会获准
@@ -488,9 +493,6 @@ def verify_claims_node(
     """逐句检查生成主张；可选地只重验证目标句并合并上一轮结果。"""
     t0 = time.time()
     try:
-        from app.core.config import get_review_threshold_policy
-        from app.tools.verify_claims import verify_review_claims
-        from app.tools.validate_deliverable import validate_final_review_integrity
         from app.agent.nodes.verification_preparation import (
             build_dynamic_concept_aliases,
             check_citation_identity_or_fail,
@@ -499,6 +501,8 @@ def verify_claims_node(
             resolve_verifiable_text,
             resolve_verification_scope,
         )
+        from app.tools.validate_deliverable import validate_final_review_integrity
+        from app.tools.verify_claims import verify_review_claims
 
         generated_text, trusted_source = resolve_verifiable_text(state)
         if not trusted_source and check_citation_identity_or_fail(state, generated_text, read_only):
@@ -566,7 +570,7 @@ def verify_claims_node(
         state["claim_verification_cache"] = entailment_cache
         verification_scope_data = report.get("verification_scope") or {}
         local_verification = verification_scope_data.get("mode") == "local"
-        reverify_kwargs = {
+        reverify_kwargs: _ReverificationArgs = {
             "previous": report,
             "sentence_targets": effective_sentence_targets,
             "claim_targets": effective_claim_targets,
@@ -709,84 +713,11 @@ def verify_claims_node(
                 "unsupported_count": len(unsupported_before),
                 "reason": "Check仅报告问题；由Main委派Writing修复具体主张",
             }
-        state["claim_verification"] = report
-        state["evidence_quality_report"] = {
-            "evidence_summary": report.get("evidence_summary") or {},
-            "limitations": report.get("evidence_limitations") or [],
-        }
-        support_rate = float(report.get("support_rate") or 0.0)
-        unsupported = int(report.get("unsupported") or 0)
-        unverified = int(report.get("unverified") or 0)
-        verified_unsupported = max(0, unsupported - unverified)
-
-        paper_cards = state.get("paper_cards") or []
-        abstract_or_meta_count = sum(
-            1 for card in paper_cards
-            if (card.get("evidence_state") or {}).get("access_level") in ("abstract", "metadata_only", "title_and_keywords")
-            or str(card.get("evidence_source") or "metadata") in ("metadata", "abstract")
-        )
-        policy = get_review_threshold_policy()
-        is_abstract_dominant = len(paper_cards) > 0 and (abstract_or_meta_count / len(paper_cards)) >= policy.synthesis_abstract_dominance
-        quality_passed_threshold = (policy.synthesis_abstract_support_rate
-                                    if is_abstract_dominant
-                                    else policy.synthesis_fulltext_support_rate)
-
-        quality_passed = bool(
-            unverified == 0
-            and (
-                ((bool(report.get("valid")) or unsupported == 0)
-                 and support_rate >= quality_passed_threshold)
-                or support_rate >= policy.synthesis_fulltext_support_rate
-            )
-        )
-        state["generation_quality"] = {
-            "passed": quality_passed,
-            "support_rate": support_rate,
-            "unsupported_claims": unsupported,
-            "verified_unsupported_claims": verified_unsupported,
-            "unverified_claims": unverified,
-            "verification_coverage": float(report.get("verification_coverage") or 0.0),
-            "threshold": quality_passed_threshold,
-            "reason": (
-                "claim_evidence_check_passed"
-                if quality_passed
-                else (
-                    "claim_verification_incomplete"
-                    if unverified
-                    else "unsupported_or_weakly_supported_claims"
-                )
-            ),
-        }
-        append_step(
-            state,
-            "verify_claims",
-            "success",
-            tool_name="verify_claims",
-            input_data={
-                "text_length": len(generated_text),
-                "evidence_cards": len(state.get("paper_cards") or []),
-            },
-            output_data={
-                "threshold_policy": policy.snapshot(),
-                **{
-                    key: report.get(key)
-                    for key in (
-                        "valid",
-                        "total_sentences",
-                        "factual_claims",
-                        "supported",
-                        "partially_supported",
-                        "unsupported",
-                        "unverified",
-                        "verification_coverage",
-                        "support_rate",
-                    )
-                },
-                "claim_repairs": state.get("claim_repairs") or {},
-                "entailment_cache_stats": report.get("entailment_cache_stats") or {},
-                "verification_scope": report.get("verification_scope") or {},
-            },
-            duration_ms=int((time.time() - t0) * 1000),
+        _record_verification_quality(
+            state=state,
+            generated_text=generated_text,
+            report=report,
+            t0=t0,
         )
     except Exception as e:
         # WHY: 预算耗尽/取消/租约失权必须传播到执行边界，由主循环判 blocked/
@@ -834,7 +765,7 @@ def _rewrite_and_weaken_unsupported_claims(
 
     # 1. 尝试 LLM 批量改写
     if llm is not None and unsupported_claims:
-        batch_payload = []
+        batch_payload: list[_ClaimRewriteInput] = []
         for claim in unsupported_claims:
             sentence = str(claim.get("sentence") or "").strip()
             if not sentence or sentence not in rendered:
@@ -866,9 +797,9 @@ def _rewrite_and_weaken_unsupported_claims(
                 batch_json=json.dumps(batch, ensure_ascii=False, indent=2),
             )
             try:
-                from app.core.json_utils import parse_json_object
-                from app.core.config import get_settings
                 from app.core.citation_syntax import extract_citation_ids
+                from app.core.config import get_settings
+                from app.core.json_utils import parse_json_object
                 from app.tools.validate_deliverable import find_similar_sentence
 
                 response = llm.complete(
@@ -974,3 +905,88 @@ def _remove_unsupported_claims(
     ).strip()
     return rendered, removed
 
+
+def _record_verification_quality(
+    *, state, generated_text, report, t0
+):
+    from app.core.config import get_review_threshold_policy
+
+    state["claim_verification"] = report
+    state["evidence_quality_report"] = {
+        "evidence_summary": report.get("evidence_summary") or {},
+        "limitations": report.get("evidence_limitations") or [],
+    }
+    support_rate = float(report.get("support_rate") or 0.0)
+    unsupported = int(report.get("unsupported") or 0)
+    unverified = int(report.get("unverified") or 0)
+    verified_unsupported = max(0, unsupported - unverified)
+
+    paper_cards = state.get("paper_cards") or []
+    abstract_or_meta_count = sum(
+        1 for card in paper_cards
+        if (card.get("evidence_state") or {}).get("access_level") in ("abstract", "metadata_only", "title_and_keywords")
+        or str(card.get("evidence_source") or "metadata") in ("metadata", "abstract")
+    )
+    policy = get_review_threshold_policy()
+    is_abstract_dominant = len(paper_cards) > 0 and (abstract_or_meta_count / len(paper_cards)) >= policy.synthesis_abstract_dominance
+    quality_passed_threshold = (policy.synthesis_abstract_support_rate
+                                if is_abstract_dominant
+                                else policy.synthesis_fulltext_support_rate)
+
+    quality_passed = bool(
+        unverified == 0
+        and (
+            ((bool(report.get("valid")) or unsupported == 0)
+             and support_rate >= quality_passed_threshold)
+            or support_rate >= policy.synthesis_fulltext_support_rate
+        )
+    )
+    state["generation_quality"] = {
+        "passed": quality_passed,
+        "support_rate": support_rate,
+        "unsupported_claims": unsupported,
+        "verified_unsupported_claims": verified_unsupported,
+        "unverified_claims": unverified,
+        "verification_coverage": float(report.get("verification_coverage") or 0.0),
+        "threshold": quality_passed_threshold,
+        "reason": (
+            "claim_evidence_check_passed"
+            if quality_passed
+            else (
+                "claim_verification_incomplete"
+                if unverified
+                else "unsupported_or_weakly_supported_claims"
+            )
+        ),
+    }
+    append_step(
+        state,
+        "verify_claims",
+        "success",
+        tool_name="verify_claims",
+        input_data={
+            "text_length": len(generated_text),
+            "evidence_cards": len(state.get("paper_cards") or []),
+        },
+        output_data={
+            "threshold_policy": policy.snapshot(),
+            **{
+                key: report.get(key)
+                for key in (
+                    "valid",
+                    "total_sentences",
+                    "factual_claims",
+                    "supported",
+                    "partially_supported",
+                    "unsupported",
+                    "unverified",
+                    "verification_coverage",
+                    "support_rate",
+                )
+            },
+            "claim_repairs": state.get("claim_repairs") or {},
+            "entailment_cache_stats": report.get("entailment_cache_stats") or {},
+            "verification_scope": report.get("verification_scope") or {},
+        },
+        duration_ms=int((time.time() - t0) * 1000),
+    )

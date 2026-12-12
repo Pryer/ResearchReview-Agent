@@ -1,16 +1,18 @@
 """章节计算缓存独立持久化，不更新研究正文、Check报告或业务版本。"""
 import hashlib
 import json
+
 from sqlalchemy import select
+
 from app.database.models import ResearchEventModel
 from app.database.runtime_repository import RuntimeConflict
-from app.services.tool_execution import execute_tool, current_tool_context, artifact_storage_scope
+from app.services.tool_execution import artifact_storage_scope, current_tool_context, execute_tool
 
 
 def descriptor(plan, section, state, llm, prompt):
-    from app.tools.write_deliverable import _section_input_fingerprint
-    from app.services.role_execution_profile import execution_profile
     from app.agent.policy.authorization import goal_fingerprint
+    from app.services.role_execution_profile import execution_profile
+    from app.tools.write_deliverable import _section_input_fingerprint
     payload = {'version': 1, 'inputs': _section_input_fingerprint(plan, section, state),
         'goal': goal_fingerprint(state), 'plan': plan.model_dump(mode='json'), 'base_review': state.get('review') or '',
         'targets': state.get('target_section_ids') or [],

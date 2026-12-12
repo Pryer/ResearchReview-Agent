@@ -6,29 +6,28 @@ Crossref 提供 DOI 元数据查询，常用于补全论文详情。
 
 from __future__ import annotations
 
-from app.runtime_kernel import research_tool
-
-from typing import List, Optional
 import random
 import threading
 import time
+from typing import List, Optional
 
 import requests
 
-from app.core.config import get_settings
-from app.core.logger import get_logger
-from app.core.retry_policy import (
-    bounded_request_timeout,
-    interruptible_sleep,
-    retry_after_seconds,
-    check_retrieval_execution,
-)
-from app.schemas.paper_schema import PaperMetadata
-from app.utils.title_cleaner import clean_abstract, clean_title
 # WHY: 五个检索客户端（arxiv/crossref/openalex/semantic_scholar/cnki）此前
 # 各自逐字重复定义了这个诊断记录函数；下沉到 app.clients.diagnostics 后用
 # 别名导入保持调用点不变。
 from app.clients.diagnostics import record_search_diagnostic as _record_search_diagnostic
+from app.core.config import get_settings
+from app.core.logger import get_logger
+from app.core.retry_policy import (
+    bounded_request_timeout,
+    check_retrieval_execution,
+    interruptible_sleep,
+    retry_after_seconds,
+)
+from app.runtime_kernel import research_tool
+from app.schemas.paper_schema import PaperMetadata
+from app.utils.title_cleaner import clean_abstract, clean_title
 
 logger = get_logger(__name__)
 settings = get_settings()

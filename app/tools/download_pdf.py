@@ -5,25 +5,28 @@
 
 from __future__ import annotations
 
-from app.runtime_kernel import is_control_exception, research_tool, submit_with_context
-
 import hashlib
 import os
-from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
-from urllib.parse import urlsplit
-from app.core.pdf_transport import request_public_pdf
-from app.core.retry_policy import (check_retrieval_execution, bounded_request_timeout, interruptible_sleep, retrieval_cancellation)
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlsplit
+
+import requests
 
 from app.core.config import get_settings
 from app.core.exceptions import PDFDownloadError
 from app.core.logger import get_logger
-from app.utils.pdf_utils import (
-    pdf_page_count as _pdf_page_count,
-    validate_pdf_file as _validate_pdf_magic,
+from app.core.pdf_transport import request_public_pdf
+from app.core.retry_policy import (
+    bounded_request_timeout,
+    check_retrieval_execution,
+    interruptible_sleep,
+    retrieval_cancellation,
 )
-import requests
+from app.runtime_kernel import is_control_exception, research_tool, submit_with_context
+from app.utils.pdf_utils import pdf_page_count as _pdf_page_count
+from app.utils.pdf_utils import validate_pdf_file as _validate_pdf_magic
 
 logger = get_logger(__name__)
 
@@ -253,6 +256,8 @@ def download_open_access_pdf(
         except InterruptedError:
             raise
         except (PDFDownloadError, OSError, ValueError) as exc:
+            if is_control_exception(exc):
+                raise
             logger.warning(
                 "PDF validation failure: paper_id=%s attempt=%d/%d error=%s",
                 paper_id,

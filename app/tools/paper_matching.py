@@ -11,7 +11,6 @@ import json
 import re
 from typing import Any, Mapping, Sequence
 
-
 _SCOPE_STOPWORDS = {
     "about", "analysis", "approach", "based", "research", "study", "studies",
     "method", "methods", "system", "using", "with", "from", "into", "and", "the",

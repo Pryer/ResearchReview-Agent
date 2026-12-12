@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from app.agent.action_registry import ACTION_REGISTRY, validate_arguments
 from app.agent.context_builder import context_source_fingerprint
 from app.agent.policy.authorization import AuthorizationPolicy, goal_fingerprint
-from app.database.models import ResearchTaskModel, ResearchDelegationModel, ResearchInvocationModel, ResearchWorkVersionModel
+from app.database.models import (
+    ResearchDelegationModel,
+    ResearchInvocationModel,
+    ResearchTaskModel,
+    ResearchWorkVersionModel,
+)
 from app.database.runtime_repository import RuntimeConflict, dumps
 from app.schemas.agent_task_schema import AgentTaskResult
 from app.schemas.delegation_schema import ActionInvocation, DelegationGrant
@@ -53,10 +58,10 @@ def apply_metadata(runtime, migration):
 
 def migrate_active(state):
     from app.agent.execution_budget import check_execution
-    from app.core.config import get_settings
-    from app.services.durable_execution_service import active_runtime, active_task_id
-    from app.database.delegation_repository import DelegationRepository
     from app.agent.react_context import ReActContext
+    from app.core.config import get_settings
+    from app.database.delegation_repository import DelegationRepository
+    from app.services.durable_execution_service import active_runtime, active_task_id
     role = state.get('active_subagent')
     if not role:
         return False

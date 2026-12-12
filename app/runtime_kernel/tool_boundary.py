@@ -7,11 +7,11 @@
 
 from __future__ import annotations
 
+import inspect
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
-import inspect
 
 from app.runtime_kernel.exceptions import ToolAuthorizationError
 

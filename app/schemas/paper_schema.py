@@ -9,6 +9,7 @@ from enum import Enum
 from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
 from app.schemas.chunk_schema import ChunkRetrievalReport
 from app.schemas.document_schema import SectionSpan
 

@@ -1,10 +1,11 @@
 """业务进展摘要与运行内缓存，不依赖调度策略。"""
-import hashlib
 import copy
+import hashlib
 import json
-from typing import Any
-from contextvars import ContextVar
 from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any
+
 from app.agent.action_registry import admitted_ranked_papers
 
 _PROGRESS_CACHE = ContextVar("progress_digest_cache", default=None)

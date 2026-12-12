@@ -15,10 +15,10 @@ def verifier_receipt():
 
 
 def verifier_profile(llm=None):
-    from app.core.config import get_settings, get_review_threshold_policy
-    from app.prompt.claim_verification import CLAIM_ENTAILMENT_PROMPT
-    from app.prompt.agent_system import SYSTEM_PROMPTS
     from app.agent.tool_registry import tools_for_role
+    from app.core.config import get_review_threshold_policy, get_settings
+    from app.prompt.agent_system import SYSTEM_PROMPTS
+    from app.prompt.claim_verification import CLAIM_ENTAILMENT_PROMPT
     config = get_settings()
     fields = ("provider", "base_url", "model", "backup_enabled", "backup_provider", "backup_base_url", "backup_model",
               "thinking_enabled", "reasoning_mode", "thinking_effort", "thinking_max_tokens", "max_tokens")

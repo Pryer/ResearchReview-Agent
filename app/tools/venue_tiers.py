@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 
-
 _TOP_TIER_PHRASES = (
     # Top Multidisciplinary & Comprehensive International Journals
     "nature communications", "science advances", "proceedings of the national academy of sciences",

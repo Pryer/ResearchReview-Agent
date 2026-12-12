@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 _RECOVERY_STEP_LABELS = {
     "quality_recovery:recompute_state": "正在刷新证据状态并重新检查写作条件",
     "quality_recovery:refresh_evidence": "正在重新核验现有论文的元数据与证据",

@@ -58,7 +58,9 @@ def invalidate_changed_evidence(state, operation, before, *, paper_scope=()):
 
 def _stale_checkpoint_card_ids(state, settings):
     from app.agent.extraction_reuse import (
-        card_extraction_fingerprints, refresh_card_eligibility, reusable_card,
+        card_extraction_fingerprints,
+        refresh_card_eligibility,
+        reusable_card,
     )
     from app.agent.nodes.base import _paper_identity_key
 

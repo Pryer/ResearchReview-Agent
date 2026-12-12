@@ -1,10 +1,11 @@
 """按动作契约投影专业任务输入，不把新状态字段自动暴露给专业任务。"""
 import copy
-from contextvars import ContextVar
 from contextlib import contextmanager
-from app.schemas.agent_task_schema import AgentRole
+from contextvars import ContextVar
+
 from app.agent.action_contracts import CONTRACTS, schema_for
 from app.agent.tool_registry import operation_allowed
+from app.schemas.agent_task_schema import AgentRole
 
 
 def build_task_state(state: dict, role: AgentRole, operation: str = "") -> dict:

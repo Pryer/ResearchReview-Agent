@@ -1,27 +1,44 @@
 """任务级Main：模型选择Profile，Runtime管理多Action与确定性提交。"""
-import json
 import copy
-from app.agent.action_registry import ACTION_REGISTRY, allowed_actions, recovery_handoff_action, tool_schemas, validate_arguments
-from app.agent.context_builder import refresh_main_agent_context, _stable_hash
+import json
+
+from app.agent.action_registry import (
+    ACTION_REGISTRY,
+    allowed_actions,
+    recovery_handoff_action,
+    tool_schemas,
+    validate_arguments,
+)
+from app.agent.context_builder import _stable_hash, refresh_main_agent_context
 from app.agent.controller import AgentController
-from app.agent.execution_budget import (budget_scope, check_execution, AgentBudgetExceeded,
-                                       AgentExecutionCancelled, AgentExecutionStale)
-from app.agent.runtime.errors import AgentDecisionError
+from app.agent.execution import AgentCancelledError
+from app.agent.execution_budget import (
+    AgentBudgetExceeded,
+    AgentExecutionCancelled,
+    AgentExecutionStale,
+    budget_scope,
+    check_execution,
+)
 from app.agent.policy.authorization import DelegationAuthorizationError
 from app.agent.policy.capability_profiles import PROFILES
-from app.agent.react_context import ReActContext, observe_terminal, execute_context_recall, ContextBudgetExceeded
+from app.agent.react_context import (
+    ContextBudgetExceeded,
+    ReActContext,
+    execute_context_recall,
+    observe_terminal,
+)
+from app.agent.runtime.errors import AgentDecisionError
 from app.core.config import get_settings
 from app.core.exceptions import LLMInvocationError, NativeToolsUnsupportedError
 from app.core.json_utils import parse_json_object
-from app.database.runtime_repository import RuntimeConflict
 from app.database.delegation_repository import DelegationRepository
+from app.database.runtime_repository import RuntimeConflict
 from app.prompt.task_main import TASK_MAIN_PROMPT
 from app.schemas.agent_decision_schema import AgentDecision
 from app.schemas.delegation_schema import DelegationRequest
 from app.schemas.recovery_schema import RecoveryAction
 from app.services.durable_execution_service import active_runtime
 from app.services.research_delegation_service import run_delegation
-from app.agent.execution import AgentCancelledError
 
 CONTROLS = ('request_clarification', 'recall_context', 'search_research_memory', 'publish_draft', 'request_finish', 'report_blocked')
 
@@ -175,7 +192,10 @@ class TaskMainLoop:
                 operation = 'validate_result'
             state['agent_execution_budget']['decision_rounds'] = int(state['agent_execution_budget'].get('decision_rounds', 0)) + 1
             active_runtime().persist_budget(state['agent_execution_budget'])
-            from app.agent.recovery.quality_feedback import checked_recovery, checked_section_revision
+            from app.agent.recovery.quality_feedback import (
+                checked_recovery,
+                checked_section_revision,
+            )
             repair = checked_recovery(state) if not operation else None
             revision = None
             if repair and repair.remaining_budget:
@@ -235,8 +255,8 @@ class TaskMainLoop:
                     if control['rejections'] >= 3:
                         return self._blocked(state, 'task_authorization_repair_exhausted')
                     continue
-                from app.agent.runtime.progress import _progress_fingerprint
                 from app.agent.runtime.delegation_runner import search_progress
+                from app.agent.runtime.progress import _progress_fingerprint
                 digest = _stable_hash((_progress_fingerprint(state), search_progress(state)))
                 task_key = _stable_hash((request.agent.value, request.profile, request.scope, digest))
                 control = state['task_main_control']
@@ -283,8 +303,8 @@ class TaskMainLoop:
             else:
                 trajectory.observe({'status': 'blocked', 'reason': decision.arguments['reason']})
                 return self._blocked(state, 'main_agent_blocked', message=decision.arguments['reason'])
-            from app.agent.runtime.progress import _progress_fingerprint
             from app.agent.runtime.delegation_runner import search_progress
+            from app.agent.runtime.progress import _progress_fingerprint
             digest = _stable_hash((_progress_fingerprint(state), search_progress(state)))
             control = state['task_main_control']
             control['stalled'] = control['stalled'] + 1 if digest == control['previous'] else 0
